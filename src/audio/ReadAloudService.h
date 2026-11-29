@@ -144,6 +144,9 @@ class ReadAloudService {
   int outstanding() const { return pending_.load(); }
   // Writing PCM, or synthesizing; false while paused with a full buffer.
   bool isSynthesizingOrPlaying() const;
+  // Synthesis is working or has sentences queued, and less than `ms` of speech is ready to play.
+  // False while synthesis waits for the reader to queue more (at its queue limit).
+  bool speechBufferBelow(uint32_t ms) const;
   Error lastError() const { return static_cast<Error>(lastError_.load()); }
   // Percent of the model read while Loading.
   uint8_t loadPercent() const;
