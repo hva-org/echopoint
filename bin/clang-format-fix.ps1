@@ -99,6 +99,7 @@ $exclude = @(
     'lib\faad2'
     'lib\minimp3'
     'lib\sonic'
+    'lib\vtts'
     '.pio'
     '.venv'
 )
