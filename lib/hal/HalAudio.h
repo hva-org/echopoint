@@ -1,11 +1,12 @@
 #pragma once
 
-// Metalio E-Ink 4 audio output through the board's Bluetooth audio module.
+// Metalio E-Ink 4 and 4 Plus audio output through the board's Bluetooth audio module.
 // The module clocks a 16 kHz I2S bus and plays it on the speaker (mode 1) or
 // sends it to a Bluetooth headset (mode 2). It is driven by text commands on
-// UART2 and stays powered, in its last mode, while the board runs.
+// a UART (UART2 on the E-Ink 4, UART1 on the Plus) and stays powered, in its
+// last mode, while the board runs.
 //
-// begin() opens UART2 once and it stays open until the board resets, so the
+// begin() opens the UART once and it stays open until the board resets, so the
 // module's replies (a headset dropping out or reconnecting) are read behind
 // every screen and queued commands go out without anyone waiting for them.
 //
@@ -59,7 +60,7 @@ class HalAudio {
   };
   static constexpr size_t LOG_SIZE = 12;
 
-  // Opens UART2 and takes the audio bus, without blocking or sending a
+  // Opens the UART and takes the audio bus, without blocking or sending a
   // command. Later calls return at once.
   bool begin();
   bool isOpen() const { return open_; }
