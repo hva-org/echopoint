@@ -24,6 +24,10 @@ FetchContent_MakeAvailable(googletest)
 
 set(REPO_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
+# lib/OtShaper, the Indic shaping engine, for tests that shape.
+file(GLOB OT_SHAPER_SOURCES ${REPO_ROOT}/lib/OtShaper/*.cpp)
+set(OT_SHAPER_INCLUDE_DIR ${REPO_ROOT}/lib/OtShaper)
+
 add_library(crosspoint_test_common INTERFACE)
 target_include_directories(crosspoint_test_common INTERFACE
   ${REPO_ROOT}
@@ -44,6 +48,11 @@ add_subdirectory(firmware_version)
 add_subdirectory(differential_rounding)
 add_subdirectory(hyphenation_eval)
 add_subdirectory(utf8_compose)
+add_subdirectory(indic_text)
+add_subdirectory(ot_shaper)
+add_subdirectory(complex_shaper)
+add_subdirectory(flash_blob_cache)
+add_subdirectory(text_block_display)
 add_subdirectory(opds_filename)
 add_subdirectory(url_utils)
 add_subdirectory(opds_feed_error)
@@ -90,6 +99,7 @@ add_subdirectory(sd_card_font)
 add_subdirectory(sd_font_registry)
 add_subdirectory(clipping_preview)
 add_subdirectory(glyph_bitmap)
+add_subdirectory(bmp_stream_writer)
 
 add_subdirectory(clipping_store)
 add_subdirectory(reader_session)
@@ -105,6 +115,7 @@ target_link_libraries(ReadAloudSpeedTest PRIVATE crosspoint_test_common GTest::g
 gtest_discover_tests(ReadAloudSpeedTest)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME VectorFontIdentity COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_vector_font_identity.py)
 add_test(NAME translation_spacing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_translation_spacing.py)
 add_test(NAME TrustedTimeTimezone COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_trusted_time.py)
 add_test(NAME i18n_gated_keys COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_i18n_gated_keys.py)

@@ -81,7 +81,7 @@ def inject_version(env):
     # version via build_flags in platformio.ini and are unaffected.
     if env['PIOENV'] not in (
         'default', 'sticky', 'x4pro', 'x4c', 'metalio_eink4', 'metalio_eink4-audiobook', 'metalio_eink4-audiobook-tts',
-        'papermono', 'eego_a4', 'picco'
+        'papermono', 'eego_a4', 'picco', 'onepage'
     ):
         return
 

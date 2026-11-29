@@ -15,6 +15,7 @@
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 
@@ -28,8 +29,12 @@ void UsbDriveActivity::onEnter() {
 #if CROSSPOINT_TTS
   READ_ALOUD.stop();
 #endif
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();

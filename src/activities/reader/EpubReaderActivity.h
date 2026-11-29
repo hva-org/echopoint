@@ -320,6 +320,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void coveredLoop() override;
 #endif
   void loop() override;
+  void prepareForSleep() override;
   void render(RenderLock&& lock) override;
 
   bool pageTurn(bool isForward) override;
