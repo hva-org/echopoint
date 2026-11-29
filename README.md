@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4" width="100%"></h1>
+<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4, with on-device read aloud (TTS) and an audiobook player" width="100%"></h1>
 
 <table>
   <tr>
