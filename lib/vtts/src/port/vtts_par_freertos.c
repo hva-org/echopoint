@@ -54,10 +54,12 @@ static struct {
 } s_st = {.core_c = -1, .core_w = -1};
 
 #if CONFIG_IDF_TARGET_ESP32S31
-#define PAR_WORKER_CORE 0
-/* below the speaker task (10) on core 0, above the console task (5) */
-#define PAR_WORKER_PRIO 9
-#define PAR_WORKER_STACK 4096
+/* EchoPoint: the PIE kernels are EchoPoint's vtts_port_s31.c, and they run in the worker: it stays on
+ * core 1 (the PIE core) at the EchoPoint priority, while the caller (the synthesis task, core 0)
+ * takes the C path. Upstream put the caller on core 1 and the worker on core 0 at priority 9. */
+#define PAR_WORKER_CORE VTTS_PAR_CORE
+#define PAR_WORKER_PRIO VTTS_PAR_PRIORITY
+#define PAR_WORKER_STACK VTTS_PAR_STACK
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 static int s_front, s_back; /* unclaimed items: [s_front, s_back) */
 
@@ -102,7 +104,9 @@ static void par_split(vtts_par_fn fn, int n, void *ctx) {
     s_back = n;
     xSemaphoreGive(s_par.go);
     int64_t t0 = esp_timer_get_time();
-    int lo, got, block = n / 16 > 1 ? n / 16 : 1;
+    /* EchoPoint: the caller is the slow (C) side here, so it claims single items like the worker; a
+     * block of n / 16 (upstream, where the caller had PIE) could leave the worker waiting at the end. */
+    int lo, got, block = 1;
     while ((got = claim(1, block, &lo))) fn(lo, lo + got, ctx);
     int64_t t1 = esp_timer_get_time();
     xSemaphoreTake(s_par.done, portMAX_DELAY);

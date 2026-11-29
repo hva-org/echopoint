@@ -1,7 +1,8 @@
 # vtts in EchoPoint
 
 On-device text-to-speech runtime used by read-aloud (`CROSSPOINT_TTS`, envs
-`metalio_eink4-audiobook-tts` and the release env `metalio_eink4-audiobook-gh_release`). It is
+`metalio_eink4-audiobook-tts`, the release env `metalio_eink4-audiobook-gh_release` and, on the
+Metalio E-Ink 4 Plus beta branch, `metalio_eink4_plus-audiobook-tts`). It is
 vendored with local patches. Only the English and Vietnamese front-ends are built.
 
 - Upstream: https://github.com/tuanpmt/vtts, tag v0.13.0, commit
@@ -11,7 +12,7 @@ vendored with local patches. Only the English and Vietnamese front-ends are buil
 
 ## Files
 
-Copied unchanged from upstream `runtime/` (but see the last bullet of patch 1 for the two name functions added to `vtts_kernels_ref.c` and `vtts_port_s3.c`):
+Copied unchanged from upstream `runtime/` (but see patch 1 for the two name functions added to `vtts_kernels_ref.c` and `vtts_port_s3.c`, and for the `__XTENSA__` guard around `vtts_port_s3.c`):
 
 | Here | Upstream |
 | --- | --- |
@@ -24,7 +25,7 @@ Copied with local patches (see below): `src/vtts_synth.c`, `src/vtts_text.c`,
 `src/vtts_text_en.c`, `src/port/vtts_par_freertos.c` (from `ports/freertos/`).
 
 New in this repository: `include/vtts_runtime.h`, `include/vtts_par.h`, `src/vtts_rt.h`,
-`src/vtts_runtime.c`, `library.json`, this file.
+`src/vtts_runtime.c`, `src/port/vtts_port_s31.c`, `library.json`, this file.
 
 Not vendored: `vtts_resample.c` (the firmware's `PcmPipeline` resamples), `vtts_re.c`, the other
 language modules, `ports/esp32p4`, tools, tests, bench. `vtts_text_lt.c` is needed even with Spanish,
@@ -72,7 +73,16 @@ watchdog).
   defaults in `vtts_kernels_ref.c`.
 - `vtts_par_enable`, `vtts_par_simd_enable`, `vtts_par_init`, `vtts_par_deinit`,
   `vtts_par_get_stats`, `vtts_port_name`, `vtts_par_name` are declared in `vtts_par.h` (upstream has no header for them).
-- The ESP32-S31 branch is kept as upstream, with the same stop handshake. It is not built here.
+- ESP32-S31 (Metalio E-Ink 4 Plus): upstream's branch claims work from both ends of the range,
+  with the caller on core 1 (PIE) and the worker on core 0 at priority 9. Here the PIE kernels are
+  EchoPoint's own `src/port/vtts_port_s31.c` and run in the worker, which keeps the core, priority
+  and stack macros above (core 1, the only S31 core with PIE). The caller, the synthesis task on
+  core 0, takes the C path and claims single items, not blocks of n / 16.
+- `src/port/vtts_port_s3.c` builds only for Xtensa (`__XTENSA__`).
+- `src/port/vtts_port_s31.c` (new, not from upstream; upstream's `ports/esp32p4` is not vendored)
+  builds only for the ESP32-S31. Its int8 dot products use `esp.vmulas.s8.xacc` on core 1 and the C
+  loop elsewhere. The first call on core 1 checks the vector result against the C one and turns
+  the vector path off on a mismatch.
 
 ### 2. Static data in a caller-provided block (`vtts_synth.c`, `vtts_text.c`, `vtts_text_en.c`, new `vtts_runtime.[ch]`, `vtts_rt.h`)
 
