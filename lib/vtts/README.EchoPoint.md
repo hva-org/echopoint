@@ -39,14 +39,17 @@ Indonesian and Portuguese off: it builds the Unicode tables and the English word
 - `-DVTTS_ENABLE_<L>=0` for the 27 optional languages in `include/vtts_langs.h`.
   English and Vietnamese are always built.
 - `"libArchive": false`: the weak C kernels in `vtts_kernels_ref.c` must lose to the strong ones in
-  `src/port/vtts_port_s3.c` and `vtts_par_freertos.c`. An archive would let the linker pick the
-  weak ones. Check with `objdump -d` on the linked ELF that `vtts_dots_s8s8` contains `ee.vmulas`.
+  `src/port/vtts_port_s3.c`, `src/port/vtts_port_s31.c` and `vtts_par_freertos.c`. An archive would
+  let the linker pick the weak ones. ESP32-S3: check with `objdump -d` on the linked ELF that
+  `vtts_dots_s8s8` contains `ee.vmulas`. ESP32-S31: the boot log line `Read-aloud build: kernels
+  esp32s31-pie` shows that `vtts_port_s31.c` was linked; `kernels c` means it was not (it compiled empty, or the
+  weak default won the link).
 - `vtts_s3_kernel` stays 0, the default: the plain-loop kernel with the frame loop in assembly
   (`dots_frames`). The SIMD path needs 16-byte aligned pointers and lengths that are multiples of
   16, otherwise it runs scalar code: load the model blob at a 16-byte aligned address.
 - Do not define `VTTS_PROFILE`; it needs `vtts_now_us`.
-- The library is in `lib_ignore` of every env except `metalio_eink4-audiobook-tts` and
-  `metalio_eink4-audiobook-gh_release`.
+- The library is in `lib_ignore` of every env except `metalio_eink4-audiobook-tts`,
+  `metalio_eink4-audiobook-gh_release` and `metalio_eink4_plus-audiobook-tts`.
 
 ## Local patches
 
@@ -69,8 +72,8 @@ watchdog).
 - `vtts_par_run` calls `vTaskDelay(1)` when more than 200 ms passed since the last yield.
 - `vtts_par_stats` (raw `printf`) is replaced by `vtts_par_get_stats(vtts_par_stats_t*, reset)`.
 - `vtts_port_name()` and `vtts_par_name()` return the names of the linked kernels for the boot
-  log: `esp32s3-simd` and `freertos` from the ports, `c` and `single-core` from the weak
-  defaults in `vtts_kernels_ref.c`.
+  log: `esp32s3-simd`, `esp32s31-pie` and `freertos` from the ports, `c` and `single-core` from
+  the weak defaults in `vtts_kernels_ref.c`.
 - `vtts_par_enable`, `vtts_par_simd_enable`, `vtts_par_init`, `vtts_par_deinit`,
   `vtts_par_get_stats`, `vtts_port_name`, `vtts_par_name` are declared in `vtts_par.h` (upstream has no header for them).
 - ESP32-S31 (Metalio E-Ink 4 Plus): upstream's branch claims work from both ends of the range,
@@ -126,5 +129,6 @@ returns 0, the synthesis calls return `VTTS_ERR_ARGS`, `vtts_text_to_ids_ex` ret
    Copy the unchanged files over.
 3. Re-run the sources list: `gcc -MM` over the `.c` files shows which `src/*.h` are needed.
 4. Check that no new static array over 512 bytes appeared (`nm -S --size-sort` on the objects,
-   look for `b` and `d` symbols), and that `vtts_dots_s8s8` still has `ee.vmulas`.
+   look for `b` and `d` symbols), that `vtts_dots_s8s8` still has `ee.vmulas` in the S3 build,
+   and that the Plus boot log still says `kernels esp32s31-pie`.
 5. Re-run the host render check and update the commit and tag in this file.

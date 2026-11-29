@@ -3,8 +3,11 @@
 // The Metalio E-Ink 4 Plus audio bus: the board's Bluetooth audio module
 // (BH1098G) on UART1 and a 16 kHz I2S bus that the module clocks. Same calls as
 // the SDK's freeink::metalio audio bus for the E-Ink 4 (MetalioAudio.h), with
-// the Plus wiring from the vendor's config.h (CloudZao/Metalio-E-INK4-Plus,
-// main/boards/metalio-e-ink4-plus/config.h, MIT):
+// the Plus wiring from the vendor's firmware (CloudZao/Metalio-E-INK4-Plus,
+// MIT): pins and expander bits from main/boards/metalio-e-ink4-plus/config.h,
+// the UART port from metalio_e_ink4_plus_board.cc in the same folder, the baud
+// rate and the I2S port and slave role from bluetooth_audio.cc and
+// bt_audio_codec.cc in main/boards/common/audio/bluetooth/.
 // - UART1, TX GPIO39, RX GPIO38, 115200 8N1;
 // - I2S0 slave: BCLK GPIO42, WS GPIO43, DOUT GPIO44 (to the speaker), DIN GPIO45;
 // - amplifier enable on expander P0.4. There is no output route switch. P1.4

@@ -5,17 +5,18 @@
  * ESP32-P4, ESP32-S3: the caller runs [0, mid) while a worker pinned to core 1 runs [mid, n).
  *
  * ESP32-S31: only core 1 has the PIE vector unit, and FreeRTOS moves a task that runs a PIE
- * instruction on core 0 to core 1 for good. The caller (the synthesis task) therefore runs on core 1
- * and the worker on core 0, where the port's int8 kernels take their plain C path (vtts_port_p4.c).
- * The two cores differ in speed (about 8x on the int8 layers, equal on the float passes), so a fixed
- * split does not fit: the caller claims blocks from the front of [0, n) and the worker claims
- * single items from the back until they meet. Every item is computed by one core with the same
- * arithmetic, so results do not depend on the split.
+ * instruction on core 0 to core 1 for good. EchoPoint: the worker runs on core 1, where the int8
+ * kernels of vtts_port_s31.c use PIE, and the caller (the synthesis task, on core 0) takes their
+ * plain C path. The two cores differ in speed (core 1 is several times faster on the int8 layers,
+ * equal on the float passes), so a fixed split does not fit: the caller claims single items from
+ * the front of [0, n) and the worker claims single items from the back until they meet. Every item
+ * is computed by one core with the same arithmetic, so results do not depend on the split.
  *
  * EchoPoint changes (see README.EchoPoint.md): the worker's priority, core and stack are macros;
  * vtts_par_init checks every creation step and vtts_par_run falls back to the calling core when it
  * failed (upstream ignored the failures and then waited forever); vtts_par_deinit stops the worker;
- * vtts_par_run yields to the idle task about every 200 ms; the stats are returned, not printed. */
+ * vtts_par_run yields to the idle task about every 200 ms; the stats are returned, not printed; on
+ * the ESP32-S31 the worker on core 1 runs the PIE kernels and the caller claims single items. */
 #include "vtts_par.h"
 
 #include "esp_timer.h"
@@ -157,7 +158,8 @@ void vtts_par_enable(int on) { s_par.enabled = on; }
 /* EchoPoint: name of the linked runner, for the boot log. */
 const char *vtts_par_name(void) { return "freertos"; }
 
-/* ESP32-S31: whether the int8 layers also use core 0 (plain C kernels there) */
+/* ESP32-S31: whether the int8 layers are split between the cores; 0 runs them on the calling core
+ * (core 0, plain C kernels) */
 static int s_simd_split = 1;
 void vtts_par_simd_enable(int on) { s_simd_split = on; }
 

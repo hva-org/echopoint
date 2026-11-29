@@ -10,7 +10,7 @@
 // module's replies (a headset dropping out or reconnecting) are read behind
 // every screen and queued commands go out without anyone waiting for them.
 //
-// What the device showed:
+// What the E-Ink 4 showed:
 // - The speaker played when the speaker commands were sent again for each
 //   book; renewSpeakerMode() does that without blocking.
 // - Headset commands follow a firmware that drives this module: no mode
