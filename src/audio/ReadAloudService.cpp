@@ -512,6 +512,7 @@ Error ReadAloudService::start(const Config& requested) {
   bufferedSamples_ = 0;
   lowWaterSamples_ = INT32_MAX;
   underruns_ = 0;
+  loggedUnderruns_ = 0;
   sentEnds_ = 0;
   stalledMs_ = 0;
   totalUtterances_ = 0;
