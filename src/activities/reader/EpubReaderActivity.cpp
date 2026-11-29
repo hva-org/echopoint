@@ -456,9 +456,15 @@ bool EpubReaderActivity::makeRoomForChapterBuild() {
 }
 
 bool EpubReaderActivity::buildTickHeapGate() {
+#if CROSSPOINT_AUDIOBOOK
+  // Starting audio needs internal DMA RAM, the S3 keeps none in reserve, and a paused build keeps what it
+  // holds: audio builds keep gating on internal RAM.
+  const auto heap = HalMemory::getInternalHeap();
+#else
   // The heap the build's malloc and new draw from. With PSRAM, small requests fall back to it once internal
   // RAM runs out, so internal RAM alone paused builds for good (OnePage). Without PSRAM both are the same.
   const auto heap = HalMemory::getDefaultHeap();
+#endif
   const bool paused =
       heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
   if (paused && !buildHeapPaused) {
@@ -3109,8 +3115,8 @@ void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int font
       const auto range = block->wordSourceRange(i);
       if (range.start == UINT32_MAX || range.end <= mark.start || range.start >= mark.end) continue;
       const auto wordStyle = static_cast<EpdFontFamily::Style>(block->wordStyle(i) & ~EpdFontFamily::UNDERLINE);
-      const int width = renderer.getTextAdvanceX(clippingWordFont(renderer, fontId, *block, i), text, wordStyle,
-                                                 block->getBlockStyle().characterSpacing);
+      const int width = renderer.getTextAdvanceX(clippingWordFont(renderer, fontId, *block, i), block->laidOutWord(i),
+                                                 wordStyle, block->getBlockStyle().characterSpacing);
       if (width <= 0) continue;
       const Rect rect = clippingWordRect(renderer, fontId, line, i, orientedMarginTop, orientedMarginLeft, width);
       if (rect.width <= 0) continue;

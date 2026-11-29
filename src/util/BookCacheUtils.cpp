@@ -12,7 +12,6 @@
 #include "ClippingStore.h"
 #if CROSSPOINT_AUDIOBOOK
 #include <BookModel.h>
-#include <HalStorage.h>
 
 #include "audio/AudiobookService.h"
 #endif

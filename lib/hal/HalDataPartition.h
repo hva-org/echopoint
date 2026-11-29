@@ -11,6 +11,11 @@
 
 #if CROSSPOINT_TTS
 
+// lib/EpdFont/FlashBlobCache.cpp also writes `spiffs` on ESP32 builds without PSRAM.
+#if defined(ESP_PLATFORM) && !defined(BOARD_HAS_PSRAM)
+#error "Read aloud's word list and FlashBlobCache would share the spiffs partition"
+#endif
+
 #include <esp_partition.h>
 
 #include <cstddef>
