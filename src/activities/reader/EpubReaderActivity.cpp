@@ -88,6 +88,18 @@ constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
 #endif
 
+#if CROSSPOINT_TTS
+// The medium read-aloud shade inks 6 of every 16 pixels: the light gray pattern (x and y even) plus
+// the cells (1, 1) and (3, 3) of each 4x4 tile. That is a 4x4 ordered dither below 6, where light
+// gray is the same dither below 4 and dark gray below 8, so the three shades nest.
+void addMediumShadeDots(const GfxRenderer& renderer, const int x, const int y, const int width, const int height) {
+  for (int py = y + ((1 - y) & 1); py < y + height; py += 2) {
+    const int column = py & 3;  // row 1 of a tile takes column 1, row 3 column 3
+    for (int px = x + ((column - x) & 3); px < x + width; px += 4) renderer.drawPixel(px, py, true);
+  }
+}
+#endif
+
 // Word i's font: headings and CSS font-size runs can differ from the section font.
 int clippingWordFont(const GfxRenderer& renderer, const int fontId, const TextBlock& block, const uint16_t i) {
   return TextBlock::renderFontId(renderer, block.wordFontId(i, fontId), fontId);
@@ -3082,8 +3094,11 @@ void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int font
       }
     } else if (style == readaloud::HighlightStyle::Underline) {
       renderer.fillRect(x, y, width, height, true);
-    } else {
+    } else if (style == readaloud::HighlightStyle::ShadeDark) {
       renderer.fillRectDither(x, y, width, height, Color::DarkGray);
+    } else {
+      renderer.fillRectDither(x, y, width, height, Color::LightGray);
+      if (style == readaloud::HighlightStyle::ShadeMedium) addMediumShadeDots(renderer, x, y, width, height);
     }
   };
 
