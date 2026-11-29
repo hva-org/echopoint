@@ -16,7 +16,7 @@ audiobook player, and read aloud that speaks your EPUB books with voices that
 run on the device. Both play through the built-in speaker or Bluetooth
 headphones.
 
-[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?include_prereleases&label=release)](https://github.com/hva-org/echopoint/releases)
+[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
 [![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=develop&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](licenses/README.md)
 
@@ -121,7 +121,7 @@ them.
 Download the firmware from the
 [latest release](https://github.com/hva-org/echopoint/releases/latest). Each release has
 one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
-`echopoint-2.0.0-echo.2-metalio_eink4.bin`), and a `LICENSE` file. From
+`echopoint-2.1.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file. From
 2.0.0-echo.2, releases also have the read-aloud voices,
 `echopoint-voices-<version>.zip`.
 
@@ -188,16 +188,65 @@ the details.
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.
 
+## Metalio E-Ink 4 Plus (beta)
+
+EchoPoint also runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel),
+with the reader, audiobooks, the speaker, Bluetooth headphones and read
+aloud. The Plus builds come from the `feat/metalio-eink4-plus` branch, on top
+of CrossPoint's own Plus work, which is not released upstream yet. This
+section is only in that branch's README.
+They are published as separate **beta pre-releases** whose tags start with
+`plus-` (for example `plus-2.1.0-echo.1`). The E-Ink 4 releases and **Check
+for Updates** never offer them.
+
+Each Plus beta has:
+- `echopoint-plus-<version>-metalio_eink4_plus-full.bin`: the full flash
+  image for the first install over USB;
+- `echopoint-plus-<version>-metalio_eink4_plus.bin`: the firmware alone, for
+  later updates from the SD card;
+- the read-aloud voices and `LICENSE`, as in the E-Ink 4 releases.
+
+**First install** (over USB, from the stock or any other non-EchoPoint
+firmware; it replaces the firmware and the partition table):
+
+1. Install `esptool` 5.4 or newer (`pip install esptool`). esptool 5.4.0 has
+   written these images to a device at their own offsets; the single
+   full-image command below has not been run on a device yet.
+2. Connect the device by USB. Back up the whole flash first:
+   `esptool --chip esp32s31 read-flash 0 0x1000000 metalio-plus-backup.bin`.
+   Keep this file: it is the only way back to the previous firmware.
+3. Flash the full image:
+   `esptool --chip esp32s31 write-flash 0x0 echopoint-plus-<version>-metalio_eink4_plus-full.bin`.
+   It also erases the device's settings memory (NVS): the key that protected
+   books are tied to and the BLE page-turner pairings. Settings and Wi-Fi
+   networks are on the SD card and stay. Use it once, for the first install,
+   and update later betas from the SD card.
+4. Copy the `voices` folder to the SD card for read aloud (see [Install](#install)).
+
+**Updates**: copy the new `echopoint-plus-<version>-metalio_eink4_plus.bin`
+to the SD card and use **Settings → System → SD Card Firmware Update**.
+**Check for Updates** does not find Plus betas yet. If a later beta changes
+the partition table, its notes will say so and ask for another USB install.
+
+**Beta notes**:
+- Some screen changes flash the panel black and white three times. This
+  comes from the upstream panel driver and is expected in this beta.
+- Building the Plus firmware needs PlatformIO Core 6.2.0. Check out the
+  release tag (`git checkout plus-<version>`), then run
+  `git submodule sync --recursive` and `git submodule update --init --recursive`:
+  the Plus line uses an SDK fork, `hva-org/freeink-sdk`. Then build
+  `metalio_eink4_plus-audiobook-gh_release`.
+
 ## Build from source
 
 Set up the toolchain first; see
 [Getting Started](docs/contributing/getting-started.md). Then build a release
-and flash it over USB (replace `2.0.0-echo.2` with the release you want):
+and flash it over USB (replace `2.1.0-echo.1` with the release you want):
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.0.0-echo.2
+git checkout 2.1.0-echo.1
 git submodule update --init --recursive
 pio run -e metalio_eink4-audiobook-gh_release -t upload
 ```
@@ -213,8 +262,10 @@ version.
 How a release is made:
 
 1. Set the version in `platformio.ini`, section `[crosspoint]`. The format is
-   `<upstream version>-echo.<n>`, for example `2.0.0-echo.1` (CrossPoint
-   2.0.0, EchoPoint build 1).
+   `<version>-echo.<n>`, for example `2.1.0-echo.1`. Up to 2.0.0-echo.2 the
+   version was the CrossPoint release EchoPoint builds on; from 2.1.0-echo.1
+   EchoPoint raises it for its own feature releases. `<n>` counts the builds
+   of one version.
 2. Publish a GitHub release whose tag is exactly that version, without a `v`.
    Mark untested builds as pre-releases.
 3. The [release workflow](.github/workflows/release.yml) builds the firmware
@@ -240,6 +291,14 @@ How a release is made:
 Check for Updates on the device only sees full releases, so a pre-release
 reaches only people who install it themselves.
 
+**Metalio E-Ink 4 Plus betas** are made from the `feat/metalio-eink4-plus`
+branch. The tag is `plus-<version>`, with the version from that branch's
+`platformio.ini`. Publish it as a pre-release with `--latest=false` (the
+release workflow refuses anything else) and `--target feat/metalio-eink4-plus`.
+The workflow attaches the firmware, the full image and `LICENSE`; attach the
+voices zip by hand. Afterwards check that `releases/latest` is still the E-Ink 4
+release, also after promoting or editing a beta.
+
 ## License
 
 - CrossPoint's original code uses the MIT license in [LICENSE](LICENSE).
@@ -252,6 +311,10 @@ reaches only people who install it themselves.
   comes from the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)
   (BSD-2-Clause, see [licenses/cmudict.txt](licenses/cmudict.txt)).
 
+- The Metalio E-Ink 4 Plus firmware also links [EPDiy](https://github.com/Free-Ink/epdiy)
+  (LGPL-3.0), whose S31 port includes code from the vendor firmware
+  [CloudZao/Metalio-E-INK4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus) (MIT).
+
 [licenses/README.md](licenses/README.md) lists all third-party code and
 explains how to get the source for a release.
 
@@ -262,7 +325,11 @@ explains how to get the source for a release.
   funds its contributors through
   [royalty.dev](https://app.royalty.dev/crosspoint-reader/crosspoint-reader).
 - The [FreeInk SDK](https://github.com/Free-Ink/freeink-sdk), for the Metalio
-  E-Ink 4 board support and shared UI.
+  E-Ink 4 and E-Ink 4 Plus board support and shared UI.
+- [EPDiy](https://github.com/vroland/epdiy) by Valentin Roland and its
+  contributors, and the Metalio E-Ink 4 Plus vendor firmware
+  ([CloudZao/Metalio-E-INK4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus)),
+  for the Plus panel driver.
 - [minimp3](https://github.com/lieff/minimp3) by lieff (MP3 decoding).
 - [FAAD2](https://github.com/knik0/faad2) (AAC decoding). Code from FAAD2 is
   copyright (c) Nero AG, www.nero.com.

@@ -396,6 +396,7 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
     jumped_ = false;
     const Meta first = ring_[(ringNext_ + META_RING - ringCount_) % META_RING];
     lastPlayingId_ = first.id;
+    action.jumped = true;
     showPlaying(first, view, action);
   }
   return action;

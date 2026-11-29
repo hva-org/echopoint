@@ -26,6 +26,10 @@ To build the same source revision:
 4. Follow `docs/contributing/getting-started.md` for the build tools.
 5. Build the release firmware with `pio run -e metalio_eink4-audiobook-gh_release`.
 
+For a Metalio E-Ink 4 Plus beta (tag `plus-<version>`), run `git submodule sync --recursive`
+before step 3, because the Plus line uses the SDK fork named in its `.gitmodules`. Build with
+PlatformIO Core 6.2.0 and `pio run -e metalio_eink4_plus-audiobook-gh_release`.
+
 `platformio.ini` selects the platform, dependency versions, build flags, and patch scripts.
 The source packages listed in the release file include third-party code that the GitHub source archive omits.
 The `scripts/` directory contains CrossPoint's changes to those dependencies.
@@ -52,6 +56,8 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | FAAD2 (`lib/faad2`) | GPL-2.0-or-later in `lib/faad2/COPYING`; compatible with the GPLv3 firmware. Built into the EchoPoint audiobook firmware. |
 | Sonic (`lib/sonic`) | Apache-2.0 in `lib/sonic/LICENSE`. Built into the EchoPoint audiobook firmware. |
 | vtts (`lib/vtts`) | Apache-2.0 in `lib/vtts/LICENSE`, notices in `lib/vtts/NOTICE`. Built into the EchoPoint read-aloud firmware. |
+| EPDiy (`freeink-sdk/libs/display/epdiy`) | LGPL-3.0 in its `LICENSE`; the S31 port's changes in its `FREEINK.md`. Built into the Metalio E-Ink 4 Plus firmware only. |
+| Metalio E-Ink 4 Plus vendor firmware | MIT in `metalio_eink4_plus/vendor-firmware-MIT.txt`, for the vendor code and waveform tables in the EPDiy port. Plus firmware only. |
 | CMU Pronouncing Dictionary | BSD-2-Clause in `cmudict.txt`. The English word list (`lex_en.bin` in the voices download) is built from it. |
 
 The read-aloud voices (`echopoint-voices-<version>.zip` on the release page) are vtts v0.13.0 model files under Apache-2.0.

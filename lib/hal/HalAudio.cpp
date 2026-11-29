@@ -3,27 +3,52 @@
 #if CROSSPOINT_AUDIOBOOK
 
 #include <Logging.h>
-#include <MetalioAudio.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include "MetalioPlusAudio.h"
+
+static_assert(!FREEINK_CAP_AUDIO, "The SDK now drives the 4 Plus audio module: replace MetalioPlusAudio.h with it");
+#else
+#include <MetalioAudio.h>
+
 static_assert(FREEINK_DEVICE_METALIO_EINK4 && FREEINK_CAP_AUDIO,
-              "CROSSPOINT_AUDIOBOOK drives the Metalio E-Ink 4 Bluetooth audio module");
+              "CROSSPOINT_AUDIOBOOK drives a Metalio E-Ink 4 or 4 Plus Bluetooth audio module");
+#endif
 
 namespace btmod = metalio_bt;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+namespace metalio = echopoint::metalio_plus_audio;
+#else
 namespace metalio = freeink::metalio;
+#endif
 
 HalAudio halAudio;
 
 namespace {
 constexpr uint32_t WRITE_TIMEOUT_MS = 100;
 constexpr size_t WRITE_FRAMES = HalAudio::WRITE_FRAMES;
+constexpr uint32_t MODULE_UART_BAUD = 115200;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+// The Plus profile has no audio pins (the SDK does not drive this module).
+constexpr int MODULE_UART_RX_PIN = metalio::MODULE_UART_RX_PIN;
+constexpr int MODULE_UART_TX_PIN = metalio::MODULE_UART_TX_PIN;
+constexpr int i2sBclk() { return metalio::I2S_BCLK_PIN; }
+constexpr int i2sWs() { return metalio::I2S_WS_PIN; }
+constexpr int i2sDout() { return metalio::I2S_DOUT_PIN; }
+constexpr int i2sDin() { return metalio::I2S_DIN_PIN; }
+#else
 // UART2 to the module, as in the SDK's acquireAudio().
 constexpr int MODULE_UART_RX_PIN = 47;
 constexpr int MODULE_UART_TX_PIN = 48;
-constexpr uint32_t MODULE_UART_BAUD = 115200;
+int i2sBclk() { return BoardConfig::ACTIVE.audio.bclk; }
+int i2sWs() { return BoardConfig::ACTIVE.audio.lrclk; }
+int i2sDout() { return BoardConfig::ACTIVE.audio.dout; }
+int i2sDin() { return BoardConfig::ACTIVE.mic.data; }
+#endif
 }  // namespace
 
 // The I2S part of the SDK's metalio::acquireAudio() (freeink-sdk
@@ -41,10 +66,10 @@ bool HalAudio::openI2s() {
   cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(metalio::AUDIO_RATE);
   cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_32BIT, I2S_SLOT_MODE_STEREO);
   cfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
-  cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.bclk);
-  cfg.gpio_cfg.ws = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.lrclk);
-  cfg.gpio_cfg.dout = static_cast<gpio_num_t>(BoardConfig::ACTIVE.audio.dout);
-  cfg.gpio_cfg.din = static_cast<gpio_num_t>(BoardConfig::ACTIVE.mic.data);
+  cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(i2sBclk());
+  cfg.gpio_cfg.ws = static_cast<gpio_num_t>(i2sWs());
+  cfg.gpio_cfg.dout = static_cast<gpio_num_t>(i2sDout());
+  cfg.gpio_cfg.din = static_cast<gpio_num_t>(i2sDin());
   if (i2s_channel_init_std_mode(bus.tx, &cfg) != ESP_OK || i2s_channel_init_std_mode(bus.rx, &cfg) != ESP_OK) {
     closeI2s();
     return false;
@@ -52,7 +77,7 @@ bool HalAudio::openI2s() {
   return true;
 }
 
-// Deletes the I2S channels but keeps UART2 and the bus ownership.
+// Deletes the I2S channels but keeps the UART and the bus ownership.
 void HalAudio::closeI2s() {
   auto& bus = metalio::audioBus();
   if (bus.microphone) return;  // shared with a microphone owner; not used in this build
@@ -67,7 +92,7 @@ void HalAudio::closeI2s() {
   bus.tx = bus.rx = nullptr;
 }
 
-// Opens UART2 and the I2S bus the way the SDK's acquireAudio() does, minus
+// Opens the UART and the I2S bus the way the SDK's acquireAudio() does, minus
 // its fixed speaker commands, which would drop a headset link and reach the
 // module just before our own mode commands. acquireAudio() then only takes
 // ownership of the open bus.

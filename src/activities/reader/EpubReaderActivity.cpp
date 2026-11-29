@@ -84,6 +84,26 @@ constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
 #if CROSSPOINT_TTS
 // After this many highlight repaints on one page, the next read-aloud page turn cleans the panel.
 constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
+// With less speech ready than this, the highlight waits. On the 4 Plus a repaint stops synthesis:
+// EPDiy runs the frame on both cores at the top priority for about half a second. On the E-Ink 4 the
+// render runs below the synthesis worker and only shares memory bandwidth, so there the wait mostly
+// delays the highlight.
+constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
+#endif
+
+#if CROSSPOINT_TTS
+// The medium read-aloud shade inks 6 of every 16 pixels: the light gray pattern (x and y even) plus
+// the cells (1, 1) and (3, 3) of each 4x4 tile. That is a 4x4 ordered dither below 6, where light
+// gray is the same dither below 4 and dark gray below 8, so the three shades nest.
+void addMediumShadeDots(const GfxRenderer& renderer, int x, int y, int width, int height) {
+  // In panel pixels, where fillRectDither draws the light gray pattern too (it converts its rect the same way).
+  renderer.physicalRect(x, y, width, height);
+  const GfxRenderer::PhysicalScope physical(renderer);
+  for (int py = y + ((1 - y) & 1); py < y + height; py += 2) {
+    const int column = py & 3;  // row 1 of a tile takes column 1, row 3 column 3
+    for (int px = x + ((column - x) & 3); px < x + width; px += 4) renderer.drawPixel(px, py, true);
+  }
+}
 #endif
 
 // Word i's font: headings and CSS font-size runs can differ from the section font.
@@ -2294,6 +2314,8 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
     pagesUntilFullRefresh = INT_MAX / 2;
     readAloud.countHighlightRepaint();
   }
+  // This paint draws the sentence being read, so a highlight move that waited is shown.
+  highlightPaintDeferred = false;
 #endif
 
   struct PxcSlotGuard {
@@ -2786,6 +2808,7 @@ void EpubReaderActivity::refreshMorePlayRow() {
   renderOverlay();
   if (overlayPopup.isActive()) overlayPopup.render(renderer);  // an open picker stays on top, as in renderBook
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  endOverlayGrayFrame();  // renderOverlay() began one on gray-UI panels
 }
 
 // The page that took highlight repaints is cleaned at its next paint, as by a manual refresh: left
@@ -2990,7 +3013,10 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     }
   }
   // Only the reader's own paint may take it, and that waits until the page is shown again.
-  if (stacked) highlightOnlyPending = false;
+  if (stacked) {
+    highlightOnlyPending = false;
+    highlightPaintDeferred = false;
+  }
   using Request = readaloud::ReadAloudService::ReaderRequest;
   if (!readAloud.active() && READ_ALOUD.pendingRequest() == Request::None) return;
   float touchX = 0.0f;
@@ -3015,6 +3041,27 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   if (!readAloud.active()) return;
   applyReadAloudAction(readAloud.tick(readAloudView(covered)), covered, stacked);
+  if (highlightPaintDeferred && !covered && !READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
+    highlightPaintDeferred = false;
+    // With no page shown (end of book, an empty chapter, a failed build) there is nothing to move.
+    if (section && !isAtEndOfBook() && section->pageCount > 0) {
+      // Paused, nothing is spoken: a normal paint, which leaves no fast frame to clean.
+      if (!READ_ALOUD.isPaused()) highlightOnlyPending = true;
+      requestUpdate();
+    }
+  }
+}
+
+// Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for
+// readAloudTick(), or for any page paint before that.
+void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
+  if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
+    highlightPaintDeferred = true;
+    return;
+  }
+  highlightPaintDeferred = false;
+  highlightOnlyPending = true;
+  requestUpdate();
 }
 
 // Caller holds the render lock. Under another screen (`stacked`) nothing is painted or shown: the
@@ -3053,8 +3100,7 @@ void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::
     }
     requestUpdate();
   } else if (action.repaintHighlight && SETTINGS.readAloud.highlight != readaloud::HighlightStyle::Off) {
-    highlightOnlyPending = true;
-    requestUpdate();
+    requestHighlightPaint(/*waitForSpeech=*/!action.jumped);
   }
   // The speech is past the end of a partial cache while the reader is far from it.
   if (action.extendBuild && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&
@@ -3101,8 +3147,11 @@ void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int font
       }
     } else if (style == readaloud::HighlightStyle::Underline) {
       renderer.fillRect(x, y, width, height, true);
-    } else {
+    } else if (style == readaloud::HighlightStyle::ShadeDark) {
       renderer.fillRectDither(x, y, width, height, Color::DarkGray);
+    } else {
+      renderer.fillRectDither(x, y, width, height, Color::LightGray);
+      if (style == readaloud::HighlightStyle::ShadeMedium) addMediumShadeDots(renderer, x, y, width, height);
     }
   };
 

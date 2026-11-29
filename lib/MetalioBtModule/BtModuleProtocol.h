@@ -1,6 +1,7 @@
 #pragma once
 
-// Text protocol of the Metalio E-Ink 4 Bluetooth audio module (UART2, 115200).
+// Text protocol of the Metalio Bluetooth audio module, 115200 baud: UART2 on the
+// E-Ink 4, UART1 on the E-Ink 4 Plus.
 // Commands and replies follow the vendor's MetalioClaw4 firmware
 // (main/display/screen/bluetooth_screen/bluetooth_screen.cc); the E-Ink 4
 // SDK sends the same mode-1 sequence. Pure code: no Arduino or SDK types.

@@ -93,6 +93,9 @@ def add_middleware(env):
     patched = []
 
     def s31_nimble_sources(node):
+        # An earlier middleware may hand over an object it built (git_branch.py does for version files).
+        if not hasattr(node, "srcnode"):
+            return node
         source = os.path.normcase(node.srcnode().get_abspath())
         if not source.startswith(library_src):
             return node

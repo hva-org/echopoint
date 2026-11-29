@@ -512,6 +512,7 @@ Error ReadAloudService::start(const Config& requested) {
   bufferedSamples_ = 0;
   lowWaterSamples_ = INT32_MAX;
   underruns_ = 0;
+  loggedUnderruns_ = 0;
   sentEnds_ = 0;
   stalledMs_ = 0;
   totalUtterances_ = 0;
@@ -767,6 +768,11 @@ bool ReadAloudService::isSynthesizingOrPlaying() const {
   if (s == State::Idle) return false;
   if (s == State::Loading) return true;
   return streamOn_.load() || (synthWorking_.load() && !synthBlocked_.load()) || (waiting_ && !isPaused());
+}
+
+bool ReadAloudService::speechBufferBelow(const uint32_t ms) const {
+  const bool moreComing = synthWorking_.load() || slotQueued_.load() > 0;
+  return moreComing && bufferedSamples_.load() < static_cast<int32_t>(ms * (HalAudio::SAMPLE_RATE / 1000));
 }
 
 // ---------------------------------------------------------------------------

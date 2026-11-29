@@ -72,7 +72,7 @@ In `libfaad/common.c`, so that `config.h` can choose the allocator:
      return malloc(size);
 ```
 
-Only the `metalio_eink4-audiobook` environments build this library; the other
+Only the EchoPoint audiobook environments (`metalio_eink4-audiobook*`, `metalio_eink4_plus-audiobook-tts`) build this library; the other
 environments list it in `lib_ignore`. Do not reformat these files.
 
 To update, copy the files listed above from a newer release, apply the

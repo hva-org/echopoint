@@ -1,7 +1,8 @@
 # vtts in EchoPoint
 
 On-device text-to-speech runtime used by read-aloud (`CROSSPOINT_TTS`, envs
-`metalio_eink4-audiobook-tts` and the release env `metalio_eink4-audiobook-gh_release`). It is
+`metalio_eink4-audiobook-tts`, the release env `metalio_eink4-audiobook-gh_release` and, on the
+Metalio E-Ink 4 Plus beta branch, `metalio_eink4_plus-audiobook-tts`). It is
 vendored with local patches. Only the English and Vietnamese front-ends are built.
 
 - Upstream: https://github.com/tuanpmt/vtts, tag v0.13.0, commit
@@ -11,7 +12,7 @@ vendored with local patches. Only the English and Vietnamese front-ends are buil
 
 ## Files
 
-Copied unchanged from upstream `runtime/` (but see the last bullet of patch 1 for the two name functions added to `vtts_kernels_ref.c` and `vtts_port_s3.c`):
+Copied unchanged from upstream `runtime/` (but see patch 1 for the two name functions added to `vtts_kernels_ref.c` and `vtts_port_s3.c`, and for the `__XTENSA__` guard around `vtts_port_s3.c`):
 
 | Here | Upstream |
 | --- | --- |
@@ -24,7 +25,7 @@ Copied with local patches (see below): `src/vtts_synth.c`, `src/vtts_text.c`,
 `src/vtts_text_en.c`, `src/port/vtts_par_freertos.c` (from `ports/freertos/`).
 
 New in this repository: `include/vtts_runtime.h`, `include/vtts_par.h`, `src/vtts_rt.h`,
-`src/vtts_runtime.c`, `library.json`, this file.
+`src/vtts_runtime.c`, `src/port/vtts_port_s31.c`, `library.json`, this file.
 
 Not vendored: `vtts_resample.c` (the firmware's `PcmPipeline` resamples), `vtts_re.c`, the other
 language modules, `ports/esp32p4`, tools, tests, bench. `vtts_text_lt.c` is needed even with Spanish,
@@ -38,14 +39,17 @@ Indonesian and Portuguese off: it builds the Unicode tables and the English word
 - `-DVTTS_ENABLE_<L>=0` for the 27 optional languages in `include/vtts_langs.h`.
   English and Vietnamese are always built.
 - `"libArchive": false`: the weak C kernels in `vtts_kernels_ref.c` must lose to the strong ones in
-  `src/port/vtts_port_s3.c` and `vtts_par_freertos.c`. An archive would let the linker pick the
-  weak ones. Check with `objdump -d` on the linked ELF that `vtts_dots_s8s8` contains `ee.vmulas`.
+  `src/port/vtts_port_s3.c`, `src/port/vtts_port_s31.c` and `vtts_par_freertos.c`. An archive would
+  let the linker pick the weak ones. ESP32-S3: check with `objdump -d` on the linked ELF that
+  `vtts_dots_s8s8` contains `ee.vmulas`. ESP32-S31: the boot log line `Read-aloud build: kernels
+  esp32s31-pie` shows that `vtts_port_s31.c` was linked; `kernels c` means it was not (it compiled empty, or the
+  weak default won the link).
 - `vtts_s3_kernel` stays 0, the default: the plain-loop kernel with the frame loop in assembly
   (`dots_frames`). The SIMD path needs 16-byte aligned pointers and lengths that are multiples of
   16, otherwise it runs scalar code: load the model blob at a 16-byte aligned address.
 - Do not define `VTTS_PROFILE`; it needs `vtts_now_us`.
-- The library is in `lib_ignore` of every env except `metalio_eink4-audiobook-tts` and
-  `metalio_eink4-audiobook-gh_release`.
+- The library is in `lib_ignore` of every env except `metalio_eink4-audiobook-tts`,
+  `metalio_eink4-audiobook-gh_release` and `metalio_eink4_plus-audiobook-tts`.
 
 ## Local patches
 
@@ -68,11 +72,20 @@ watchdog).
 - `vtts_par_run` calls `vTaskDelay(1)` when more than 200 ms passed since the last yield.
 - `vtts_par_stats` (raw `printf`) is replaced by `vtts_par_get_stats(vtts_par_stats_t*, reset)`.
 - `vtts_port_name()` and `vtts_par_name()` return the names of the linked kernels for the boot
-  log: `esp32s3-simd` and `freertos` from the ports, `c` and `single-core` from the weak
-  defaults in `vtts_kernels_ref.c`.
+  log: `esp32s3-simd`, `esp32s31-pie` and `freertos` from the ports, `c` and `single-core` from
+  the weak defaults in `vtts_kernels_ref.c`.
 - `vtts_par_enable`, `vtts_par_simd_enable`, `vtts_par_init`, `vtts_par_deinit`,
   `vtts_par_get_stats`, `vtts_port_name`, `vtts_par_name` are declared in `vtts_par.h` (upstream has no header for them).
-- The ESP32-S31 branch is kept as upstream, with the same stop handshake. It is not built here.
+- ESP32-S31 (Metalio E-Ink 4 Plus): upstream's branch claims work from both ends of the range,
+  with the caller on core 1 (PIE) and the worker on core 0 at priority 9. Here the PIE kernels are
+  EchoPoint's own `src/port/vtts_port_s31.c` and run in the worker, which keeps the core, priority
+  and stack macros above (core 1, the only S31 core with PIE). The caller, the synthesis task on
+  core 0, takes the C path and claims single items, not blocks of n / 16.
+- `src/port/vtts_port_s3.c` builds only for Xtensa (`__XTENSA__`).
+- `src/port/vtts_port_s31.c` (new, not from upstream; upstream's `ports/esp32p4` is not vendored)
+  builds only for the ESP32-S31. Its int8 dot products use `esp.vmulas.s8.xacc` on core 1 and the C
+  loop elsewhere. The first call on core 1 checks the vector result against the C one and turns
+  the vector path off on a mismatch.
 
 ### 2. Static data in a caller-provided block (`vtts_synth.c`, `vtts_text.c`, `vtts_text_en.c`, new `vtts_runtime.[ch]`, `vtts_rt.h`)
 
@@ -116,5 +129,6 @@ returns 0, the synthesis calls return `VTTS_ERR_ARGS`, `vtts_text_to_ids_ex` ret
    Copy the unchanged files over.
 3. Re-run the sources list: `gcc -MM` over the `.c` files shows which `src/*.h` are needed.
 4. Check that no new static array over 512 bytes appeared (`nm -S --size-sort` on the objects,
-   look for `b` and `d` symbols), and that `vtts_dots_s8s8` still has `ee.vmulas`.
+   look for `b` and `d` symbols), that `vtts_dots_s8s8` still has `ee.vmulas` in the S3 build,
+   and that the Plus boot log still says `kernels esp32s31-pie`.
 5. Re-run the host render check and update the commit and tag in this file.

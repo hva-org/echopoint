@@ -183,12 +183,15 @@ void AudioControls::playButton(Screen& screen, const fui::Rect rect, const fui::
 
 void AudioControls::transportRow(Screen& screen, const fui::Rect band, const TransportSizes& sizes,
                                  const fui::ActionId action, const TransportValues& values, const PlayState state) {
-  const int16_t total = static_cast<int16_t>(2 * sizes.chapter + 2 * sizes.skip + sizes.play + 4 * sizes.gap);
+  const int buttons = 2 * sizes.chapter + 2 * sizes.skip + sizes.play;
+  // A narrow band (the 4 Plus portrait player) takes the room from the gaps; the buttons keep their size.
+  const auto gap = static_cast<int16_t>(std::max(0, std::min<int>(sizes.gap, (band.width - buttons) / 4)));
+  const auto total = static_cast<int16_t>(buttons + 4 * gap);
   int16_t x = static_cast<int16_t>(band.x + (band.width - total) / 2);
   const int16_t centerY = static_cast<int16_t>(band.y + band.height / 2);
-  const auto place = [&x, centerY, &sizes](const int16_t size) {
+  const auto place = [&x, centerY, gap](const int16_t size) {
     const fui::Rect rect{x, static_cast<int16_t>(centerY - size / 2), size, size};
-    x = static_cast<int16_t>(x + size + sizes.gap);
+    x = static_cast<int16_t>(x + size + gap);
     return rect;
   };
   iconButton(screen, place(sizes.chapter), Icon::PreviousChapter, action, values.previousChapter);

@@ -1,6 +1,6 @@
 #pragma once
 
-// Raw access to the unused `spiffs` data partition (partitions.csv), which read-aloud uses to keep
+// Raw access to the unused `spiffs` data partition (partitions.csv, partitions_plus.csv), which read-aloud uses to keep
 // its English word list in flash: erase, write, read, and a read-only memory map.
 //
 // Threads: every call takes one mutex. Erase and write stall the flash cache of both cores, so
