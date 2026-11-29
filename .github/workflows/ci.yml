@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# Pushes to develop run on the owner's self-hosted runners (label blue-machine).
+# Pull requests stay on GitHub-hosted runners: this is a public repository, and
+# a pull request from a fork must not run code on the owner's machine.
 jobs:
   clang-format:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,7 +37,7 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -88,7 +91,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.env }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -205,7 +208,7 @@ jobs:
           if-no-files-found: error
 
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -246,7 +249,7 @@ jobs:
       - cppcheck
       - unit-tests
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - name: Fail because needed jobs failed
         # Fail if any job failed or was cancelled (skipped jobs are ok)
