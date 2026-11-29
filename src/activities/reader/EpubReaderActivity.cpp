@@ -82,9 +82,10 @@ constexpr int CLIP_SELECTION_PAGE_WINDOW = 3;
 #if CROSSPOINT_TTS
 // After this many highlight repaints on one page, the next read-aloud page turn cleans the panel.
 constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
-// A highlight repaint takes processor time from synthesis (on the 4 Plus, EPDiy runs the frame on
-// both cores at the top priority for about half a second). With less speech ready than this, the
-// highlight waits, so the voice does not stutter.
+// With less speech ready than this, the highlight waits. On the 4 Plus a repaint stops synthesis:
+// EPDiy runs the frame on both cores at the top priority for about half a second. On the E-Ink 4 the
+// render runs below the synthesis worker and only shares memory bandwidth, so there the wait mostly
+// delays the highlight.
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
 #endif
 
@@ -2993,9 +2994,12 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   applyReadAloudAction(readAloud.tick(readAloudView(covered)), covered, stacked);
   if (highlightPaintDeferred && !covered && !READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = false;
-    // Paused, nothing is spoken: a normal paint, which leaves no fast frame to clean.
-    if (!READ_ALOUD.isPaused()) highlightOnlyPending = true;
-    requestUpdate();
+    // With no page shown (end of book, an empty chapter, a failed build) there is nothing to move.
+    if (section && !isAtEndOfBook() && section->pageCount > 0) {
+      // Paused, nothing is spoken: a normal paint, which leaves no fast frame to clean.
+      if (!READ_ALOUD.isPaused()) highlightOnlyPending = true;
+      requestUpdate();
+    }
   }
 }
 
