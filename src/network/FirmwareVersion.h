@@ -3,9 +3,10 @@
 #include <cstdio>
 #include <cstring>
 
-// Release versions are "<major>.<minor>.<patch>-echo.<n>": the upstream
-// CrossPoint base, then the EchoPoint release counter on that base. Dev and
-// release-candidate builds append "-dev-<branch>-<sha>" or "-rc+<sha>".
+// Release versions are "<major>.<minor>.<patch>-echo.<n>": EchoPoint's version
+// (the CrossPoint base up to 2.0.0-echo.2), then a release counter. isNewer()
+// compares the version first. Dev and release-candidate builds append
+// "-dev-<branch>-<sha>" or "-rc+<sha>".
 namespace firmware_version {
 
 struct Parts {

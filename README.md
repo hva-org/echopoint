@@ -16,7 +16,7 @@ audiobook player, and read aloud that speaks your EPUB books with voices that
 run on the device. Both play through the built-in speaker or Bluetooth
 headphones.
 
-[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?include_prereleases&label=release)](https://github.com/hva-org/echopoint/releases)
+[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
 [![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=develop&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](licenses/README.md)
 
