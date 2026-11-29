@@ -217,9 +217,10 @@ firmware; it replaces the firmware and the partition table):
    Keep this file: it is the only way back to the previous firmware.
 3. Flash the full image:
    `esptool --chip esp32s31 write-flash 0x0 echopoint-plus-<version>-metalio_eink4_plus-full.bin`.
-   It also erases the settings memory (NVS): the device key that protected
-   books are tied to, Bluetooth pairings and saved settings. Use it once, for
-   the first install, and update later betas from the SD card.
+   It also erases the device's settings memory (NVS): the key that protected
+   books are tied to and the BLE page-turner pairings. Settings and Wi-Fi
+   networks are on the SD card and stay. Use it once, for the first install,
+   and update later betas from the SD card.
 4. Copy the `voices` folder to the SD card for read aloud (see [Install](#install)).
 
 **Updates**: copy the new `echopoint-plus-<version>-metalio_eink4_plus.bin`

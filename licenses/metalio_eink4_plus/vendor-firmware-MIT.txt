@@ -3,7 +3,8 @@ Metalio E-Ink 4 Plus vendor firmware (MIT)
 The EPDiy port in the FreeInk SDK (libs/display/epdiy, see its FREEINK.md) includes code
 and waveform tables from the vendor firmware, CloudZao/Metalio-E-INK4-Plus at commit
 690a023c66862af103a3187464373ee7c5efcd14 (main/boards/metalio-e-ink4-plus/display/).
-That repository is licensed as follows.
+That repository is licensed as follows. The port's my_gray8_* tables carry their own
+Apache-2.0 license (waveforms/LICENSE.gray8) and are not linked into this firmware.
 
 MIT License
 
