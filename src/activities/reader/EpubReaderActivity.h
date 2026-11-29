@@ -252,6 +252,9 @@ class EpubReaderActivity final : public ReaderActivity {
   std::atomic<bool> highlightOnlyPending{false};
   // True while the render task paints for the highlight only: fast refresh, no refresh count used.
   bool highlightOnlyPaint = false;
+  // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
+  // the next page paint clears).
+  std::atomic<bool> highlightPaintDeferred{false};
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
     int spine = -1;
@@ -265,6 +268,7 @@ class EpubReaderActivity final : public ReaderActivity {
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
+  void requestHighlightPaint(bool waitForSpeech);
   void beginReadAloud(bool mayImport, bool stacked);
   void startReadAloud();
   void toggleReadAloud();

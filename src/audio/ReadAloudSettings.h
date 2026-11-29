@@ -17,8 +17,11 @@ inline constexpr uint8_t VOICE_CHOICE_COUNT = 4;
 enum class VoiceSize : uint8_t { S, M };
 inline constexpr uint8_t VOICE_SIZE_COUNT = 2;
 
-enum class HighlightStyle : uint8_t { Underline, Shade, Off };
-inline constexpr uint8_t HIGHLIGHT_STYLE_COUNT = 3;
+// Saved in settings.json as its number: never renumber. 0-2 shipped in 2.0.0-echo.2, where 1 was the
+// only shade; new styles go at the end.
+enum class HighlightStyle : uint8_t { Underline = 0, ShadeDark = 1, Off = 2, ShadeLight = 3, ShadeMedium = 4 };
+inline constexpr uint8_t HIGHLIGHT_STYLE_COUNT = 5;
+static_assert(static_cast<uint8_t>(HighlightStyle::ShadeMedium) + 1 == HIGHLIGHT_STYLE_COUNT, "readJson range");
 
 struct ReadAloudSettings {
   bool enabled = false;  // the reader offers Start; the voice loads at the first Start in a book

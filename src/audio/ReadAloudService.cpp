@@ -769,6 +769,11 @@ bool ReadAloudService::isSynthesizingOrPlaying() const {
   return streamOn_.load() || (synthWorking_.load() && !synthBlocked_.load()) || (waiting_ && !isPaused());
 }
 
+bool ReadAloudService::speechBufferBelow(const uint32_t ms) const {
+  const bool moreComing = synthWorking_.load() || slotQueued_.load() > 0;
+  return moreComing && bufferedSamples_.load() < static_cast<int32_t>(ms * (HalAudio::SAMPLE_RATE / 1000));
+}
+
 // ---------------------------------------------------------------------------
 // Queue
 
