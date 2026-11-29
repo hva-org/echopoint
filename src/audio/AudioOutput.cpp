@@ -121,6 +121,16 @@ void tickOutput(const bool storageFree) {
   if (hold == Hold::RestoreWhenFree && pendingPick[0] == '\0' && !halAudio.isBusy()) applySaved();
 }
 
+bool outputSetUp() {
+  return halAudio.output() == HalAudio::Output::Headphones ? halAudio.headsetReady() : halAudio.modeSettled();
+}
+
+bool outputReady() { return outputSetUp() && halAudio.clockConfirmed(); }
+
+bool outputLost() {
+  return halAudio.output() == HalAudio::Output::Headphones ? !halAudio.headsetConnected() : !halAudio.modeSettled();
+}
+
 HalAudio::Output currentOutput() { return halAudio.isOpen() ? halAudio.output() : savedOutput(); }
 
 const char* outputName() {

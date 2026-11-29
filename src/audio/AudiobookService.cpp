@@ -54,21 +54,6 @@ constexpr uint32_t WRITE_TIMEOUT_MS = 100;
 constexpr uint32_t OUTPUT_STALL_MS = 2000;
 // Covers a reconnect inside HalAudio::wakeOutput().
 constexpr unsigned long LINK_WAIT_MS = 45000;
-
-// The module is set up for the output: speaker mode, or a linked headset told
-// to play.
-bool outputSetUp() {
-  return halAudio.output() == HalAudio::Output::Headphones ? halAudio.headsetReady() : halAudio.modeSettled();
-}
-
-// Playback may start: set up, and a check found the module clocking the bus.
-bool outputReady() { return outputSetUp() && halAudio.clockConfirmed(); }
-
-// Playing must stop: the mode changed or the headset link went away. Looser
-// than !outputReady(), so a queued module command does not stop playback.
-bool outputLost() {
-  return halAudio.output() == HalAudio::Output::Headphones ? !halAudio.headsetConnected() : !halAudio.modeSettled();
-}
 constexpr unsigned long SAVE_INTERVAL_MS = 30000;
 constexpr uint64_t RESTART_CHAPTER_MS = 3000;
 

@@ -43,6 +43,17 @@ void applySavedOutput();
 // pass; a pick is saved only while `storageFree` (not during USB Drive).
 void tickOutput(bool storageFree);
 
+// The module is set up for the output: speaker mode, or a linked headset told
+// to play.
+bool outputSetUp();
+
+// Playback may start: set up, and a check found the module clocking the bus.
+bool outputReady();
+
+// Playing must stop: the mode changed or the headset link went away. Looser
+// than !outputReady(), so a queued module command does not stop playback.
+bool outputLost();
+
 // The module's output once anything used audio since boot, else the saved one.
 HalAudio::Output currentOutput();
 
