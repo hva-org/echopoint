@@ -3,6 +3,9 @@ name: Compile Release
 # Build and attach the EchoPoint firmware after a release or pre-release is
 # published. The tag supplies the source revision and the asset version; OTA
 # looks for echopoint-<tag>-metalio_eink4.bin, so the tag has no "v" prefix.
+# A tag "plus-<version>" is a Metalio E-Ink 4 Plus beta, made from the Plus
+# branch: it gets the Plus firmware and also a full flash image for the first
+# install over USB.
 
 on:
   release:
@@ -13,14 +16,32 @@ permissions:
 
 # Releases are published only by the owner, so they build on the owner's
 # self-hosted runners (label blue-machine).
-env:
-  PIO_ENV: metalio_eink4-audiobook-gh_release
-  DEVICE: metalio_eink4
-
 jobs:
   build-release:
     runs-on: [self-hosted, blue-machine]
+    outputs:
+      device: ${{ steps.device.outputs.device }}
     steps:
+      - name: Select the device
+        id: device
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          case "$RELEASE_TAG" in
+            plus-*)
+              device=metalio_eink4_plus
+              echo "PIO_ENV=metalio_eink4_plus-audiobook-gh_release" >> "$GITHUB_ENV"
+              echo "VERSION=${RELEASE_TAG#plus-}" >> "$GITHUB_ENV"
+              ;;
+            *)
+              device=metalio_eink4
+              echo "PIO_ENV=metalio_eink4-audiobook-gh_release" >> "$GITHUB_ENV"
+              echo "VERSION=$RELEASE_TAG" >> "$GITHUB_ENV"
+              ;;
+          esac
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          echo "device=$device" >> "$GITHUB_OUTPUT"
+
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.event.release.tag_name }}
@@ -31,8 +52,8 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           configured_version="$(sed -n 's/^version = //p' platformio.ini | head -n1)"
-          if [ "$RELEASE_TAG" != "$configured_version" ]; then
-            echo "::error::Tag '$RELEASE_TAG' must equal the platformio.ini version '$configured_version'."
+          if [ "$VERSION" != "$configured_version" ]; then
+            echo "::error::Tag '$RELEASE_TAG' must name the platformio.ini version '$configured_version'."
             exit 1
           fi
 
@@ -87,6 +108,29 @@ jobs:
           cp ".pio/build/${PIO_ENV}/firmware.bin" "$asset"
           echo "name=$asset" >> "$GITHUB_OUTPUT"
 
+      # The Plus has its own partition table, so its first install writes the
+      # bootloader, the table and the app together. The platform's factory
+      # image holds them all, for offset 0x0.
+      - name: Prepare full flash image
+        if: env.DEVICE == 'metalio_eink4_plus'
+        id: full
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          image="echopoint-${RELEASE_TAG}-${DEVICE}-full.bin"
+          cp ".pio/build/${PIO_ENV}/firmware.factory.bin" "$image"
+          echo "name=$image" >> "$GITHUB_OUTPUT"
+
+      - name: Stage full flash image
+        if: env.DEVICE == 'metalio_eink4_plus'
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ steps.full.outputs.name }}
+          path: ${{ steps.full.outputs.name }}
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
       - name: Prepare license asset
         run: python3 scripts/build_release_license.py --env "$PIO_ENV" --output dist/LICENSE
 
@@ -130,11 +174,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          DEVICE: ${{ needs.build-release.outputs.device }}
         run: |
-          asset="dist/echopoint-${RELEASE_TAG}-${DEVICE}.bin"
-          # Exactly one firmware image and the license file.
-          test -s "$asset"
-          test -s dist/LICENSE
-          test "$(find dist -type f | wc -l)" -eq 2
-          gh release upload "$RELEASE_TAG" "$asset" dist/LICENSE \
+          set -euo pipefail
+          assets=("dist/echopoint-${RELEASE_TAG}-${DEVICE}.bin")
+          if [ "$DEVICE" = metalio_eink4_plus ]; then
+            assets+=("dist/echopoint-${RELEASE_TAG}-${DEVICE}-full.bin")
+          fi
+          assets+=(dist/LICENSE)
+          # Exactly these files: the firmware, the Plus full image, the license.
+          for asset in "${assets[@]}"; do test -s "$asset"; done
+          test "$(find dist -type f | wc -l)" -eq "${#assets[@]}"
+          gh release upload "$RELEASE_TAG" "${assets[@]}" \
             --repo "$GITHUB_REPOSITORY" --clobber

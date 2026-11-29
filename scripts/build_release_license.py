@@ -29,6 +29,10 @@ VENDORED_NOTICES = {
     "lib/sonic": ("LICENSE",),
     "lib/vtts": ("LICENSE", "NOTICE"),
 }
+# SDK libraries that only some boards link, by environment name prefix.
+BOARD_NOTICES = {
+    "metalio_eink4_plus": ("libs/display/epdiy", ("LICENSE", "FREEINK.md")),
+}
 
 
 def git(*args: str) -> str:
@@ -40,6 +44,32 @@ def git(*args: str) -> str:
 def sdk_source_url() -> str:
     # The pinned SDK commit may exist only in the fork that .gitmodules names.
     return git("config", "-f", ".gitmodules", "submodule.freeink-sdk.url").removesuffix(".git")
+
+
+def chip(environment: str) -> str:
+    return "esp32s31" if environment.startswith("metalio_eink4_plus") else "esp32s3"
+
+
+def board_notices(environment: str) -> list[str]:
+    """SDK files, relative to freeink-sdk, that the environment's board adds."""
+    return [
+        f"{directory}/{filename}"
+        for prefix, (directory, filenames) in BOARD_NOTICES.items()
+        if environment.startswith(prefix)
+        for filename in filenames
+    ]
+
+
+def idf_source_url(packages_dir: Path) -> str:
+    # The prebuilt Arduino libraries name the ESP-IDF they were built from, for example
+    # "6.1.0+sha.94639ab7251"; framework-espidf does not follow the board's platform.
+    package = packages_dir / "framework-arduinoespressif32-libs" / "package.json"
+    if not package.is_file():
+        raise ValueError(f"Missing ESP-IDF version: {package}")
+    version, _, commit = json.loads(package.read_text(encoding="utf-8"))["version"].partition("+sha.")
+    if not commit:
+        raise ValueError(f"No ESP-IDF commit in {package}: {version}")
+    return f"https://github.com/espressif/esp-idf/tree/{commit} (ESP-IDF {version})"
 
 
 def section(title: str, body: str) -> str:
@@ -128,7 +158,7 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         text += section("ESP-IDF: source package", source_reference(idf))
     text += section(
         "ESP-IDF source",
-        "https://github.com/espressif/esp-idf/tree/v5.5.5\n"
+        f"{idf_source_url(packages_dir)}\n"
         "Some platform libraries arrive as binaries. Their source obligations remain open.\n"
         "See licenses/README.md for the remaining license questions.",
     )
@@ -138,6 +168,7 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         "LICENSE", "NOTICE", "libs/assets/Icons/lucide/LICENSE",
         "libs/font/FreeInkFont/third_party/freetype/LICENSE.TXT",
         "libs/font/FreeInkFont/third_party/freetype/FTL.TXT",
+        *board_notices(environment),
     ):
         text += section(f"FreeInk SDK/{filename}", (sdk / filename).read_text())
     text += section(
@@ -158,7 +189,10 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         *framework.glob("cores/esp32/**/*.cpp"),
         *dependency_sources,
     ]
-    tinyusb = packages_dir / "framework-arduinoespressif32-libs/esp32s3/include/arduino_tinyusb/tinyusb/src/tusb.h"
+    tinyusb = (
+        packages_dir / "framework-arduinoespressif32-libs" / chip(environment)
+        / "include/arduino_tinyusb/tinyusb/src/tusb.h"
+    )
     if tinyusb.is_file():
         paths.append(tinyusb)
     for name in (

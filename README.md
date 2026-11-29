@@ -188,6 +188,47 @@ the details.
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.
 
+## Metalio E-Ink 4 Plus (beta)
+
+EchoPoint also runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel),
+with the reader, audiobooks, the speaker, Bluetooth headphones and read
+aloud. The Plus builds come from the `feat/metalio-eink4-plus` branch, on top
+of CrossPoint's own Plus work, which is not released upstream yet.
+They are published as separate **beta pre-releases** whose tags start with
+`plus-` (for example `plus-2.1.0-echo.1`). The E-Ink 4 releases and **Check
+for Updates** never offer them.
+
+Each Plus beta has:
+- `echopoint-plus-<version>-metalio_eink4_plus-full.bin`: the full flash
+  image for the first install over USB;
+- `echopoint-plus-<version>-metalio_eink4_plus.bin`: the firmware alone, for
+  later updates from the SD card;
+- the read-aloud voices and `LICENSE`, as in the E-Ink 4 releases.
+
+**First install** (over USB; this replaces the stock or any other firmware
+and its partition table):
+
+1. Install `esptool` 5.4 or newer (`pip install esptool`); 5.4.0 is the
+   version this was tested with.
+2. Connect the device by USB. Back up the whole flash first:
+   `esptool --chip esp32s31 read-flash 0 0x1000000 metalio-plus-backup.bin`.
+   Keep this file: it is the only way back to the previous firmware.
+3. Flash the full image:
+   `esptool --chip esp32s31 write-flash 0x0 echopoint-plus-<version>-metalio_eink4_plus-full.bin`.
+4. Copy the `voices` folder to the SD card for read aloud (see [Install](#install)).
+
+**Updates**: copy the new `echopoint-plus-<version>-metalio_eink4_plus.bin`
+to the SD card and use **Settings → System → SD Card Firmware Update**.
+**Check for Updates** does not find Plus betas yet.
+
+**Beta notes**:
+- Some screen changes flash the panel black and white three times. This
+  comes from the upstream panel driver and is expected in this beta.
+- Building the Plus firmware needs PlatformIO Core 6.2.0. After checking out
+  the Plus branch, run `git submodule sync --recursive` and
+  `git submodule update --init --recursive`: the branch uses an SDK fork,
+  `hva-org/freeink-sdk`. Then build `metalio_eink4_plus-audiobook-gh_release`.
+
 ## Build from source
 
 Set up the toolchain first; see

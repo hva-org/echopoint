@@ -679,7 +679,7 @@ The audiobook player is part of EchoPoint for the Metalio E-Ink 4: the release f
 
 ### 3.10 Read Aloud (EchoPoint)
 
-Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet. It is part of EchoPoint 2.0.0-echo.2 and later for the Metalio E-Ink 4. The voices are AI-generated, not recordings of real people.
+Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet. It is part of EchoPoint 2.0.0-echo.2 and later for the Metalio E-Ink 4, and of the Metalio E-Ink 4 Plus betas (`plus-` releases). The voices are AI-generated, not recordings of real people.
 
 - **Voices**: Download `echopoint-voices-<version>.zip` from the [release page](https://github.com/hva-org/echopoint/releases) and copy its `voices` folder to the root of the SD card, so the card has `/voices/` with the voice files and `lex_en.bin`. Keep the file names. There are voices for English, Vietnamese, and Vietnamese with English words, each in two sizes: **S** starts faster and uses less memory, **M** sounds better.
 - **Turning it on**: Open a book, open the Reader Menu and choose **Read Aloud Settings**. Turn on **Enable Read Aloud** and go back. The firmware then checks that the voice file is on the card. The first time, it also copies the English word list into its flash memory, which takes about 20 seconds. A missing file is reported at this point. Until read aloud is enabled, **Start Read Aloud** only shows a reminder to enable it.
