@@ -33,6 +33,10 @@ VENDORED_NOTICES = {
 BOARD_NOTICES = {
     "metalio_eink4_plus": ("libs/display/epdiy", ("LICENSE", "FREEINK.md")),
 }
+# Board-only notices kept in this repository, in licenses/<prefix>/.
+BOARD_LICENSE_DIRS = ("metalio_eink4_plus",)
+# An LGPL library in the SDK that a board links, named in the LICENSE header.
+BOARD_LGPL_LIBRARY = {"metalio_eink4_plus": ("EPDiy", "libs/display/epdiy")}
 
 
 def git(*args: str) -> str:
@@ -60,16 +64,43 @@ def board_notices(environment: str) -> list[str]:
     ]
 
 
-def idf_source_url(packages_dir: Path) -> str:
-    # The prebuilt Arduino libraries name the ESP-IDF they were built from, for example
-    # "6.1.0+sha.94639ab7251"; framework-espidf does not follow the board's platform.
+def idf_build(packages_dir: Path) -> tuple[str, str]:
+    """The ESP-IDF version and commit the installed Arduino libraries were built from."""
+    # For example "6.1.0+sha.94639ab7251". framework-espidf does not follow the board's platform.
     package = packages_dir / "framework-arduinoespressif32-libs" / "package.json"
     if not package.is_file():
         raise ValueError(f"Missing ESP-IDF version: {package}")
     version, _, commit = json.loads(package.read_text(encoding="utf-8"))["version"].partition("+sha.")
     if not commit:
         raise ValueError(f"No ESP-IDF commit in {package}: {version}")
+    return version, commit
+
+
+def idf_source_url(packages_dir: Path) -> str:
+    version, commit = idf_build(packages_dir)
     return f"https://github.com/espressif/esp-idf/tree/{commit} (ESP-IDF {version})"
+
+
+def idf_package_matches(packages_dir: Path) -> bool:
+    """Whether framework-espidf is the ESP-IDF the libraries were built from (a leftover of
+    another platform is not)."""
+    version_file = packages_dir / "framework-espidf" / "version.txt"
+    return version_file.is_file() and version_file.read_text().strip() == idf_build(packages_dir)[0]
+
+
+def check_libraries_chip(environment: str, packages_dir: Path) -> None:
+    # A core directory shared by two platforms can hold the other board's libraries.
+    if not (packages_dir / "framework-arduinoespressif32-libs" / chip(environment)).is_dir():
+        raise ValueError(f"The installed Arduino libraries have no {chip(environment)}: run pio pkg install -e {environment}")
+
+
+def lgpl_library_line(environment: str) -> str:
+    for prefix, (name, path) in BOARD_LGPL_LIBRARY.items():
+        if environment.startswith(prefix):
+            url = git("config", "-f", "freeink-sdk/.gitmodules", f"submodule.{path}.url").removesuffix(".git")
+            revision = git("-C", "freeink-sdk", "rev-parse", f"HEAD:{path}")
+            return f"The image also links {name} under LGPL-3.0: {url}/tree/{revision}\n"
+    return ""
 
 
 def section(title: str, body: str) -> str:
@@ -108,7 +139,8 @@ def license_header(environment: str, repository: str) -> str:
         "EchoPoint is a fork of CrossPoint Reader.\n"
         "Original CrossPoint code uses MIT, except where a file states other terms.\n"
         "Third-party code and assets keep their own licenses.\n"
-        "The combined firmware executable uses GPLv3 because it includes wolfSSL.\n\n"
+        "The combined firmware executable uses GPLv3 because it includes wolfSSL.\n"
+        f"{lgpl_library_line(environment)}\n"
         f"Firmware source revision: {revision}\n"
         f"Notice collection environment: {environment}\n"
         f"Source archive: {source_url}/archive/{revision}.tar.gz\n"
@@ -127,6 +159,10 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
     for path in sorted((PROJECT_DIR / "licenses").iterdir()):
         if path.is_file():
             text += section(f"licenses/{path.name}", path.read_text(encoding="utf-8"))
+    for prefix in BOARD_LICENSE_DIRS:
+        if environment.startswith(prefix):
+            for path in sorted((PROJECT_DIR / "licenses" / prefix).iterdir()):
+                text += section(f"licenses/{prefix}/{path.name}", path.read_text(encoding="utf-8"))
     for directory, filenames in VENDORED_NOTICES.items():
         for filename in filenames:
             notice = (PROJECT_DIR / directory / filename).read_text(encoding="utf-8")
@@ -151,11 +187,11 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
                 if path.parent != directory:
                     text += section(f"{name}/{path.relative_to(directory)}", path.read_text())
 
+    check_libraries_chip(environment, packages_dir)
     framework = packages_dir / "framework-arduinoespressif32"
     text += section("Arduino-ESP32: source package", source_reference(framework))
-    idf = packages_dir / "framework-espidf"
-    if idf.is_dir():
-        text += section("ESP-IDF: source package", source_reference(idf))
+    if idf_package_matches(packages_dir):
+        text += section("ESP-IDF: source package", source_reference(packages_dir / "framework-espidf"))
     text += section(
         "ESP-IDF source",
         f"{idf_source_url(packages_dir)}\n"

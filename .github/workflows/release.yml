@@ -22,21 +22,28 @@ jobs:
     outputs:
       device: ${{ steps.device.outputs.device }}
     steps:
+      # This branch publishes only Plus betas. They must stay pre-releases, or
+      # releases/latest (E-Ink 4 OTA) would point at a release without an E-Ink 4
+      # image. E-Ink 4 releases are built from develop.
       - name: Select the device
         id: device
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           case "$RELEASE_TAG" in
             plus-*)
+              if [ "$PRERELEASE" != true ]; then
+                echo "::error::Publish $RELEASE_TAG as a pre-release (with --latest=false)."
+                exit 1
+              fi
               device=metalio_eink4_plus
               echo "PIO_ENV=metalio_eink4_plus-audiobook-gh_release" >> "$GITHUB_ENV"
               echo "VERSION=${RELEASE_TAG#plus-}" >> "$GITHUB_ENV"
               ;;
             *)
-              device=metalio_eink4
-              echo "PIO_ENV=metalio_eink4-audiobook-gh_release" >> "$GITHUB_ENV"
-              echo "VERSION=$RELEASE_TAG" >> "$GITHUB_ENV"
+              echo "::error::Tag $RELEASE_TAG is not a plus- beta; E-Ink 4 releases are built from develop."
+              exit 1
               ;;
           esac
           echo "DEVICE=$device" >> "$GITHUB_ENV"
