@@ -125,6 +125,9 @@ void CrossPointSettings::toJson(JsonDocument& doc) const {
 #if CROSSPOINT_AUDIOBOOK
   audiobook::writeJson(audio, doc);
 #endif
+#if CROSSPOINT_TTS
+  readaloud::writeJson(readAloud, doc);
+#endif
 }
 
 bool CrossPointSettings::fromJson(JsonVariantConst doc) {
@@ -317,6 +320,9 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
   }
 #if CROSSPOINT_AUDIOBOOK
   audiobook::readJson(audio, doc);
+#endif
+#if CROSSPOINT_TTS
+  readaloud::readJson(readAloud, doc);
 #endif
 
   if (needsResave) {

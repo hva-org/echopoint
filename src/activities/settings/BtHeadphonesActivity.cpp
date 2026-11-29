@@ -13,6 +13,9 @@
 #include "MappedInputManager.h"
 #include "audio/AudioOutput.h"
 #include "components/UITheme.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 
 namespace fui = freeink::ui;
 
@@ -49,6 +52,9 @@ uint32_t rowSignature(const std::vector<fui::ListItem>& rows) {
 
 void BtHeadphonesActivity::onEnter() {
   UiListActivity::onEnter();
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();  // scans and picks take the audio module
+#endif
   audioOpen = audiobook::ensureOutput();
   refresh();
   requestUpdate();

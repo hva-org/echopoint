@@ -18,6 +18,9 @@
 #include "activities/reader/ProgressFile.h"
 #include "audio/AudioOutput.h"
 #include "audio/HalFileSource.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 
 namespace audiobook {
 namespace {
@@ -249,6 +252,9 @@ void AudiobookService::releaseBuffers() {
 
 bool AudiobookService::open(const std::string& path) {
   if (open_ && owns(path)) return true;
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();  // the two never play together
+#endif
   close();
   if (tasksStuck_) {
     // Tasks that would not stop still use the old buffers, names and bus.
@@ -414,6 +420,9 @@ void AudiobookService::stopPlayback() {
 
 void AudiobookService::play() {
   if (!open_ || playing_ || waitingForOutput_) return;
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();  // the two never play together
+#endif
   halAudio.resetWake();  // a failed check may run again
   if (finished_) {
     loadTrack(0, 0);

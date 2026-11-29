@@ -17,8 +17,10 @@
 // of quick-setting icons — night mode, ghost-cleanup refresh, reading
 // orientation, reader touch controls, and Bluetooth. Audiobook builds add,
 // above the icons, a card that opens the player, the chapter slider and
-// transport while a book is open, and the volume and audio output. Enabled
-// toggles have filled
+// transport while a book is open, and the volume and audio output. With
+// read aloud, a matching card above the audiobook one has its state, a close
+// button and the paragraph transport.
+// Enabled toggles have filled
 // rounded squares; all other controls are outlined. The grabber sits
 // along the panel's bottom edge, the edge the sheet is dragged from.
 class FrontlightPanelActivity final : public Activity, private UiAppHost {
@@ -78,6 +80,26 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // also ends a chapter drag and asks for a cleaning refresh, in the same
   // locked step that takes the position.
   bool refreshAudio(bool endDrag = false);
+  // False while the audiobook's chapter and transport rows are left out.
+  bool showAudioRows() const;
+#endif
+
+#if CROSSPOINT_TTS
+  // Decided in onEnter(): neither the open reader nor the setting changes
+  // while the panel is up.
+  bool readAloudShown = false;
+  // Short screens: leave out the audiobook's chapter and transport rows so the
+  // sheet fits. Set in render().
+  bool compactAudio = false;
+  uint32_t shownReadAloudRevision = 0;
+  // Written on the main loop under the render lock, read by the section build.
+  AudioControls::PlayState readAloudPlay = AudioControls::PlayState::Paused;
+  bool readAloudActive = false;  // a session is open: the skips and the close button work
+  char readAloudLine[48] = {};   // "Playing - 1.25x"
+
+  void buildReadAloudSection(UiScreen& screen);
+  // Takes the read-aloud state to show; true when it changed.
+  bool refreshReadAloud();
 #endif
 
   static void panelScreen(UiScreen& screen, void* user);

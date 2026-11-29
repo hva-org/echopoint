@@ -47,6 +47,9 @@
 #include "audio/AudioOutput.h"
 #include "audio/AudiobookService.h"
 #endif
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 #if CROSSPOINT_SD_LOG
 #include "util/SdDebugLog.h"
 #endif
@@ -179,6 +182,9 @@ static void silentRestartTo(const uint32_t target, const char* targetName) {
 #if CROSSPOINT_AUDIOBOOK
   AUDIOBOOK.close();  // save the position and stop playback
 #endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
+#endif
   armSilentReboot(target);
   LOG_DBG("MAIN", "Silent restart (target=%s)", targetName);
 #if CROSSPOINT_SD_LOG
@@ -219,6 +225,9 @@ void restartToHomeAfterStorageHandoff() {
   if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
 #if CROSSPOINT_AUDIOBOOK
   AUDIOBOOK.close();
+#endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
 #endif
   armSilentReboot(SILENT_REBOOT_TARGET_HOME);
   LOG_DBG("MAIN", "Restart after storage handoff (target=home)");
@@ -474,6 +483,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 #if CROSSPOINT_AUDIOBOOK
   AUDIOBOOK.pause();  // silent during the sleep-screen refresh; closed below
 #endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();  // before Bluetooth stops and the card shuts down
+#endif
 
   // Sleep may end in a power-off (battery death, latch); persist the clock
   // floor now so a later cold boot resumes from it.
@@ -499,6 +511,9 @@ void enterDeepSleep(bool fromTimeout = false) {
 #if CROSSPOINT_AUDIOBOOK
   // The player screens are gone now; free the book before the card shuts down.
   AUDIOBOOK.close();
+#endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
 #endif
 
   if (isQuickResumeSleep) {
@@ -693,6 +708,9 @@ void setup() {
   SETTINGS.loadFromFile();
 #if CROSSPOINT_SD_LOG
   sdlog::tick(true);  // capture from here on when the setting is on
+#endif
+#if CROSSPOINT_TTS
+  readaloud::ReadAloudService::logBoot();
 #endif
   // Push the saved timezone's POSIX rule into the clock (migrating the legacy
   // UTC-offset setting on first boot after the update).
@@ -916,6 +934,9 @@ void loop() {
   audiobook::tickOutput(!scene.storageBusy);
   AUDIOBOOK.tick();
 #endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.tick();
+#endif
 #if CROSSPOINT_SD_LOG
   sdlog::tick(!scene.storageBusy);
 #endif
@@ -974,6 +995,9 @@ void loop() {
     if (line.startsWith("CMD:")) {
       String cmd = line.substring(4);
       cmd.trim();
+#if CROSSPOINT_TTS
+      if (cmd == "TTS_SELFTEST") READ_ALOUD.selfTestRequest();
+#endif
       if (cmd == "SCREENSHOT") {
         const uint32_t bufferSize = display.getBufferSize();
         logSerial.printf("SCREENSHOT_START:%d\n", bufferSize);
@@ -997,6 +1021,14 @@ void loop() {
   constexpr unsigned long AUDIOBOOK_UNATTENDED_MS = 3UL * 60UL * 60UL * 1000UL;
   if (AUDIOBOOK.isPlaying() && millis() - lastInputTime >= AUDIOBOOK_UNATTENDED_MS) AUDIOBOOK.pause();
   backgroundWork = backgroundWork || AUDIOBOOK.isPlaying();  // audiobooks play behind any screen
+#endif
+#if CROSSPOINT_TTS
+  // Same unattended limit for read-aloud. A paused session is not work: it lets the CPU slow down
+  // and the device sleep.
+  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused() && millis() - lastInputTime >= AUDIOBOOK_UNATTENDED_MS) {
+    READ_ALOUD.pause();
+  }
+  backgroundWork = backgroundWork || READ_ALOUD.isSynthesizingOrPlaying();
 #endif
   if (userInput || backgroundWork) {
     lastActivityTime = millis();         // Reset inactivity timer
@@ -1100,8 +1132,17 @@ void loop() {
   // The power button's play/pause works on any screen, for a book that is
   // open; with none open it does nothing. Open player and panel screens
   // repaint through AUDIOBOOK.revision().
-  if (mappedInputManager.audiobookToggleClick() && AUDIOBOOK.isOpen()) {
-    AUDIOBOOK.toggle();
+  if (mappedInputManager.audiobookToggleClick()) {
+#if CROSSPOINT_TTS
+    // Read-aloud and an audiobook never run together; whichever is open takes the click.
+    if (READ_ALOUD.isActive()) {
+      READ_ALOUD.toggle();
+    } else if (AUDIOBOOK.isOpen()) {
+      AUDIOBOOK.toggle();
+    }
+#else
+    if (AUDIOBOOK.isOpen()) AUDIOBOOK.toggle();
+#endif
   }
 #endif
 

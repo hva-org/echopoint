@@ -19,6 +19,9 @@
 #include "ReaderActivity.h"
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
+#if CROSSPOINT_TTS
+#include "ReadAloudReader.h"
+#endif
 
 class EpubReaderActivity final : public ReaderActivity {
   std::shared_ptr<Epub> epub;
@@ -226,6 +229,57 @@ class EpubReaderActivity final : public ReaderActivity {
                       int orientedMarginBottom, int orientedMarginLeft);
   void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
+#if CROSSPOINT_TTS
+  // --- Read aloud: the session state and the sentence logic are in ReadAloudReader. ---
+  readaloud::ReadAloudReader readAloud;
+  // A failed start or an unexpected stop, over the page until dismissed.
+  OptionPopup readAloudPopup;
+  // The settings changed the voice or speed: start again from the sentence being read.
+  bool pendingReadAloudRestart = false;
+  uint16_t readAloudRestartSpine = 0;
+  uint32_t readAloudRestartOffset = 0;
+  // Read aloud was enabled or its voice changed: check the voice files once the page is shown.
+  bool pendingReadAloudCheck = false;
+  // A start asked for under another screen that has to wait for the page (the word-list import
+  // draws on it).
+  bool pendingReadAloudStart = false;
+  // The highlight or the view moved under the toolbar: its stored page is out of date.
+  bool overlaySpeechMoved = false;
+  // The play row's label the toolbar's More panel drew last (render writes, loop compares): the
+  // panel is drawn again when reading changes under it.
+  mutable std::atomic<StrId> morePlayShown{StrId::STR_TTS_START};
+  // The next paint only moves the sentence highlight (loop task sets, render task takes).
+  std::atomic<bool> highlightOnlyPending{false};
+  // True while the render task paints for the highlight only: fast refresh, no refresh count used.
+  bool highlightOnlyPaint = false;
+  // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
+  struct FullPaint {
+    int spine = -1;
+    int page = -1;
+    uint32_t layout = 0;
+    uint8_t paragraphIndent = 0;  // not in the layout signature, but a section cache checks it
+    bool inverted = false;
+    bool hasImages = false;
+  } lastFullPaint;
+  readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
+  EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
+  void readAloudTick(bool stacked);
+  void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
+  void beginReadAloud(bool mayImport, bool stacked);
+  void startReadAloud();
+  void toggleReadAloud();
+  void restartReadAloud();
+  void checkReadAloud();
+  void stopReadAloud();
+  void oweReadAloudClean();
+  void goToReadingPosition();
+  void openReadAloudSettings();
+  void showReadAloudMessage(const std::string& text, bool repaint);
+  void showReadAloudError(readaloud::Error error, bool repaint);
+  void refreshMorePlayRow();
+  bool canPaintHighlightOnly() const;
+  void drawReadAloudHighlight(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+#endif
   void applyOrientation(uint8_t orientation);
   void applyInitialOrientation() override;
   // The orientation the current layout was built for. The control center's
@@ -260,6 +314,11 @@ class EpubReaderActivity final : public ReaderActivity {
       : ReaderActivity("EpubReader", renderer, mappedInput, std::move(bookPath), allowFastInitialRefresh) {}
   ~EpubReaderActivity() override;
 
+#if CROSSPOINT_TTS
+  void onEnter() override;
+  void onExit() override;
+  void coveredLoop() override;
+#endif
   void loop() override;
   void render(RenderLock&& lock) override;
 

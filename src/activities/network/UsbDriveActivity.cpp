@@ -3,6 +3,9 @@
 #if CROSSPOINT_AUDIOBOOK
 #include "audio/AudiobookService.h"
 #endif
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 #if CROSSPOINT_SD_LOG
 #include "util/SdDebugLog.h"
 #endif
@@ -21,6 +24,9 @@ void UsbDriveActivity::onEnter() {
   Activity::onEnter();
 #if CROSSPOINT_AUDIOBOOK
   AUDIOBOOK.close();  // this screen takes the SD card or rewrites flash
+#endif
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
 #endif
   resetUi();
   app.setScreen(&UsbDriveActivity::driveScreen, this);

@@ -2,6 +2,7 @@
 #include <Epub.h>
 #include <I18n.h>
 
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -31,6 +32,12 @@ class EpubReaderMenuActivity final : public UiListActivity {
     SYNC,
     DELETE_CACHE,
     DICTIONARY
+#if CROSSPOINT_TTS
+    ,
+    READ_ALOUD_PLAY,
+    READ_ALOUD_GO_TO_POSITION,
+    READ_ALOUD_SETTINGS
+#endif
   };
 
   struct MenuItem {
@@ -38,13 +45,34 @@ class EpubReaderMenuActivity final : public UiListActivity {
     StrId labelId;
   };
 
+#if CROSSPOINT_TTS
+  // What the read-aloud rows depend on.
+  struct ReadAloudState {
+    bool active = false;
+    bool following = true;
+    bool paused = false;
+  };
+#endif
+
   static void toggleBluetooth();
   static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings);
+#if CROSSPOINT_TTS
+  // As above, plus the read-aloud rows: "Go to reading position" only while reading and not following.
+  static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings,
+                             ReadAloudState readAloud);
+  // The play row says what it does: start, pause or resume.
+  static StrId readAloudPlayLabel(bool active, bool paused);
+#endif
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
                                   const int currentPage, const int totalPages, const int bookProgressPercent,
                                   const uint8_t currentOrientation, const bool hasFootnotes, bool hasBookmarks,
-                                  bool hasClippings, MenuAction& selectedAction);
+                                  bool hasClippings, MenuAction& selectedAction
+#if CROSSPOINT_TTS
+                                  ,
+                                  ReadAloudState readAloud
+#endif
+  );
 
   void onEnter() override;
   void onExit() override;
@@ -57,7 +85,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // fixed-capacity array avoids any heap allocation for the row list. Labels
   // are set once in the constructor (buildMenuRowItems()); buildScreen()
   // only refreshes rows whose values reflect live state.
+#if CROSSPOINT_TTS
+  static constexpr size_t MAX_MENU_ITEMS = 19 + 3;  // + the three read-aloud rows
+#else
   static constexpr size_t MAX_MENU_ITEMS = 19;
+#endif
   freeink::ui::ListItem menuRowItems[MAX_MENU_ITEMS]{};
   void buildMenuRowItems();
 
@@ -88,4 +120,9 @@ class EpubReaderMenuActivity final : public UiListActivity {
   int currentPage = 0;
   int totalPages = 0;
   int bookProgressPercent = 0;
+#if CROSSPOINT_TTS
+  // Reading goes on under the menu: the play row's label is taken from the session when it is
+  // drawn. This is the label drawn last (render task writes, loop compares).
+  std::atomic<StrId> shownPlayLabel{StrId::STR_TTS_START};
+#endif
 };
