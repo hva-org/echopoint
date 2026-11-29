@@ -46,6 +46,18 @@ class SourceReferenceTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "SDK checkout differs"):
                 release_license.build_license("default", "owner/reader", Path("packages"))
 
+    def test_sdk_source_line_names_the_gitmodules_fork(self):
+        # A pinned SDK commit may exist only in a fork, so the LICENSE must link that fork.
+        answers = {
+            ("rev-parse", "HEAD"): "reader-sha",
+            ("rev-parse", "HEAD:freeink-sdk"): "sdk-sha",
+            ("-C", "freeink-sdk", "rev-parse", "HEAD"): "sdk-sha",
+            ("config", "-f", ".gitmodules", "submodule.freeink-sdk.url"): "https://github.com/fork-owner/freeink-sdk.git",
+        }
+        with patch.object(release_license, "git", side_effect=lambda *args: answers[args]):
+            header = release_license.license_header("default", "owner/reader")
+        self.assertIn("SDK source: https://github.com/fork-owner/freeink-sdk/tree/sdk-sha\n", header)
+
 
 if __name__ == "__main__":
     unittest.main()

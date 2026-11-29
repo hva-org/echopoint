@@ -37,6 +37,11 @@ def git(*args: str) -> str:
     ).strip()
 
 
+def sdk_source_url() -> str:
+    # The pinned SDK commit may exist only in the fork that .gitmodules names.
+    return git("config", "-f", ".gitmodules", "submodule.freeink-sdk.url").removesuffix(".git")
+
+
 def section(title: str, body: str) -> str:
     return f"\n{'=' * 72}\n{title}\n{'=' * 72}\n\n{body.rstrip()}\n"
 
@@ -61,13 +66,14 @@ def source_reference(directory: Path) -> str:
     raise ValueError(f"Missing source package metadata: {directory}")
 
 
-def build_license(environment: str, repository: str, packages_dir: Path) -> str:
+def license_header(environment: str, repository: str) -> str:
     revision = git("rev-parse", "HEAD")
     sdk_revision = git("rev-parse", "HEAD:freeink-sdk")
     if git("-C", "freeink-sdk", "rev-parse", "HEAD") != sdk_revision:
         raise ValueError("The SDK checkout differs from the recorded source revision.")
+    sdk_url = sdk_source_url()
     source_url = f"https://github.com/{repository}"
-    text = (
+    return (
         "EchoPoint firmware licenses\n\n"
         "EchoPoint is a fork of CrossPoint Reader.\n"
         "Original CrossPoint code uses MIT, except where a file states other terms.\n"
@@ -77,12 +83,16 @@ def build_license(environment: str, repository: str, packages_dir: Path) -> str:
         f"Notice collection environment: {environment}\n"
         f"Source archive: {source_url}/archive/{revision}.tar.gz\n"
         f"Source and patches: {source_url}/tree/{revision}\n"
-        f"SDK source: https://github.com/Free-Ink/freeink-sdk/tree/{sdk_revision}\n"
+        f"SDK source: {sdk_url}/tree/{sdk_revision}\n"
         f"Build instructions: {source_url}/blob/{revision}/licenses/README.md\n\n"
         "GitHub's source archive omits SDK contents and downloaded libraries.\n"
         "Use the SDK revision and library source packages listed in this file.\n"
         "platformio.ini selects the platform, flags, and dependency patch scripts.\n"
     )
+
+
+def build_license(environment: str, repository: str, packages_dir: Path) -> str:
+    text = license_header(environment, repository)
     text += section("CrossPoint MIT license", (PROJECT_DIR / "LICENSE").read_text())
     for path in sorted((PROJECT_DIR / "licenses").iterdir()):
         if path.is_file():
