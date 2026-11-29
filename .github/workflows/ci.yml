@@ -93,8 +93,9 @@ jobs:
       fail-fast: false
       matrix:
         # Short board-specific names keep pull-request artifacts easy to identify.
-        # metalio_eink4-audiobook is the EchoPoint firmware; the release workflow
-        # publishes its release env as echopoint-<version>-metalio_eink4.bin.
+        # metalio_eink4-audiobook is the EchoPoint firmware, and -tts adds read
+        # aloud as the release does; the release workflow publishes
+        # metalio_eink4-audiobook-gh_release as echopoint-<version>-metalio_eink4.bin.
         include:
           - env: default
             asset: firmware.bin
@@ -110,6 +111,8 @@ jobs:
             asset: firmware-metalio_eink4.bin
           - env: metalio_eink4-audiobook
             asset: firmware-metalio_eink4-audiobook.bin
+          - env: metalio_eink4-audiobook-tts
+            asset: firmware-metalio_eink4-audiobook-tts.bin
           - env: eego_a4
             asset: firmware-eego_a4.bin
           - env: picco
