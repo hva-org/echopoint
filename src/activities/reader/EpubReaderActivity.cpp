@@ -2786,6 +2786,7 @@ void EpubReaderActivity::refreshMorePlayRow() {
   renderOverlay();
   if (overlayPopup.isActive()) overlayPopup.render(renderer);  // an open picker stays on top, as in renderBook
   renderer.displayBuffer(HalDisplay::FAST_REFRESH);
+  endOverlayGrayFrame();  // renderOverlay() began one on gray-UI panels
 }
 
 // The page that took highlight repaints is cleaned at its next paint, as by a manual refresh: left

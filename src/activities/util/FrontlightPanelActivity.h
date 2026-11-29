@@ -19,7 +19,9 @@
 // above the icons, a card that opens the player, the chapter slider and
 // transport while a book is open, and the volume and audio output. With
 // read aloud, a matching card above the audiobook one has its state, a close
-// button and the paragraph transport.
+// button and the paragraph transport. In landscape on a board with a light
+// (the 4 Plus), the light rows and icons form a left column and the audio
+// sections a right one.
 // Enabled toggles have filled
 // rounded squares; all other controls are outlined. The grabber sits
 // along the panel's bottom edge, the edge the sheet is dragged from.
@@ -111,6 +113,11 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   static void onTileEvent(const freeink::ui::ActionEvent& event, void* user);
 
   void buildPanelScreen(UiScreen& screen);
+  // A landscape panel with a frontlight and the audio sections is too short for one column: the
+  // light rows and tiles go left, the audio sections right. computePanelBottom() mirrors it.
+  bool twoColumns() const;
+  void buildLightRows(UiScreen& screen);
+  void buildQuickTiles(UiScreen& screen);
   // One slider row: a caption line (name + live percentage) above
   // [-] [draggable 1-bit capsule] [+], plus a lamp on/off button after the +
   // when showToggle is set (the brightness row).
