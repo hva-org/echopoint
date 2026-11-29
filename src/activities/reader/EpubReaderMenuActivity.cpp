@@ -5,10 +5,15 @@
 #include <HalFrontlight.h>
 #include <I18n.h>
 
+#include <algorithm>
+
 #include "CrossPointSettings.h"
 #include "KOReaderCredentialStore.h"
 #include "MappedInputManager.h"
 #include "ReaderUtils.h"
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudService.h"
+#endif
 #include "components/UITheme.h"
 #include "util/PluginEvents.h"
 #include "util/SlideSwitch.h"
@@ -19,7 +24,12 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
                                                const std::string& title, const int currentPage, const int totalPages,
                                                const int bookProgressPercent, const uint8_t currentOrientation,
                                                const bool hasFootnotes, const bool hasBookmarks,
-                                               const bool hasClippings, MenuAction& selectedAction)
+                                               const bool hasClippings, MenuAction& selectedAction
+#if CROSSPOINT_TTS
+                                               ,
+                                               const ReadAloudState readAloud
+#endif
+                                               )
     : UiListActivity("EpubReaderMenu", renderer, mappedInput),
       selectedAction(selectedAction),
       title(title),
@@ -27,7 +37,12 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
       currentPage(currentPage),
       totalPages(totalPages),
       bookProgressPercent(bookProgressPercent) {
+#if CROSSPOINT_TTS
+  shownPlayLabel = readAloudPlayLabel(readAloud.active, readAloud.paused);
+  buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings, readAloud);
+#else
   buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings);
+#endif
   buildMenuRowItems();
 }
 
@@ -105,6 +120,29 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   items.push_back({MenuAction::DELETE_CACHE, StrId::STR_DELETE_CACHE});
   items.push_back({MenuAction::TEXT_SETTINGS, StrId::STR_TEXT_SETTINGS});
 }
+
+#if CROSSPOINT_TTS
+void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const bool hasFootnotes,
+                                            const bool hasBookmarks, const bool hasClippings,
+                                            const ReadAloudState readAloud) {
+  buildMenuItems(items, hasFootnotes, hasBookmarks, hasClippings);
+  // After the lookup row, before the screen rows: the reading rows sit with the page actions.
+  auto at = std::find_if(items.begin(), items.end(),
+                         [](const MenuItem& item) { return item.action == MenuAction::ROTATE_SCREEN; });
+  const MenuItem rows[] = {{MenuAction::READ_ALOUD_PLAY, readAloudPlayLabel(readAloud.active, readAloud.paused)},
+                           {MenuAction::READ_ALOUD_GO_TO_POSITION, StrId::STR_TTS_GO_TO_POSITION},
+                           {MenuAction::READ_ALOUD_SETTINGS, StrId::STR_TTS_SETTINGS}};
+  for (const MenuItem& row : rows) {
+    if (row.action == MenuAction::READ_ALOUD_GO_TO_POSITION && !(readAloud.active && !readAloud.following)) continue;
+    at = items.insert(at, row) + 1;
+  }
+}
+
+StrId EpubReaderMenuActivity::readAloudPlayLabel(const bool active, const bool paused) {
+  if (!active) return StrId::STR_TTS_START;
+  return paused ? StrId::STR_TTS_RESUME : StrId::STR_TTS_PAUSE;
+}
+#endif
 
 void EpubReaderMenuActivity::toggleBluetooth() {
   SETTINGS.ble.enabled = SETTINGS.ble.enabled ? 0 : 1;
@@ -188,6 +226,10 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
 }
 
 bool EpubReaderMenuActivity::handleCustomInput() {
+#if CROSSPOINT_TTS
+  // The control center or the power button may pause, resume or end reading under the menu.
+  if (readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused()) != shownPlayLabel.load()) requestUpdate();
+#endif
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
@@ -240,6 +282,12 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
       GUI.setCheckboxRow(menuRowItems[i], SETTINGS.ble.enabled);
     } else if (action == MenuAction::FRONTLIGHT) {
       GUI.setCheckboxRow(menuRowItems[i], Frontlight.isOn());
+#if CROSSPOINT_TTS
+    } else if (action == MenuAction::READ_ALOUD_PLAY) {
+      const StrId label = readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused());
+      shownPlayLabel = label;
+      menuRowItems[i].label = I18N.get(label);
+#endif
     }
   }
 

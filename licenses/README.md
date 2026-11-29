@@ -51,6 +51,12 @@ The `scripts/` directory contains CrossPoint's changes to those dependencies.
 | minimp3 (`lib/minimp3`) | CC0-1.0 in `lib/minimp3/LICENSE`. Built into the EchoPoint audiobook firmware. |
 | FAAD2 (`lib/faad2`) | GPL-2.0-or-later in `lib/faad2/COPYING`; compatible with the GPLv3 firmware. Built into the EchoPoint audiobook firmware. |
 | Sonic (`lib/sonic`) | Apache-2.0 in `lib/sonic/LICENSE`. Built into the EchoPoint audiobook firmware. |
+| vtts (`lib/vtts`) | Apache-2.0 in `lib/vtts/LICENSE`, notices in `lib/vtts/NOTICE`. Built into the EchoPoint read-aloud firmware. |
+| CMU Pronouncing Dictionary | BSD-2-Clause in `cmudict.txt`. The English word list (`lex_en.bin` in the voices download) is built from it. |
+
+The read-aloud voices (`echopoint-voices-<version>.zip` on the release page) are vtts v0.13.0 model files under Apache-2.0.
+They are not part of the firmware: the user copies them to the SD card.
+The voices download carries copies of `lib/vtts/LICENSE`, `lib/vtts/NOTICE` and `cmudict.txt`, as `LICENSE-vtts.txt`, `NOTICE-vtts.txt` and `cmudict.txt`.
 
 The release file includes the notices from the installed dependency versions.
 Keep original notices when you update or copy third-party code.

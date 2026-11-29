@@ -11,9 +11,6 @@ header = (ROOT / "src/activities/reader/ClipSelectionActivity.h").read_text()
 word_box = "struct WordBox {" + header.split("struct WordBox {", 1)[1].split("  };", 1)[0] + "};"
 action_helpers = "\n".join(line for line in header.splitlines()
                            if "int firstAction() const" in line or "int actionCount() const" in line)
-clean_word = "const char* cleanWordStart" + source.split("const char* cleanWordStart", 1)[1].split(
-    "}  // namespace", 1
-)[0]
 build_text = "bool ClipSelectionActivity::buildSelectedText" + source.split(
     "bool ClipSelectionActivity::buildSelectedText", 1
 )[1].split("void ClipSelectionActivity::confirmSelection", 1)[0]
@@ -287,7 +284,7 @@ bool selectionLowMemory(const int first, const int last) {
 """ + memory_guard + r"""
   return lowMemory;
 }
-""" + clean_word + r"""
+
 struct ClipSelectionActivity {
 """ + word_box + action_helpers + r"""
   std::unique_ptr<WordBox[]> words = makeUniqueNoThrow<WordBox[]>(240);

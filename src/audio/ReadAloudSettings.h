@@ -1,0 +1,62 @@
+#pragma once
+
+// Saved read-aloud choices (CROSSPOINT_TTS), stored as the "readAloud" object in settings.json.
+// Missing or invalid values keep the defaults.
+
+#include <ArduinoJson.h>
+#include <PcmPipeline.h>
+#include <ReadAloudSpeed.h>
+
+#include <cstdint>
+
+namespace readaloud {
+
+enum class VoiceChoice : uint8_t { Auto, English, Vietnamese, VietnameseEnglish };
+inline constexpr uint8_t VOICE_CHOICE_COUNT = 4;
+
+enum class VoiceSize : uint8_t { S, M };
+inline constexpr uint8_t VOICE_SIZE_COUNT = 2;
+
+enum class HighlightStyle : uint8_t { Underline, Shade, Off };
+inline constexpr uint8_t HIGHLIGHT_STYLE_COUNT = 3;
+
+struct ReadAloudSettings {
+  bool enabled = false;  // the reader offers Start; the voice loads at the first Start in a book
+  VoiceChoice voiceChoice = VoiceChoice::Auto;
+  VoiceSize size = VoiceSize::S;
+  Method method = Method::Sonic;
+  uint8_t speedIndex = audiobook::DEFAULT_SPEED_INDEX;  // into audiobook::PLAYBACK_SPEEDS
+  uint8_t cores = 2;                                    // 1 or 2
+  HighlightStyle highlight = HighlightStyle::Underline;
+};
+
+inline void writeJson(const ReadAloudSettings& s, JsonDocument& doc) {
+  JsonObject obj = doc["readAloud"].to<JsonObject>();
+  obj["enabled"] = s.enabled;
+  obj["voice"] = static_cast<uint8_t>(s.voiceChoice);
+  obj["size"] = static_cast<uint8_t>(s.size);
+  obj["method"] = static_cast<uint8_t>(s.method);
+  obj["speed"] = s.speedIndex;
+  obj["cores"] = s.cores;
+  obj["highlight"] = static_cast<uint8_t>(s.highlight);
+}
+
+inline void readJson(ReadAloudSettings& s, JsonVariantConst doc) {
+  const JsonVariantConst obj = doc["readAloud"];
+  if (obj.isNull()) return;
+  s.enabled = obj["enabled"] | s.enabled;
+  const uint8_t voice = obj["voice"] | static_cast<uint8_t>(s.voiceChoice);
+  if (voice < VOICE_CHOICE_COUNT) s.voiceChoice = static_cast<VoiceChoice>(voice);
+  const uint8_t size = obj["size"] | static_cast<uint8_t>(s.size);
+  if (size < VOICE_SIZE_COUNT) s.size = static_cast<VoiceSize>(size);
+  const uint8_t method = obj["method"] | static_cast<uint8_t>(s.method);
+  if (method < METHOD_COUNT) s.method = static_cast<Method>(method);
+  const uint8_t speed = obj["speed"] | s.speedIndex;
+  if (speed < audiobook::PLAYBACK_SPEED_COUNT) s.speedIndex = speed;
+  const uint8_t cores = obj["cores"] | s.cores;
+  if (cores == 1 || cores == 2) s.cores = cores;
+  const uint8_t highlight = obj["highlight"] | static_cast<uint8_t>(s.highlight);
+  if (highlight < HIGHLIGHT_STYLE_COUNT) s.highlight = static_cast<HighlightStyle>(highlight);
+}
+
+}  // namespace readaloud

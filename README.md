@@ -2,16 +2,19 @@
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/images/echopoint/screens/player.png" alt="Illustration of the audiobook player: book title, chapter, chapter slider with elapsed and remaining minutes, previous chapter, back 30 seconds, play/pause, forward 30 seconds and next chapter buttons, then speed, chapter list, output and volume controls." width="200"><br><sub><b>Player</b></sub></td>
-    <td align="center" width="25%"><img src="docs/images/echopoint/screens/control-center.png" alt="Illustration of the control center swiped down over a book page: an audiobook card with the title and chapter, a chapter slider, transport buttons, a volume slider and an output button." width="200"><br><sub><b>Control center</b></sub></td>
-    <td align="center" width="25%"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Bluetooth Headphones screen: Audio Output set to Headphones, My Headphones connected, Forget Headphones, Scan for Headphones, Test Sound and Module Log." width="200"><br><sub><b>Bluetooth headphones</b></sub></td>
-    <td align="center" width="25%"><img src="docs/images/echopoint/screens/chapters.png" alt="Illustration of the chapter list with Chapter 3 selected." width="200"><br><sub><b>Chapter list</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/read-aloud.png" alt="Illustration of read aloud: the control center over a book page, with a Read Aloud card showing Playing - 1x and a close button, previous paragraph, pause and next paragraph buttons, then the audiobook card, the volume slider and the quick settings. Below the panel, the sentence being read is underlined." width="170"><br><sub><b>Read aloud</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/player.png" alt="Illustration of the audiobook player: book title, chapter, chapter slider with elapsed and remaining minutes, previous chapter, back 30 seconds, play/pause, forward 30 seconds and next chapter buttons, then speed, chapter list, output and volume controls." width="170"><br><sub><b>Player</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/control-center.png" alt="Illustration of the control center swiped down over a book page: a Read Aloud card that is not playing, with its paragraph buttons, then an audiobook card with the title and chapter, a chapter slider, transport buttons, a volume slider and an output button." width="170"><br><sub><b>Control center</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Bluetooth Headphones screen: Audio Output set to Headphones, My Headphones connected, Forget Headphones, Scan for Headphones, Test Sound and Module Log." width="170"><br><sub><b>Bluetooth headphones</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/chapters.png" alt="Illustration of the chapter list with Chapter 3 selected." width="170"><br><sub><b>Chapter list</b></sub></td>
   </tr>
 </table>
 <p align="center"><sub>Illustrations drawn from the firmware's layout code and English strings, not device screenshots: the elements and labels match the device; fonts and gray shading differ slightly.</sub></p>
 
-Read and listen on the Metalio E-Ink 4: the CrossPoint e-book reader, plus an
-audiobook player for the built-in speaker and Bluetooth headphones.
+Read and listen on the Metalio E-Ink 4: the CrossPoint e-book reader, an
+audiobook player, and read aloud that speaks your EPUB books with voices that
+run on the device. Both play through the built-in speaker or Bluetooth
+headphones.
 
 [![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?include_prereleases&label=release)](https://github.com/hva-org/echopoint/releases)
 [![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=develop&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Adevelop)
@@ -24,8 +27,9 @@ the open-source e-reader firmware. It is built on the
 the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
 
 CrossPoint focuses on reading and leaves other features to forks
-(see [SCOPE.md](SCOPE.md)). Audio playback is outside that focus, so EchoPoint
-adds it for the Metalio E-Ink 4 and keeps the rest of CrossPoint.
+(see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
+focus, so EchoPoint adds them for the Metalio E-Ink 4 and keeps the rest of
+CrossPoint.
 
 EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
 The menus on the device still say "CrossPoint".
@@ -33,10 +37,27 @@ The menus on the device still say "CrossPoint".
 > [!TIP]
 > **[Download the latest firmware](https://github.com/hva-org/echopoint/releases/latest)**:
 > the `echopoint-<version>-metalio_eink4.bin` file on the release page. Release
-> 2.0.0-echo.1 was tested on a Metalio E-Ink 4 on 2026-11-27.
+> 2.0.0-echo.1 was tested on a Metalio E-Ink 4 on 2026-11-27. Read aloud needs
+> [2.0.0-echo.2](https://github.com/hva-org/echopoint/releases/tag/2.0.0-echo.2) or later and the voices file from the same
+> release page.
 
 ## What EchoPoint adds
 
+- **Read aloud** for EPUB books, with text-to-speech that runs on the device
+  ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet.
+  - Voices for English, Vietnamese, and Vietnamese with English words, each in
+    a small (S) and a larger (M) size. **Auto** picks the voice from the book's
+    language.
+  - Reading starts at the page you are on and goes a sentence at a time. The
+    sentence being spoken is underlined (or shaded), and the page turns when the
+    speech reaches the next one.
+  - Turning pages yourself only moves the view: reading goes on, and **Go to
+    Reading Position** brings you back.
+  - Reading continues while the reader menu or the control center is open;
+    leaving the book stops it.
+  - Speed from 0.75× to 2×. Play, pause, previous and next paragraph, and stop
+    in the control center.
+  - The voices are AI-generated (vtts models), not recordings of real people.
 - **Audiobook player** for `.mp3`, `.m4b` and `.m4a` files (MP3, AAC-LC and
   HE-AAC; mono or stereo).
   - A folder of MP3 files is one book. Its files play in name order, with
@@ -54,11 +75,13 @@ The menus on the device still say "CrossPoint".
 - **Bluetooth headphones**: scan, pick and save a pair, then switch between the
   speaker and the headphones from the control center or the Bluetooth
   Headphones screen. The output button in the player opens that screen.
-- **Control center card**: swipe down from the top edge to see the book and
-  chapter, play or pause, skip, move in the chapter, change the volume and
-  switch the output.
+- **Control center**: swipe down from the top edge for the audiobook card and,
+  while a book is open and read aloud is enabled, the read-aloud card above it.
+  Each card shows what is playing and has its play, pause and skip buttons
+  below it. You can also move in the chapter, change the volume and switch the
+  output.
 - **Power button**: set a short click or a double click to play or pause the
-  open book from any screen.
+  open book, or reading aloud, from any screen.
 
 Audio goes out as 16 kHz mono, which suits speech more than music.
 Which headphones work depends on the board's Bluetooth audio module.
@@ -98,7 +121,9 @@ them.
 Download the firmware from the
 [latest release](https://github.com/hva-org/echopoint/releases/latest). Each release has
 one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
-`echopoint-2.0.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file.
+`echopoint-2.0.0-echo.2-metalio_eink4.bin`), and a `LICENSE` file. From
+2.0.0-echo.2, releases also have the read-aloud voices,
+`echopoint-voices-<version>.zip`.
 
 **If the device already runs EchoPoint or CrossPoint** (a version with
 **SD Card Firmware Update**):
@@ -110,6 +135,11 @@ one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
 
 The update refuses CrossPoint or EchoPoint firmware that was built for a
 different device.
+
+**Read-aloud voices**: unzip `echopoint-voices-<version>.zip` and copy its
+`voices` folder to the root of the SD card, so that the card has
+`/voices/vtts-en-nuen-s-v0.11.q8.vtts` and the other files. Keep the file
+names. The voices take about 13 MB of the card.
 
 **Updates over Wi-Fi**: **Settings → System → Check for Updates** installs
 the newest full release from this repository. It does not offer pre-releases;
@@ -139,24 +169,44 @@ way back to the stock firmware.
 See [Audiobooks in the User Guide](USER_GUIDE.md#39-audiobooks-echopoint) for
 the details.
 
+## Using read aloud
+
+1. Copy the `voices` folder to the SD card (see [Install](#install)).
+2. Open an EPUB book and open the reader menu (**Confirm**, or tap the middle
+   of the page). Choose **Read Aloud Settings**, turn on **Enable Read Aloud**,
+   and go back. The first time, the firmware copies the English word list into
+   its flash memory, which takes about 20 seconds.
+3. In the reader menu, choose **Start Read Aloud**. The voice loads in a few
+   seconds and reading starts at the page shown. The same menu row then pauses
+   and resumes.
+4. Swipe down from the top edge for the control center: previous paragraph,
+   play/pause, next paragraph, and **×** to stop reading. The volume slider is
+   below.
+5. Read Aloud Settings also has the voice, the voice size (S starts faster, M
+   sounds better), the speed and the highlight style.
+
+See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
+the details.
+
 ## Build from source
 
 Set up the toolchain first; see
 [Getting Started](docs/contributing/getting-started.md). Then build a release
-and flash it over USB (replace `2.0.0-echo.1` with the release you want):
+and flash it over USB (replace `2.0.0-echo.2` with the release you want):
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.0.0-echo.1
+git checkout 2.0.0-echo.2
 git submodule update --init --recursive
 pio run -e metalio_eink4-audiobook-gh_release -t upload
 ```
 
 This gives the same firmware as the release file, so **Check for Updates**
 offers the next full release. For development, build
-`metalio_eink4-audiobook` instead: it adds debug logging and reports a
-`-dev-<branch>-<sha>` version.
+`metalio_eink4-audiobook-tts` (or `metalio_eink4-audiobook`, without read
+aloud) instead: it adds debug logging and reports a `-dev-<branch>-<sha>`
+version.
 
 ## Releases
 
@@ -170,6 +220,22 @@ How a release is made:
 3. The [release workflow](.github/workflows/release.yml) builds the firmware
    and attaches `echopoint-<version>-metalio_eink4.bin` and `LICENSE` to the
    release.
+4. Attach the read-aloud voices by hand as `echopoint-voices-<version>.zip`.
+   It holds one folder, `echopoint-voices-<version>`, with:
+   - `voices/`: the six voice files that the firmware loads (names in
+     `src/audio/ReadAloudService.cpp`), from the
+     [vtts v0.13.0 release](https://github.com/tuanpmt/vtts/releases/tag/v0.13.0)
+     and checked against its `SHA256SUMS`, and the English word list
+     `lex_en.bin`. The vtts release has no word list: build it from the vtts
+     source at tag v0.13.0 with
+     `uv run python scripts/frontend/build_lexicon.py --out lex_en.bin`
+     (CMUdict at commit 74790861). The 2.0.0-echo.2 file has SHA-256
+     `334d4ddd…ac25c2a`.
+   - `LICENSE-vtts.txt` and `NOTICE-vtts.txt` (copies of `lib/vtts/LICENSE`
+     and `lib/vtts/NOTICE`), `cmudict.txt` (a copy of
+     `licenses/cmudict.txt`), a `README.txt` that lists the files, labels the
+     voices as AI-generated and names their licenses, and `SHA256SUMS` for
+     `voices/`.
 
 Check for Updates on the device only sees full releases, so a pre-release
 reaches only people who install it themselves.
@@ -181,6 +247,10 @@ reaches only people who install it themselves.
 - The audiobook player uses [minimp3](https://github.com/lieff/minimp3)
   (CC0-1.0), [FAAD2](https://github.com/knik0/faad2) (GPL-2.0-or-later) and
   [Sonic](https://github.com/waywardgeek/sonic) (Apache-2.0).
+- Read aloud uses [vtts](https://github.com/tuanpmt/vtts) (Apache-2.0). The
+  voice files in the voices download are Apache-2.0. Their English word list
+  comes from the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)
+  (BSD-2-Clause, see [licenses/cmudict.txt](licenses/cmudict.txt)).
 
 [licenses/README.md](licenses/README.md) lists all third-party code and
 explains how to get the source for a release.
@@ -198,3 +268,7 @@ explains how to get the source for a release.
   copyright (c) Nero AG, www.nero.com.
 - [Sonic](https://github.com/waywardgeek/sonic) by Bill Cox (speed change
   without pitch change).
+- [vtts](https://github.com/tuanpmt/vtts) by tuanpmt (the text-to-speech
+  engine and the voices).
+- The [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)
+  (English pronunciations).

@@ -198,6 +198,24 @@ void AudioControls::transportRow(Screen& screen, const fui::Rect band, const Tra
   iconButton(screen, place(sizes.chapter), Icon::NextChapter, action, values.nextChapter);
 }
 
+#if CROSSPOINT_TTS
+void AudioControls::paragraphRow(Screen& screen, const fui::Rect band, const TransportSizes& sizes,
+                                 const fui::ActionId action, const int16_t previous, const int16_t playPause,
+                                 const int16_t next, const PlayState state, const bool skipsEnabled) {
+  const int16_t total = static_cast<int16_t>(2 * sizes.chapter + sizes.play + 2 * sizes.gap);
+  int16_t x = static_cast<int16_t>(band.x + (band.width - total) / 2);
+  const int16_t centerY = static_cast<int16_t>(band.y + band.height / 2);
+  const auto place = [&x, centerY, &sizes](const int16_t size) {
+    const fui::Rect rect{x, static_cast<int16_t>(centerY - size / 2), size, size};
+    x = static_cast<int16_t>(x + size + sizes.gap);
+    return rect;
+  };
+  iconButton(screen, place(sizes.chapter), Icon::PreviousChapter, action, previous, skipsEnabled);
+  playButton(screen, place(sizes.play), action, playPause, state);
+  iconButton(screen, place(sizes.chapter), Icon::NextChapter, action, next, skipsEnabled);
+}
+#endif
+
 void AudioControls::slimSlider(Screen& screen, const fui::Rect rect, const int32_t position, const int32_t max,
                                const fui::ActionId action, const int16_t value, const bool enabled) {
   fui::SliderProps props;

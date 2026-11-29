@@ -22,11 +22,12 @@ LIBRARY_NOTICES = {
     "SdFat": ("LICENSE.md",),
     "WebSockets": ("LICENSE",),
 }
-# Vendored audio libraries that the audiobook build links.
+# Vendored audio and speech libraries that the release build links.
 VENDORED_NOTICES = {
     "lib/faad2": ("COPYING", "README"),
     "lib/minimp3": ("LICENSE",),
     "lib/sonic": ("LICENSE",),
+    "lib/vtts": ("LICENSE", "NOTICE"),
 }
 
 

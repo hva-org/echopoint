@@ -59,6 +59,13 @@ class AudioControls {
   // while playing, gray while waiting for the output, outlined while paused.
   void transportRow(Screen& screen, freeink::ui::Rect band, const TransportSizes& sizes, freeink::ui::ActionId action,
                     const TransportValues& values, PlayState state);
+#if CROSSPOINT_TTS
+  // Read aloud: [|<] (play) [>|] for the previous and next paragraph, centered
+  // in `band`. Uses the chapter and play sizes of `sizes`. Without
+  // `skipsEnabled` the skip buttons are drawn disabled and take no tap.
+  void paragraphRow(Screen& screen, freeink::ui::Rect band, const TransportSizes& sizes, freeink::ui::ActionId action,
+                    int16_t previous, int16_t playPause, int16_t next, PlayState state, bool skipsEnabled);
+#endif
   // A thin bar with a knob across `rect`, which is also the touch band. Taps
   // and drags send `action` and `value` with ActionEvent::dragPermille.
   // Disabled: gray, and no tap.

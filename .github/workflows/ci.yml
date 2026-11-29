@@ -8,9 +8,12 @@ on:
 permissions:
   contents: read
 
+# Pushes to develop run on the owner's self-hosted runners (label blue-machine).
+# Pull requests stay on GitHub-hosted runners: this is a public repository, and
+# a pull request from a fork must not run code on the owner's machine.
 jobs:
   clang-format:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,7 +37,7 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -88,13 +91,14 @@ jobs:
 
   build:
     name: Build ${{ matrix.env }}
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     strategy:
       fail-fast: false
       matrix:
         # Short board-specific names keep pull-request artifacts easy to identify.
-        # metalio_eink4-audiobook is the EchoPoint firmware; the release workflow
-        # publishes its release env as echopoint-<version>-metalio_eink4.bin.
+        # metalio_eink4-audiobook is the EchoPoint firmware, and -tts adds read
+        # aloud as the release does; the release workflow publishes
+        # metalio_eink4-audiobook-gh_release as echopoint-<version>-metalio_eink4.bin.
         include:
           - env: default
             asset: firmware.bin
@@ -110,6 +114,8 @@ jobs:
             asset: firmware-metalio_eink4.bin
           - env: metalio_eink4-audiobook
             asset: firmware-metalio_eink4-audiobook.bin
+          - env: metalio_eink4-audiobook-tts
+            asset: firmware-metalio_eink4-audiobook-tts.bin
           - env: eego_a4
             asset: firmware-eego_a4.bin
           - env: picco
@@ -202,7 +208,7 @@ jobs:
           if-no-files-found: error
 
   unit-tests:
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -243,7 +249,7 @@ jobs:
       - cppcheck
       - unit-tests
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - name: Fail because needed jobs failed
         # Fail if any job failed or was cancelled (skipped jobs are ok)

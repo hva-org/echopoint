@@ -152,6 +152,10 @@ void ActivityManager::loop() {
 
     // Note: do not hold a lock here, the loop() method must be responsible for acquire one if needed
     currentActivity->loop();
+#if CROSSPOINT_TTS
+    // Navigation above is only queued, so the stack cannot change while it is walked.
+    for (const auto& covered : stackActivities) covered->coveredLoop();
+#endif
   }
 
   while (pendingAction != PendingAction::None) {

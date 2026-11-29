@@ -33,16 +33,6 @@ constexpr int TOUCH_PAGE_END_DWELL_SLOP_PX = 8;
 constexpr ClippingResult::Action SELECTION_ACTIONS[] = {ClippingResult::Action::Lookup, ClippingResult::Action::Clip,
                                                         ClippingResult::Action::Bookmark};
 
-const char* cleanWordStart(const char* text) {
-  if (!text) return "";
-  if (clippingText::hasEmSpacePrefix(text)) text += 3;
-  while (*text != '\0' && (*text == ' ' || *text == '\r' || *text == '\n' || *text == '\t' ||
-                           (static_cast<uint8_t>(text[0]) == 0xC2 && static_cast<uint8_t>(text[1]) == 0xA0))) {
-    text += static_cast<uint8_t>(text[0]) == 0xC2 ? 2 : 1;
-  }
-  return text;
-}
-
 }  // namespace
 
 ClipSelectionActivity::ClipSelectionActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -382,18 +372,13 @@ bool ClipSelectionActivity::buildSelectedText(const int first, const int last, s
   }
   for (size_t i = 0; i < count; ++i) {
     const WordBox& current = words[order[i]];
-    const char* word = cleanWordStart(current.text);
+    const char* word = clippingText::cleanWordStart(current.text);
     char separator = '\0';
     if (i > 0) {
       const WordBox& previous = words[order[i - 1]];
-      const bool sourceKnown = previous.endOffset != UINT32_MAX && current.startOffset != UINT32_MAX;
-      const bool separated = sourceKnown ? current.startOffset > previous.endOffset
-                                         : current.row != previous.row || current.x > previous.x + previous.width + 2;
-      if (current.paragraphStart) {
-        separator = '\n';
-      } else if (separated) {
-        separator = ' ';
-      }
+      separator =
+          clippingText::separatorBefore(previous.endOffset, current.startOffset, current.paragraphStart,
+                                        current.row != previous.row || current.x > previous.x + previous.width + 2);
     }
     if (!clippingText::append(text, word, separator, CLIPPING_TEXT_MAX, current.discretionaryHyphen)) {
       return false;

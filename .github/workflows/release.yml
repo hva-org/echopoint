@@ -11,13 +11,15 @@ on:
 permissions:
   contents: read
 
+# Releases are published only by the owner, so they build on the owner's
+# self-hosted runners (label blue-machine).
 env:
   PIO_ENV: metalio_eink4-audiobook-gh_release
   DEVICE: metalio_eink4
 
 jobs:
   build-release:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, blue-machine]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -107,7 +109,7 @@ jobs:
 
   publish-release:
     needs: build-release
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, blue-machine]
     permissions:
       contents: write
     steps:

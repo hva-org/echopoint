@@ -11,6 +11,9 @@
 #if CROSSPOINT_AUDIOBOOK
 #include "audio/AudioSettings.h"
 #endif
+#if CROSSPOINT_TTS
+#include "audio/ReadAloudSettings.h"
+#endif
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonInput.h"
 
@@ -453,6 +456,10 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
 #if CROSSPOINT_AUDIOBOOK
   // Audiobook output, speed, volume and headset, saved under "audio" (audio/AudioSettings.h).
   audiobook::AudioSettings audio;
+#endif
+#if CROSSPOINT_TTS
+  // Read-aloud voice, speed method and highlight, saved under "readAloud" (audio/ReadAloudSettings.h).
+  readaloud::ReadAloudSettings readAloud;
 #endif
   // Quick Resume: keep current content visible with moon icon instead of showing a static sleep screen.
   uint8_t quickResumeSleepScreen = QUICK_RESUME_NEVER;
