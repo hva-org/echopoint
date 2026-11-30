@@ -24,6 +24,9 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   static constexpr unsigned long START_FAILURE_TIMEOUT_MS = 30UL * 1000UL;
   static constexpr unsigned long FORCED_DISCONNECT_TIMEOUT_MS = 1000UL;
   static constexpr unsigned long HOST_SUSPEND_TIMEOUT_MS = 2000UL;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  static constexpr unsigned long CABLE_OUT_TIMEOUT_MS = 500UL;
+#endif
 
   static void driveScreen(UiScreen& screen, void* user);
   void buildDriveScreen(UiScreen& screen) const;
@@ -39,4 +42,8 @@ class UsbDriveActivity final : public Activity, private UiAppHost {
   unsigned long startFailureStartedAt = 0;
   unsigned long forcedDisconnectRequestedAt = 0;
   unsigned long hostSuspendStartedAt = 0;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  bool cableOutPending = false;
+  unsigned long cableOutStartedAt = 0;
+#endif
 };

@@ -3055,6 +3055,16 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
 // Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for
 // readAloudTick(), or for any page paint before that.
 void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A picture on the page rules out the fast paint, and a full paint for every sentence holds up the
+  // voice on this panel: the highlight stays put until the next page paint, and a pause paints the
+  // sentence being read. A start or a paragraph skip still moves it.
+  if (waitForSpeech && lastFullPaint.hasImages && BoardConfig::isMetalioEInk4Plus()) {
+    highlightPaintDeferred = false;
+    readAloud.oweHighlightClean();
+    return;
+  }
+#endif
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
     return;

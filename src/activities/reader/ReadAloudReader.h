@@ -101,6 +101,11 @@ class ReadAloudReader {
   // The sentence highlight is repainted this many times on one page; read and cleared at a turn.
   uint16_t takeHighlightRepaints();
   void countHighlightRepaint() { ++highlightRepaints_; }
+  // A highlight move the screen did not show: the page owes the clean a pause or stop gives it,
+  // without counting toward the cleanup after many repaints.
+  void oweHighlightClean() {
+    if (highlightRepaints_ == 0) highlightRepaints_ = 1;
+  }
   // A restart on the same page keeps the count the page has taken.
   void addHighlightRepaints(const uint16_t count) { highlightRepaints_ += count; }
 

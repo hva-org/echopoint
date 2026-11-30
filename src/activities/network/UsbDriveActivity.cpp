@@ -10,6 +10,11 @@
 #include "util/SdDebugLog.h"
 #endif
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <BoardConfig.h>
+#include <HalGPIO.h>
+#endif
+
 #include <Arduino.h>
 #include <HalStorage.h>
 #include <I18n.h>
@@ -86,6 +91,23 @@ void UsbDriveActivity::loop() {
   } else {
     hostSuspendPending = false;
   }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Pulling the cable on the Plus gives neither a disconnect nor a suspend (measured), so the screen
+  // waited until the cable came back. The charger does see the cable go.
+  if (state == State::Connected && BoardConfig::isMetalioEInk4Plus() && gpio.isUsbKnownAbsent()) {
+    if (!cableOutPending) {
+      cableOutPending = true;
+      cableOutStartedAt = millis();
+    } else if (millis() - cableOutStartedAt >= CABLE_OUT_TIMEOUT_MS) {
+      LOG_INF("USB", "USB Drive cable removed; ending session");
+      restartToHome();
+      return;
+    }
+  } else {
+    cableOutPending = false;
+  }
+#endif
 
   if (state == State::WaitingForHost && millis() - hostWaitStartedAt >= HOST_WAIT_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive host wait timed out");
