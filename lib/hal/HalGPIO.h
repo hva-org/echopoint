@@ -140,6 +140,11 @@ class HalGPIO {
 
   // Check if USB is connected
   bool isUsbConnected() const;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // True only when the charger answers that the cable is out. A failed read is no answer, where
+  // isUsbConnected() would guess from the charging state.
+  bool isUsbKnownAbsent() const;
+#endif
 
   // Whether a cold boot with no USB detected can be trusted to mean a held
   // power button (Xteink-style button-energized rail with reliable USB

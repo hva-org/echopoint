@@ -275,6 +275,15 @@ bool HalGPIO::isUsbConnected() const {
   return battery.isCharging();
 }
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+bool HalGPIO::isUsbKnownAbsent() const {
+  static const BatteryMonitor battery;
+  bool known = false;
+  const bool present = battery.isExternalPowerPresent(&known);
+  return known && !present;
+}
+#endif
+
 bool HalGPIO::coldBootImpliesPowerButton() const {
   // Xteink-style power topology: the power button energizes the rail until
   // firmware latches it, so a no-USB POWERON can only be a still-held button
