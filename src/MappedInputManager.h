@@ -1,5 +1,6 @@
 #pragma once
 
+#include <HalDisplay.h>
 #include <HalGPIO.h>
 
 #include <array>
@@ -18,6 +19,12 @@ enum class ScreenEdge : uint8_t;
 
 class MappedInputManager {
  public:
+  // A touch is reported as pressed (and its row or key highlighted) once held
+  // this long. A gray UI frame takes about 0.4 s and a highlight drawn first
+  // delays what the tap opens or types, so there a quick tap is not reported
+  // as pressed at all and draws only its result.
+  static constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = CROSSPOINT_GRAY_UI ? 240 : 90;
+
   enum class Button {
     Back,
     Confirm,
@@ -143,6 +150,7 @@ class MappedInputManager {
   HomeButtonAction homeButtonAction() const { return homeAction; }
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
+    shortcutButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   bool wasMenuGesture() const;
@@ -197,6 +205,9 @@ class MappedInputManager {
 
   mutable RemoteButtonInput remoteInput;
   mutable HomeButtonInput homeButtonInput;
+  // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
+  mutable HomeButtonInput shortcutButtonInput;
+  mutable bool shortcutLongFired = false;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;

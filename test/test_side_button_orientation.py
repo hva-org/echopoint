@@ -44,6 +44,7 @@ namespace fui = freeink::ui;
 namespace BoardConfig {
   bool onePage = false;
   bool isOnePage() { return onePage; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 #define private public
 #include "MappedInputManager.h"
@@ -214,6 +215,8 @@ int main() {
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     (tmp / "HalGPIO.h").write_text(stub)
+    # MappedInputManager.h reads CROSSPOINT_GRAY_UI from HalDisplay.h.
+    (tmp / "HalDisplay.h").write_text("#pragma once\n#define CROSSPOINT_GRAY_UI 0\n")
     (tmp / "orientation.cpp").write_text(harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + directory,
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"), str(tmp / "orientation.cpp"), "-o", str(tmp / "orientation")], check=True)

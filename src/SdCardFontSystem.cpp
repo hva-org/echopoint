@@ -17,6 +17,8 @@
 #include <cstring>
 #include <iterator>
 
+#include "BoardFontSizes.h"
+#include "BookFontSystem.h"
 #include "CrossPointSettings.h"
 #include "ReaderFontSizes.h"
 #include "fontIds.h"
@@ -143,14 +145,10 @@ struct UiFontSize {
   int fontId;
   uint8_t pointSize;
 };
-// The drawn size of a UI point size on this board.
-constexpr uint8_t uiPointSize(const int base) {
-  return static_cast<uint8_t>(base * BoardConfig::DEFAULT_DEVICE.uiScale + 0.5f);
-}
 constexpr UiFontSize kUiFontSizes[] = {
-    {SMALL_FONT_ID, uiPointSize(8)},
-    {UI_10_FONT_ID, uiPointSize(10)},
-    {UI_12_FONT_ID, uiPointSize(12)},
+    {SMALL_FONT_ID, scaledFontPointSize(8)},
+    {UI_10_FONT_ID, scaledFontPointSize(10)},
+    {UI_12_FONT_ID, scaledFontPointSize(12)},
 };
 
 // The size of a bitmap family to load for a UI slot. Bitmap families ship
@@ -187,7 +185,17 @@ void SdCardFontSystem::begin(GfxRenderer& renderer, const EpdFontFamily& small, 
   provider.resolve = [](void* ctx, const int fontId, const float scale) {
     return static_cast<SdCardFontSystem*>(ctx)->resolveVariant(fontId, scale);
   };
-  provider.load = [](void* ctx, const int fontId) { return static_cast<SdCardFontSystem*>(ctx)->loadVariant(fontId); };
+  provider.load = [](void* ctx, const int fontId) {
+#if CROSSPOINT_VECTOR_FONTS
+    if (bookFontSystem.load(fontId)) return true;
+#endif
+    return static_cast<SdCardFontSystem*>(ctx)->loadVariant(fontId);
+  };
+#if CROSSPOINT_VECTOR_FONTS
+  provider.resolveFamily = [](void*, const uint32_t family, const float scale) {
+    return bookFontSystem.resolve(family, scale);
+  };
+#endif
   renderer.setFontVariantProvider(provider);
 
   // Register this system as the SD font ID resolver in settings.
@@ -965,8 +973,7 @@ void SdCardFontSystem::setupTtfUiFallbacks(GfxRenderer& renderer) {
 void SdCardFontSystem::loadTtfFamily(const SdCardFontFamilyInfo& family, GfxRenderer& renderer,
                                      const bool registryWasDirty, const bool setupFallbacks) {
   // Keep sizes inherited from other families within the selectable vector range.
-  snapFontPointSizeTo(
-      snapToNearestPointSize(VECTOR_READER_POINT_SIZES, std::size(VECTOR_READER_POINT_SIZES), SETTINGS.fontPointSize));
+  snapFontPointSizeTo(std::clamp(SETTINGS.fontPointSize, MIN_VECTOR_READER_POINT_SIZE, MAX_VECTOR_READER_POINT_SIZE));
   const uint8_t size = SETTINGS.fontPointSize;
 
   // Already loaded, same family + size, and disk unchanged → nothing to do.
