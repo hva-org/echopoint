@@ -2,18 +2,18 @@ name: CI (build)
 
 on:
   push:
-    branches: [develop]
+    branches: [main]
   pull_request:
 
 permissions:
   contents: read
 
-# Pushes to develop run on the owner's self-hosted runners (label blue-machine).
-# Pull requests stay on GitHub-hosted runners: this is a public repository, and
-# a pull request from a fork must not run code on the owner's machine.
+# All jobs run on GitHub-hosted runners. They run the matrix in parallel, which
+# was faster than the owner's own runners, and fork code never reaches the
+# owner's machine.
 jobs:
   clang-format:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -25,7 +25,7 @@ jobs:
 
       - name: Install clang-format-21
         run: |
-          # llvm.sh needs add-apt-repository, which the self-hosted runner image lacks.
+          # llvm.sh needs add-apt-repository (software-properties-common).
           sudo apt-get update
           sudo apt-get install -y lsb-release wget software-properties-common gnupg
           wget https://apt.llvm.org/llvm.sh
@@ -40,7 +40,7 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -94,14 +94,16 @@ jobs:
 
   build:
     name: Build ${{ matrix.env }}
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         # Short board-specific names keep pull-request artifacts easy to identify.
         # metalio_eink4-audiobook is the EchoPoint firmware, and -tts adds read
-        # aloud as the release does; the release workflow publishes
-        # metalio_eink4-audiobook-gh_release as echopoint-<version>-metalio_eink4.bin.
+        # aloud as the release does. The two -gh_release envs are what the release
+        # workflow publishes, as echopoint-<version>-metalio_eink4.bin and
+        # echopoint-<version>-metalio_eink4_plus.bin; building them here catches a
+        # release-only failure before a release is published.
         include:
           - env: default
             asset: firmware.bin
@@ -127,6 +129,10 @@ jobs:
             asset: firmware-metalio_eink4_plus.bin
           - env: metalio_eink4_plus-audiobook-tts
             asset: firmware-metalio_eink4_plus-audiobook-tts.bin
+          - env: metalio_eink4_plus-audiobook-gh_release
+            asset: firmware-metalio_eink4_plus-audiobook-gh_release.bin
+          - env: metalio_eink4-audiobook-gh_release
+            asset: firmware-metalio_eink4-audiobook-gh_release.bin
           - env: onepage
             asset: firmware-onepage.bin
     steps:
@@ -217,7 +223,7 @@ jobs:
           if-no-files-found: error
 
   unit-tests:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -258,7 +264,7 @@ jobs:
       - cppcheck
       - unit-tests
     if: always()
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ubuntu-latest
     steps:
       - name: Fail because needed jobs failed
         # Fail if any job failed or was cancelled (skipped jobs are ok)
