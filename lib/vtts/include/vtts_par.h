@@ -13,7 +13,8 @@ extern "C" {
 #endif
 
 /* Which kernels were linked, for the boot log: the int8 dot kernels ("c" for the portable
- * reference, "esp32s3-simd" for the port) and the parallel runner ("single-core" or "freertos").
+ * reference, "esp32s3-simd" or "esp32s31-pie" for the ports) and the parallel runner ("single-core"
+ * or "freertos").
  * The ports define the strong versions; vtts_kernels_ref.c has weak defaults. */
 const char *vtts_port_name(void);
 const char *vtts_par_name(void);
@@ -31,7 +32,8 @@ int vtts_par_deinit(void);
 /* 1 (default): split the parallel passes over two cores; 0: run them on the calling core. */
 void vtts_par_enable(int on);
 
-/* ESP32-S31 only: whether the int8 layers also use core 0. No effect on the ESP32-S3. */
+/* ESP32-S31 only: 1 (default) splits the int8 layers between the cores; 0 runs them on the calling
+ * core, which is core 0 with the plain C kernels. No effect on the ESP32-S3. */
 void vtts_par_simd_enable(int on);
 
 typedef struct {

@@ -1,6 +1,9 @@
 #pragma once
 
+#include <HalDisplay.h>
 #include <HalGPIO.h>
+
+#include <array>
 
 #include "util/HomeButtonInput.h"
 #include "util/PowerButtonClickInput.h"
@@ -16,6 +19,12 @@ enum class ScreenEdge : uint8_t;
 
 class MappedInputManager {
  public:
+  // A touch is reported as pressed (and its row or key highlighted) once held
+  // this long. A gray UI frame takes about 0.4 s and a highlight drawn first
+  // delays what the tap opens or types, so there a quick tap is not reported
+  // as pressed at all and draws only its result.
+  static constexpr unsigned long TOUCH_DOWN_SELECT_DELAY_MS = CROSSPOINT_GRAY_UI ? 240 : 90;
+
   enum class Button {
     Back,
     Confirm,
@@ -96,6 +105,8 @@ class MappedInputManager {
   bool consumeSuppressedRelease() const;
   bool isPressed(Button button) const;
   bool hasTouch() const;
+  // Ownership changed: queued touches must not activate the incoming screen.
+  void discardBufferedTouch() const;
   bool wasScreenTapped(int& x, int& y) const;
   // Immediate press edge for drag handles, without the row-selection dwell.
   bool wasScreenTouchPressed(int& x, int& y) const;
@@ -107,6 +118,8 @@ class MappedInputManager {
   // the long-press opened. The SDK owns that latch and self-clears it once the
   // contact ends.
   bool wasScreenLongPress(int& x, int& y) const;
+  // Two-finger pinch on release (multi-touch boards): scale < 1 in, > 1 out.
+  bool wasPinch(float& scale) const { return gpio.wasPinch(scale); }
   bool isScreenTouchHeld(int& x, int& y) const;
   // Raw release edge, also true when the contact ended in a swipe or drag-off
   // (which wasScreenTapped never reports). InputSnapshot builders forward it
@@ -137,6 +150,7 @@ class MappedInputManager {
   HomeButtonAction homeButtonAction() const { return homeAction; }
   void resetHomeButtonInput() const {
     homeButtonInput.reset();
+    shortcutButtonInput.reset();
     deferredHomeAction = HomeButtonAction::Ignore;
   }
   bool wasMenuGesture() const;
@@ -149,12 +163,13 @@ class MappedInputManager {
   // ActivityManager consumes it before activity input.
   bool wasLightPanelGesture() const;
   unsigned long getHeldTime() const;
-  const GfxRenderer& getRenderer() const { return renderer; }
   Labels mapLabels(const char* back, const char* confirm, const char* previous, const char* next) const;
   // Maps four screen-direction labels onto the two physical front-button roles
   // using the same live-orientation transform as ScreenLeft/Right/Up/Down.
   Labels mapDirectionalLabels(const char* back, const char* confirm, const char* left, const char* right,
                               const char* up, const char* down) const;
+  // Raw front button indices from left to right on the device.
+  static std::array<uint8_t, 4> frontButtonsInPhysicalOrder();
   // Returns the raw front button index that was pressed this frame (or -1 if none).
   int getPressedFrontButton() const;
 
@@ -190,6 +205,9 @@ class MappedInputManager {
 
   mutable RemoteButtonInput remoteInput;
   mutable HomeButtonInput homeButtonInput;
+  // Metalio E-Ink4-Plus side shortcut key (BOOT, read as BTN_CONFIRM).
+  mutable HomeButtonInput shortcutButtonInput;
+  mutable bool shortcutLongFired = false;
   mutable PowerButtonInput powerButtonInput;
   mutable PowerButtonClickInput powerButtonClickInput;
   mutable bool powerSingleClickFrame = false;

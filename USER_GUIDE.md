@@ -117,6 +117,8 @@ Upon turning the device on for the first time, you will be placed on the **[Home
 
 The Home screen is the main entry point to the firmware. From here you can navigate to **[Reading Mode](#4-reading-mode)** with the most recently read book, **[Browse Files](#33-browse-files-screen)**, the **[Library](#34-library-screen)**, **[File Transfer](#35-file-transfer-screen)**, or **[Settings](#36-settings)**.
 
+When saved reading progress is available, Lyra shows the percentage and a progress bar below the book title and author.
+
 ### 3.2 Reading Mode
 
 See [Reading Mode](#4-reading-mode) below for more information.
@@ -266,6 +268,8 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
 
+- **UI Font**: Choose the font used for menus, library titles, and other interface text. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
+
 - **Sunlight Fading Fix**: Configure whether to enable a software-fix for the issue where white X4 models may fade when used in direct sunlight:
   
   - "OFF" (default) - Disable the fix
@@ -278,7 +282,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Noto Sans" (default) - Google's sans-serif font
   - Installed SD card families
 
-- **Reader Font Size**: Choose a point size. Built-in and direct TTF/OTF/TTC fonts offer 12, 14, 16, and 18 pt. A `.cpfont` family offers the sizes installed for that family.
+- **Reader Font Size**: Choose a point size. The built-in font offers 12, 14, 16, and 18 pt. Direct TTF/OTF/TTC fonts offer every whole point size from 8 pt up to a device-dependent maximum. A `.cpfont` family offers the sizes installed for that family.
 
 - **Reader Line Spacing**: Space added between lines, as a percentage of font size: 0%, +10%, +20% (default), +30%, +45%, +60%, or +75%.
 
@@ -287,6 +291,11 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
 - **Reader Paragraph Alignment**: Set the alignment of paragraphs; options are "Justified" (default), "Left", "Center", or "Right".
 
 - **Embedded Style**: Whether to use the EPUB file's embedded HTML and CSS stylisation and formatting; options are "ON" or "OFF".
+
+- **Publisher Fonts**: On devices with external RAM, open **Text Settings → Style** to choose how fonts embedded in an EPUB are used. **Embedded Style** must be on, and the book must contain supported font files.
+  - **Off**: Use your selected reading font instead of the book's embedded fonts.
+  - **Ignore Body Font** (default): Use your selected reading font instead of the publisher's main body font. Allow other embedded fonts from the book. Text using the same font family as the book's body also uses your selected reading font.
+  - **All Text**: Use the book's embedded fonts wherever they are specified and supported, with your reading font as the fallback.
 
 - **Hyphenation**: Whether to hyphenate text in Reading Mode; options are "ON" or "OFF". Korean text wraps only at spaces when "OFF"; when "ON", a Korean word may also wrap at the end of a line between syllables or where it meets digits, Latin letters, or brackets (no hyphen is drawn).
 
@@ -352,6 +361,8 @@ Side buttons, and Taps and gestures where supported by the device. See the
 - **Quick return from links**: Controls whether a short press of the power button acts as Back after following a link or footnote.
 
 #### 3.6.4 System
+
+**About** shows hardware and firmware information. On EEGO Reader A4, it also shows the factory UID, matching the stock firmware. If the UID cannot be read, its value shows **Error.**
 
 - **Time to Sleep** (**Settings → Display**): Set the duration of inactivity before the device automatically goes to sleep; options are 1, 3, 5, 10 (default), 15 or 30 minutes.
 
@@ -573,6 +584,10 @@ If you use the HTTPS listener, use `https://<server-ip>:7200` (`curl -k` only fo
 Once any of the options above is set up, press **Confirm** while reading to open the reader menu, then select **Sync Progress**. Alternatively, set **Settings -> Controls -> Front buttons -> Menu long press** to **CrossPoint Sync** and hold Confirm to launch sync directly.
 
 - **Sync Clippings** is off by default. Enable it only for a compatible CrossPoint Sync server; manual **Sync Progress** then uploads and downloads this book’s clippings too. Leave it off for ordinary KOSync servers.
+- With the server type set to **CrossPoint** or **Other**, manual **Sync Progress** also syncs this book's bookmarks and uploads your reading sessions, if the server offers these features. If it does not, or this step fails, progress sync still continues.
+  - **Bookmarks:** each bookmark's position, text excerpt, and name are uploaded. Bookmarks added, renamed, or deleted on one device appear on your other devices after they sync.
+  - **Reading sessions:** CrossPoint records each reading session in `/.crosspoint/reading_sessions.jsonl` on the SD card, even before sync is set up, and never trims that file. Each line also stores the book's path and title, which are not uploaded. A sync uploads sessions the server does not have yet, up to 200 per sync, so a long history is uploaded over several syncs. Each session carries the book id, start time, active reading time, time zone offset, and an id that includes this device's hardware address.
+- **Sync On Sleep** is off by default. When it is on and you put the device to sleep from an EPUB, CrossPoint joins a saved Wi-Fi network that is in range, preferring the last one you used (if the battery is at least 20%), and syncs that book after the sleep screen appears: bookmarks, reading sessions, clippings if enabled, and your position. Your position is uploaded only when the server is not further ahead; a further position on the server waits for a manual **Sync Progress**. Going to sleep takes a few seconds longer and uses more battery. If the network is not reachable, the device just sleeps.
 - With **Sync Behavior** set to **Ask every time**, choose **Apply Remote** to jump to remote progress or **Upload Local** to push current progress.
 - With **Sync Behavior** set to **Smart sync**, CrossPoint auto-resolves simple cases: upload when no remote progress exists, confirm and leave both unchanged when local and remote progress are already synchronized, upload when local progress is further ahead, or apply remote when remote progress is further ahead.
 
@@ -653,7 +668,7 @@ See [docs/sd-card-fonts.md](./docs/sd-card-fonts.md) for full installation detai
 
 ### 3.9 Audiobooks (EchoPoint)
 
-The audiobook player is part of EchoPoint for the Metalio E-Ink 4: the release firmware (`echopoint-<version>-metalio_eink4.bin`) and local `metalio_eink4-audiobook` builds. CrossPoint firmware does not have it.
+The audiobook player is part of EchoPoint for the Metalio E-Ink 4: the release firmware (`echopoint-<version>-metalio_eink4.bin`) and local `metalio_eink4-audiobook` builds. It is also part of EchoPoint for the Metalio E-Ink 4 Plus (`echopoint-<version>-metalio_eink4_plus.bin`). CrossPoint firmware does not have it.
 
 - **Opening a book**: `.mp3`, `.m4b` and `.m4a` files appear in **Browse Files**. An MP3 inside a folder plays all of that folder's MP3 files, in name order, as one book. An MP3 at the card root, or an M4B/M4A file, is a book on its own. Selecting a book file opens the player and starts playing. A book you played before continues where it stopped; otherwise a folder book starts at the file you selected. Books you open appear in the Home screen's recent books and the Library's **Recent** tab.
 - **Player**: The large round button plays or pauses (filled while playing, outlined while paused); beside it are 30-second skips and the previous and next chapter. The previous-chapter button restarts the current chapter once it has played for a few seconds. Drag the chapter slider, or tap a point on it, to move within the current chapter: while your finger is down it shows the time you will land on, and playback moves there when you lift it. Under the buttons (beside them in landscape) are the speed (**−** and **+** step through 0.75×, 1×, 1.25×, 1.5×, 1.75× and 2×, keeping the pitch), the chapter list, the output button (its icon shows the speaker or headphones; it opens the Bluetooth Headphones screen) and the volume slider. **Confirm** plays or pauses, and **Up**/**Down** (the volume keys) change the volume. Times are shown in whole minutes, and to the second while you drag.
@@ -664,22 +679,23 @@ The audiobook player is part of EchoPoint for the Metalio E-Ink 4: the release f
 - **Bluetooth headphones** (**Settings → Connectivity → Bluetooth Headphones**): Choose **Scan for Headphones** and select your headphones; once they connect they are saved and become the output. A scan pauses a book that is playing. Leaving the scan without picking returns to the output you had. Select the saved headphones to connect them and use them as the output; **Forget Headphones** forgets them and switches back to the speaker. **Audio Output** switches between the speaker and the saved headphones (with none saved, it starts a scan). **Test Sound** plays a short tone on the speaker, or on connected headphones, while no book is playing. **Module Log** shows whether the last check found the module supplying the audio clock, and lists the last commands sent to it and its replies, for troubleshooting. With headphones selected, playback starts once they connect. Which headphones work depends on the board's audio module.
 - **Sound quality**: Output is 16 kHz mono, which suits speech more than music.
 - **Debug log**: **Settings → System → Debug Log to SD Card** writes the firmware's error and information lines to `/.crosspoint/debug.log` on the card about once a second. Above 2 MB the file becomes `debug.old.log` and a new one starts. Turn it off when you no longer need it. Release firmware leaves out debug lines; the Bluetooth module's commands and replies are on the **Module Log** screen.
-- **Updates**: **Settings → System → Check for Updates** installs the newest full EchoPoint release from [hva-org/echopoint](https://github.com/hva-org/echopoint/releases). It does not offer pre-releases. To install a pre-release, copy its `.bin` file to the SD card and use **Settings → System → SD Card Firmware Update**.
+- **Updates**: **Settings → System → Check for Updates** installs the newest full EchoPoint release from [hva-org/echopoint](https://github.com/hva-org/echopoint/releases). It does not offer pre-releases. To install a pre-release, copy its `.bin` file to the SD card and use **Settings → System → SD Card Firmware Update**. On the Metalio E-Ink 4 Plus it finds releases from 2.3.0-echo.1 on; this has not been tried on a Plus yet, and the SD card update is the tested way.
 
 ---
 
 ### 3.10 Read Aloud (EchoPoint)
 
-Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet. It is part of EchoPoint 2.0.0-echo.2 and later for the Metalio E-Ink 4. The voices are AI-generated, not recordings of real people.
+Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet. It is part of EchoPoint 2.0.0-echo.2 and later for the Metalio E-Ink 4, and for the Metalio E-Ink 4 Plus. The voices are AI-generated, not recordings of real people.
 
 - **Voices**: Download `echopoint-voices-<version>.zip` from the [release page](https://github.com/hva-org/echopoint/releases) and copy its `voices` folder to the root of the SD card, so the card has `/voices/` with the voice files and `lex_en.bin`. Keep the file names. There are voices for English, Vietnamese, and Vietnamese with English words, each in two sizes: **S** starts faster and uses less memory, **M** sounds better.
 - **Turning it on**: Open a book, open the Reader Menu and choose **Read Aloud Settings**. Turn on **Enable Read Aloud** and go back. The firmware then checks that the voice file is on the card. The first time, it also copies the English word list into its flash memory, which takes about 20 seconds. A missing file is reported at this point. Until read aloud is enabled, **Start Read Aloud** only shows a reminder to enable it.
-- **Start, pause and resume**: In the Reader Menu, **Start Read Aloud** loads the voice (a few seconds) and starts reading at the page shown. The same row then reads **Pause Read Aloud** or **Resume Read Aloud**. When the power button is set to **Play/Pause Audiobook**, it also pauses and resumes reading aloud.
+- **Start, pause and resume**: In the Reader Menu, **Start Read Aloud** loads the voice (a few seconds) and starts reading at the page shown. The same row then reads **Pause Read Aloud** or **Resume Read Aloud**. When the power button is set to **Play/Pause Audiobook**, it also pauses and resumes reading aloud. While a start waits, a message over the page says for what: **Starting the speaker...** (or **Connecting headphones...**), then **Loading voice** or **Loading the narration...**. After a resume, or when the headphones drop out, such a message shows only when that step takes more than a second. If the speaker or the headphones do not come up, a message says so; reading that had started pauses until you resume it. If there is not enough memory to start, a message says so and reading does not start.
 - **Following the speech**: The sentence being spoken is underlined (or shaded; see **Highlight** below), and the page turns once the speech reaches the next page. Turning pages yourself only moves the view: reading goes on where it was. **Go to Reading Position** in the Reader Menu goes back to the sentence being read, and the view follows the speech again; so does turning back to that page yourself.
 - **Other screens**: Reading continues while the Reader Menu, the control center, the chapter list or another screen opened from the book is on top. When you return, the page catches up with the speech. Leaving the book stops reading. If the next chapter has not been laid out yet, reading waits at the end of the current one until the book's page is shown again and the view is on the sentence being read (use **Go to Reading Position** if you turned away).
 - **Control center**: Swipe down from the top edge. The **Read Aloud** card shows whether it is playing and the speed. Below it are previous paragraph, play/pause (also **Confirm** when no audiobook is open) and next paragraph. Previous paragraph goes to the start of the current paragraph, or to the one before while the first sentence of a paragraph is being read; it stays in the current chapter. Next paragraph also moves into the next chapter. **×** on the card stops reading and unloads the voice; play starts again at the page shown. The volume slider below the audiobook card sets the read-aloud volume too.
 - **Read Aloud Settings**: **Enable Read Aloud**; **Voice** (**Auto** picks English or Vietnamese from the book's language, or choose English, Vietnamese or Vietnamese + English); **Voice size** (S or M); **Speed method** and **CPU cores**, two technical options that change how the speed is reached and how much of the processor the voice uses (Sonic and 2 cores are the defaults); **Speed** (0.75× to 2×; 1× is a little faster than the voices' natural pace); **Highlight** (Underline, Light shade, Medium shade, Dark shade or Off). A change to the voice, size, method, speed or cores while reading starts again at the sentence being read.
-- **Screen**: Each highlighted sentence is a quick screen update. While less than about 1.5 seconds of speech is ready (mostly at high speeds, with the M voice or with 1 CPU core), the highlight waits and moves once more is ready or with the next page. It can then stay on an earlier sentence or pass over one. On the Metalio E-Ink 4 Plus this keeps highlight repaints from interrupting the voice; on the E-Ink 4 it mostly delays the highlight. When reading pauses or stops after the highlight has moved on a page, that page gets one clean refresh (a short black flash), so no ghost image is left on screen.
+- **Books with their own narration**: An EPUB 3 book with Media Overlays (for example, one made with the focus-readalong tool) holds a recording of the book and the time of each sentence in it. Read aloud plays the recording instead of a voice, so no voice file is needed for it. The highlight, the page turns, the paragraph buttons and the speed work as with a voice; 1× is the narrator's own pace. Chapters without narration are skipped. For such a book, **Read Aloud Settings** shows **Read by: Book narration** and **Format: EPUB 3 Media Overlay**, the narrator and the length when the book gives them, the audio format and how many chapters are narrated, instead of the voice options. The audio must be MP3 or AAC (M4A or M4B) stored uncompressed in the book, as focus-readalong stores it. For other audio (such as Opus or raw AAC), a protected book, or audio missing from the book, a voice reads the book and **Read by** says why. If the recording cannot be played once reading has started, reading stops with a message. When the message says that the audio format is not supported, the voice reads the book from the next start until the book is closed. In a single long MP3 file, a start or skip beyond the part already played first reads the file up to that point, which can take several seconds. Much further on (more than about 35 minutes of 64 kb/s audio), it uses the file's own seek table instead, and the highlight can then be a few seconds early or late.
+- **Screen**: Each highlighted sentence is a quick screen update. While less than about 1.5 seconds of speech is ready (mostly at high speeds, with the M voice or with 1 CPU core), the highlight waits and moves once more is ready or with the next page. It can then stay on an earlier sentence or pass over one. On the Metalio E-Ink 4 Plus this keeps highlight repaints from interrupting the voice; on the E-Ink 4 it mostly delays the highlight. On the Plus, the highlight does not move on a page with a picture, because each move would draw the whole page again: it stays on the sentence shown when the page was drawn. A page turn, previous or next paragraph, or a pause (with the clean refresh below) shows the sentence being read. When reading pauses or stops after the highlight has moved on a page, that page gets one clean refresh (a short black flash), so no ghost image is left on screen.
 - **Audiobooks**: Read aloud and an audiobook never play together. Starting read aloud closes the audiobook, and playing an audiobook stops read aloud.
 - **Battery**: The device does not sleep on its own while reading aloud; after three hours without a button press or touch, reading pauses so it can.
 
@@ -687,7 +703,7 @@ Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts]
 
 ### 3.11 Games (EchoPoint)
 
-EchoPoint for the Metalio E-Ink 4 has five puzzle and card games: Sudoku, Minesweeper, 2048, Solitaire and Nonogram. CrossPoint firmware does not have them.
+EchoPoint for the Metalio E-Ink 4 has five puzzle and card games: Sudoku, Minesweeper, 2048, Solitaire and Nonogram. They are also part of EchoPoint for the Metalio E-Ink 4 Plus. CrossPoint firmware does not have them.
 
 - **Opening a game**: Choose **Games** on the Home screen (with the **Cover Grid** theme, the game controller tab), then a game. The games are played by touch.
 - **Leaving and resuming**: The back button in the header, or a swipe right from the left edge, returns to the games list. Each game is saved when you leave it, go Home or the device sleeps, and continues where you left it next time. Saves are in `/.crosspoint/games/` on the SD card.
@@ -724,6 +740,10 @@ This feature can be disabled in the **[Controls Settings](#363-controls)** to he
 
 Auto Page Turn automatically advances pages at a set interval, useful for hands-free reading. This feature can be enabled and configured from the **[Reader Menu](#5-reader-menu)** while reading an EPUB.
 
+### Pinch to Change Font Size (Metalio E-Ink4-Plus only)
+
+With touch reader controls on, spread two fingers apart on an EPUB page to step up to the next installed font size, or pinch them together to step down. The size is saved like the **Reader Font Size** setting.
+
 ### Tilt Page Turn (X3 only)
 
 On the **Xteink X3**, the gyroscope can be used to turn pages by tilting the device. This feature is available in the Controls settings.
@@ -755,7 +775,7 @@ CrossPoint renders text using the following Unicode character blocks, enabling s
 * **Cyrillic Script (Standard and Extended):** Covers Russian, Ukrainian, Belarusian, Bulgarian, Serbian, Macedonian, Kazakh, Kyrgyz, Mongolian, and others.
 * **Vietnamese:** Supported via extended Latin glyph coverage in the built-in reader fonts.
 
-The UI includes Arabic and Hebrew (menus use built-in fonts with presentation-form coverage). Built-in **reader** fonts do not cover Chinese, Japanese, Korean, Arabic, Greek, Hebrew, or Farsi for book text. **CJK, Hebrew, Arabic, Greek, and other extended scripts can be enabled for reading by installing custom SD card fonts** — see [Custom Fonts (SD Card)](#38-custom-fonts-sd-card).
+The UI includes Arabic and Hebrew (menus use built-in fonts with presentation-form coverage). Built-in **reader** fonts do not cover Chinese, Japanese, Korean, Arabic, Indic scripts (Hindi, Bengali, Tamil, ...), Greek, Hebrew, or Farsi for book text. **CJK, Hebrew, Arabic, Indic, Greek, and other extended scripts can be enabled for reading by installing custom SD card fonts** — see [Custom Fonts (SD Card)](#38-custom-fonts-sd-card). Devanagari, Bengali, Gurmukhi, Gujarati, Odia, Tamil, Telugu, Kannada, Malayalam and Sinhala text is fully shaped (conjuncts, reph and vowel-sign placement) with the matching `NotoSans…` or `NotoSerif…` download fonts; see [docs/sd-card-fonts.md](docs/sd-card-fonts.md#indic-scripts).
 
 ---
 
@@ -783,7 +803,7 @@ Available options include:
 - **Delete Book Cache** – Clear the cached layout data for the current book, forcing a re-index on next open.
 - **Start Read Aloud** / **Pause Read Aloud** / **Resume Read Aloud** – Read the book aloud from the page shown, pause, or resume (EchoPoint; see [Read Aloud](#310-read-aloud-echopoint)).
 - **Go to Reading Position** – Go back to the sentence being read aloud *(shown while reading aloud after you turned away from it)*.
-- **Read Aloud Settings** – Enable read aloud and choose the voice, speed and highlight (EchoPoint).
+- **Read Aloud Settings** – Enable read aloud and choose the voice, speed and highlight, or see the book's own narration (EchoPoint).
 
 Press **Back** at any time to close the menu and return to your current page.
 

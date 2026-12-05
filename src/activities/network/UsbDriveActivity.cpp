@@ -10,11 +10,17 @@
 #include "util/SdDebugLog.h"
 #endif
 
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+#include <BoardConfig.h>
+#include <HalGPIO.h>
+#endif
+
 #include <Arduino.h>
 #include <HalStorage.h>
 #include <I18n.h>
 
 #include "MappedInputManager.h"
+#include "SdCardFontSystem.h"
 #include "SilentRestart.h"
 #include "components/UITheme.h"
 
@@ -28,8 +34,12 @@ void UsbDriveActivity::onEnter() {
 #if CROSSPOINT_TTS
   READ_ALOUD.stop();
 #endif
-  resetUi();
-  app.setScreen(&UsbDriveActivity::driveScreen, this);
+  {
+    RenderLock lock;
+    sdFontSystem.releaseForStorage(renderer);
+    resetUi();
+    app.setScreen(&UsbDriveActivity::driveScreen, this);
+  }
 
   // Show the safety instructions before giving the raw SD card to the USB host.
   requestUpdateAndWait();
@@ -81,6 +91,23 @@ void UsbDriveActivity::loop() {
   } else {
     hostSuspendPending = false;
   }
+
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Pulling the cable on the Plus gives neither a disconnect nor a suspend (measured), so the screen
+  // waited until the cable came back. The charger does see the cable go.
+  if (state == State::Connected && BoardConfig::isMetalioEInk4Plus() && gpio.isUsbKnownAbsent()) {
+    if (!cableOutPending) {
+      cableOutPending = true;
+      cableOutStartedAt = millis();
+    } else if (millis() - cableOutStartedAt >= CABLE_OUT_TIMEOUT_MS) {
+      LOG_INF("USB", "USB Drive cable removed; ending session");
+      restartToHome();
+      return;
+    }
+  } else {
+    cableOutPending = false;
+  }
+#endif
 
   if (state == State::WaitingForHost && millis() - hostWaitStartedAt >= HOST_WAIT_TIMEOUT_MS) {
     LOG_INF("USB", "USB Drive host wait timed out");
@@ -135,7 +162,11 @@ void UsbDriveActivity::render(RenderLock&&) {
     const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
     GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);
   }
-  renderer.displayBuffer();
+  // The connected message replaces the waiting one in the same place, and a fast refresh left the
+  // old anti-aliased text half drawn under it (Metalio Plus): that one change gets a full refresh.
+  // A half refresh did not finish while the host held the drive.
+  const bool connected = !preparing && !startFailed && state == State::Connected;
+  renderer.displayBuffer(connected ? HalDisplay::FULL_REFRESH : HalDisplay::FAST_REFRESH);
 }
 
 void UsbDriveActivity::driveScreen(UiScreen& screen, void* user) {

@@ -126,6 +126,168 @@ TEST(Mp3Reader, VbrUsesXingFrameCountAndToc) {
   EXPECT_GT(noisyFrame, 2 * silentFrame);
 }
 
+namespace {
+struct Frame {
+  uint64_t startMs;
+  std::vector<uint8_t> bytes;
+};
+
+std::vector<Frame> allFrames(Mp3Reader& reader) {
+  std::vector<Frame> frames;
+  uint8_t buf[MAX_PACKET_BYTES];
+  uint64_t startMs = 0;
+  int n = 0;
+  while ((n = reader.nextPacket(buf, sizeof(buf), startMs)) > 0) frames.push_back({startMs, {buf, buf + n}});
+  return frames;
+}
+}  // namespace
+
+TEST(Mp3Reader, FrameIndexSeeksToTheExactFrame) {
+  Opened plain(loadFixture("tone_vbr.mp3"));
+  Opened indexed(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(plain.ok);
+  ASSERT_TRUE(indexed.ok);
+  const std::vector<Frame> frames = allFrames(plain.reader);
+  std::vector<uint32_t> positions(indexed.reader.frameIndexCapacity());
+  ASSERT_GE(positions.size(), 3u);
+  indexed.reader.useFrameIndex(positions.data(), positions.size());
+
+  // Forward, back into the part already indexed, and forward again.
+  for (const uint64_t ms : {1300u, 700u, 0u, 2990u, 1500u, 1700u, 2500u}) {
+    uint64_t actual = 0;
+    ASSERT_TRUE(indexed.reader.seekMs(ms, actual)) << ms;
+    const size_t frame = static_cast<size_t>(ms * 44100 / 1000 / 1152);
+    ASSERT_LT(frame, frames.size());
+    uint8_t buf[MAX_PACKET_BYTES];
+    uint64_t startMs = 0;
+    const int n = indexed.reader.nextPacket(buf, sizeof(buf), startMs);
+    ASSERT_GT(n, 0) << ms;
+    EXPECT_EQ(actual, frames[frame].startMs) << ms;
+    EXPECT_EQ(startMs, frames[frame].startMs) << ms;
+    EXPECT_EQ(std::vector<uint8_t>(buf, buf + n), frames[frame].bytes) << ms;
+  }
+}
+
+TEST(Mp3Reader, AFullFrameIndexFallsBackToTheTable) {
+  Opened f(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(f.ok);
+  uint32_t positions[1] = {};
+  f.reader.useFrameIndex(positions, 1);
+  uint64_t actual = 0;
+  ASSERT_TRUE(f.reader.seekMs(2500, actual));
+  EXPECT_NEAR(static_cast<double>(actual), 2500.0, 30.0);
+  uint8_t buf[MAX_PACKET_BYTES];
+  uint64_t startMs = 0;
+  EXPECT_GT(f.reader.nextPacket(buf, sizeof(buf), startMs), 0);
+}
+
+TEST(Mp3Reader, ACancelledScanUsesTheTableAndResumesLater) {
+  Opened plain(loadFixture("tone_vbr.mp3"));
+  Opened f(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(plain.ok);
+  ASSERT_TRUE(f.ok);
+  const std::vector<Frame> frames = allFrames(plain.reader);
+  std::vector<uint32_t> positions(f.reader.frameIndexCapacity());
+  bool cancel = true;
+  f.reader.useFrameIndex(
+      positions.data(), positions.size(), [](void* user) { return *static_cast<bool*>(user); }, &cancel);
+  uint64_t actual = 0;
+  ASSERT_TRUE(f.reader.seekMs(2500, actual));
+  EXPECT_NEAR(static_cast<double>(actual), 2500.0, 30.0);
+  EXPECT_EQ(positions[0], 0u);  // nothing scanned
+
+  cancel = false;
+  ASSERT_TRUE(f.reader.seekMs(2500, actual));
+  const size_t frame = static_cast<size_t>(2500 * 44100 / 1000 / 1152);
+  EXPECT_EQ(actual, frames[frame].startMs);
+}
+
+TEST(Mp3Reader, AFarSeekUsesTheTableInsteadOfReadingUpToIt) {
+  Opened f(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(f.ok);
+  std::vector<uint32_t> positions(f.reader.frameIndexCapacity());
+  f.reader.useFrameIndex(positions.data(), positions.size(), nullptr, nullptr, 1000);
+  uint64_t actual = 0;
+  ASSERT_TRUE(f.reader.seekMs(2500, actual));
+  EXPECT_NEAR(static_cast<double>(actual), 2500.0, 30.0);
+  EXPECT_EQ(positions[0], 0u);  // nothing read
+}
+
+TEST(Mp3Reader, PlayingOnExtendsTheIndex) {
+  Opened plain(loadFixture("tone_vbr.mp3"));
+  Opened f(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(plain.ok);
+  ASSERT_TRUE(f.ok);
+  const std::vector<Frame> frames = allFrames(plain.reader);
+  std::vector<uint32_t> positions(f.reader.frameIndexCapacity());
+  int scanned = 0;  // the cancel check runs once per entry a seek reads
+  f.reader.useFrameIndex(
+      positions.data(), positions.size(),
+      [](void* user) {
+        ++*static_cast<int*>(user);
+        return false;
+      },
+      &scanned, 1000);
+  EXPECT_EQ(allFrames(f.reader).size(), frames.size());
+
+  // Every seek is exact without reading again, even one the 1000-byte limit would send to the table.
+  for (const uint64_t ms : {2500u, 700u, 2990u}) {
+    uint64_t actual = 0;
+    ASSERT_TRUE(f.reader.seekMs(ms, actual));
+    EXPECT_EQ(actual, frames[static_cast<size_t>(ms * 44100 / 1000 / 1152)].startMs) << ms;
+  }
+  EXPECT_EQ(scanned, 0);
+}
+
+TEST(Mp3Reader, PlayingOnAfterASeekMidEntryExtendsTheIndex) {
+  Opened plain(loadFixture("tone_vbr.mp3"));
+  Opened f(loadFixture("tone_vbr.mp3"));
+  ASSERT_TRUE(plain.ok);
+  ASSERT_TRUE(f.ok);
+  const std::vector<Frame> frames = allFrames(plain.reader);
+  std::vector<uint32_t> positions(f.reader.frameIndexCapacity());
+  int scanned = 0;
+  f.reader.useFrameIndex(
+      positions.data(), positions.size(),
+      [](void* user) {
+        ++*static_cast<int*>(user);
+        return false;
+      },
+      &scanned);
+  // 1700 ms is frame 65, inside the entry that starts at frame 38: the seek reads on past the scan.
+  uint64_t actual = 0;
+  ASSERT_TRUE(f.reader.seekMs(1700, actual));
+  const int scannedBySeek = scanned;
+  EXPECT_GT(scannedBySeek, 0);
+  allFrames(f.reader);
+  ASSERT_TRUE(f.reader.seekMs(2990, actual));
+  EXPECT_EQ(actual, frames[static_cast<size_t>(2990 * 44100 / 1000 / 1152)].startMs);
+  EXPECT_EQ(scanned, scannedBySeek);  // the frames played were indexed: nothing read again
+}
+
+// A LAME "Info" tag carries a table too, so a constant-bitrate file is indexed as well.
+TEST(Mp3Reader, AnInfoTaggedFileSeeksExactlyWithTheIndex) {
+  Opened plain(loadFixture("tone_cbr.mp3"));
+  Opened indexed(loadFixture("tone_cbr.mp3"));
+  ASSERT_TRUE(plain.ok);
+  ASSERT_TRUE(indexed.ok);
+  const std::vector<Frame> frames = allFrames(plain.reader);
+  std::vector<uint32_t> positions(indexed.reader.frameIndexCapacity());
+  indexed.reader.useFrameIndex(positions.data(), positions.size());
+  for (const uint64_t ms : {1000u, 300u, 1900u}) {
+    uint64_t actual = 0;
+    ASSERT_TRUE(indexed.reader.seekMs(ms, actual));
+    const size_t frame = static_cast<size_t>(ms * 22050 / 1000 / 576);
+    ASSERT_LT(frame, frames.size());
+    EXPECT_EQ(actual, frames[frame].startMs) << ms;
+    uint8_t buf[MAX_PACKET_BYTES];
+    uint64_t startMs = 0;
+    const int n = indexed.reader.nextPacket(buf, sizeof(buf), startMs);
+    ASSERT_GT(n, 0);
+    EXPECT_EQ(std::vector<uint8_t>(buf, buf + n), frames[frame].bytes) << ms;
+  }
+}
+
 TEST(Mp3Reader, SeekPastEndReportsEndOfTrack) {
   Opened f(loadFixture("tone_cbr.mp3"));
   ASSERT_TRUE(f.ok);

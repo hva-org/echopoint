@@ -32,7 +32,7 @@
   </g>
 
   <text x="330" y="112" font-size="64" font-weight="700" fill="#ffffff" letter-spacing="1">EchoPoint</text>
-  <text x="333" y="152" font-size="22" fill="#c9d3e8">Read and listen on the Metalio E-Ink 4</text>
+  <text x="333" y="152" font-size="22" fill="#c9d3e8">Read and listen on the Metalio E-Ink 4 Plus and E-Ink 4</text>
   <text x="333" y="178" font-size="15" fill="#8f9bb8">A CrossPoint Reader fork with on-device read aloud (TTS) and an audiobook player</text>
   <text x="333" y="199" font-size="15" fill="#8f9bb8">for the built-in speaker and Bluetooth headphones</text>
 </svg>

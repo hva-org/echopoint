@@ -413,13 +413,19 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   AudioControls::PlayState play = AudioControls::PlayState::Paused;
   const char* stateText = tr(STR_AUDIOBOOK_NOT_PLAYING);
   const readaloud::State state = READ_ALOUD.state();
-  if (state == readaloud::State::Loading) {
+  const readaloud::ReadAloudService::Step step = READ_ALOUD.step();
+  if (step != readaloud::ReadAloudService::Step::None) {
     play = AudioControls::PlayState::Waiting;
-    stateText = tr(STR_TTS_LOADING);
-  } else if (state == readaloud::State::Active) {
+    stateText = readaloud::ReadAloudService::stepText(step);
+  } else if (state != readaloud::State::Idle) {
     const bool paused = READ_ALOUD.isPaused();
     play = paused ? AudioControls::PlayState::Paused : AudioControls::PlayState::Playing;
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
+    // A pause because the output did not come up says so.
+    if (paused && READ_ALOUD.lastError() == readaloud::Error::OutputFailed) {
+      stateText = audiobook::currentOutput() == HalAudio::Output::Headphones ? tr(STR_TTS_NO_HEADPHONES)
+                                                                             : tr(STR_TTS_NO_SPEAKER);
+    }
   }
   // As the audiobook card: "Playing - 1.25x".
   char line[sizeof(readAloudLine)];
@@ -636,32 +642,35 @@ int FrontlightPanelActivity::computePanelBottom() const {
   // Slim battery band + the air around it (mirrors buildPanelScreen).
   const int y0 = std::max<int>(metrics.batteryHeight, lineHeight);
   int y = tokens.spaceMd + y0 + tokens.spaceMd;
+  int light = 0;  // mirrors buildLightRows()
   if (Frontlight.present()) {
     // Screen::sliderRow reserves caption + spaceMd + control band, then a
     // spaceMd gap; addSliderRow() adds one more spaceMd of air after each row.
-    y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;  // brightness
+    light += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;  // brightness
     if (Frontlight.hasColorTemperature()) {
-      y += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;  // warmth
+      light += lineHeight + tokens.spaceMd + kSliderRowHeight + 2 * tokens.spaceMd;  // warmth
     }
-    y += tokens.spaceSm;
+    light += tokens.spaceSm;
   }
+  int audio = 0;
 #if CROSSPOINT_AUDIOBOOK
 #if CROSSPOINT_TTS
   // Mirrors buildReadAloudSection(): card, then the transport row.
-  if (readAloudShown) y += kCardHeight + tokens.spaceMd + kReadAloudRowHeight + sectionGap(tokens);
+  if (readAloudShown) audio += kCardHeight + tokens.spaceMd + kReadAloudRowHeight + sectionGap(tokens);
 #endif
   // Mirrors buildAudioSection(): card, then chapter and transport rows while
   // a book is open, then the volume row.
-  y += kCardHeight + (showAudioRows() ? tokens.spaceMd : sectionGap(tokens));
+  audio += kCardHeight + (showAudioRows() ? tokens.spaceMd : sectionGap(tokens));
   if (showAudioRows()) {
-    y += kAudioRowHeight + tokens.spaceSm;
-    y += kPanelTransport.play + sectionGap(tokens);
+    audio += kAudioRowHeight + tokens.spaceSm;
+    audio += kPanelTransport.play + sectionGap(tokens);
   }
-  y += kAudioRowHeight + sectionGap(tokens);
+  audio += kAudioRowHeight + sectionGap(tokens);
 #endif
   // Icons are touch targets, so a buttons-only board gets no row and the
   // sheet is exactly the frontlight controls.
-  if (mappedInput.hasTouch()) y += kQuickControlSize;
+  const int tiles = mappedInput.hasTouch() ? kQuickControlSize : 0;
+  y += twoColumns() ? std::max(light + tiles, audio) : light + audio + tiles;
   // The sheet's grabber band: content margin + grabber + air to the edge.
   // buildPanelScreen() feeds the same theme spacings into SheetProps.
   y += 2 * (tokens.spaceLg + tokens.spaceMd) + kGrabberHeight;
@@ -736,21 +745,61 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
         nullptr);
   }
 
-  if (Frontlight.present()) {
-    addSliderRow(screen, tr(STR_BRIGHTNESS), brightness, ACTION_BRIGHTNESS, ACTION_BRIGHTNESS_STEP,
-                 /*showToggle=*/!slideSwitchOwnsLight());
-    if (Frontlight.hasColorTemperature()) {
-      addSliderRow(screen, tr(STR_WARMTH), warmth, ACTION_WARMTH, ACTION_WARMTH_STEP, /*showToggle=*/false);
-    }
-    screen.spacer(theme.spaceSm);
+#if CROSSPOINT_AUDIOBOOK
+  if (twoColumns()) {
+    const fui::Rect area = screen.contentRect();
+    const int16_t gap = sectionGap(theme);
+    const auto leftWidth = static_cast<int16_t>((area.width - gap) / 2);
+    // Points the layout at one column; setContentMargin() insets from the safe area.
+    const auto layOutIn = [&screen](const fui::Rect column) {
+      const fui::Rect safe = screen.frame().safeRect();
+      screen.setContentMargin(
+          fui::Insets{static_cast<int16_t>(column.y - safe.y), static_cast<int16_t>(safe.right() - column.right()),
+                      static_cast<int16_t>(safe.bottom() - column.bottom()), static_cast<int16_t>(column.x - safe.x)});
+    };
+    layOutIn(fui::Rect{area.x, area.y, leftWidth, area.height});
+    buildLightRows(screen);
+    buildQuickTiles(screen);
+    layOutIn(fui::Rect{static_cast<int16_t>(area.x + leftWidth + gap), area.y,
+                       static_cast<int16_t>(area.width - leftWidth - gap), area.height});
+#if CROSSPOINT_TTS
+    if (readAloudShown) buildReadAloudSection(screen);
+#endif
+    buildAudioSection(screen);
+    return;
   }
+#endif
+
+  buildLightRows(screen);
 #if CROSSPOINT_AUDIOBOOK
 #if CROSSPOINT_TTS
   if (readAloudShown) buildReadAloudSection(screen);
 #endif
   buildAudioSection(screen);
 #endif
+  buildQuickTiles(screen);
+}
 
+bool FrontlightPanelActivity::twoColumns() const {
+#if CROSSPOINT_AUDIOBOOK
+  return Frontlight.present() && renderer.getScreenWidth() > renderer.getScreenHeight();
+#else
+  return false;
+#endif
+}
+
+void FrontlightPanelActivity::buildLightRows(UiScreen& screen) {
+  if (!Frontlight.present()) return;
+  addSliderRow(screen, tr(STR_BRIGHTNESS), brightness, ACTION_BRIGHTNESS, ACTION_BRIGHTNESS_STEP,
+               /*showToggle=*/!slideSwitchOwnsLight());
+  if (Frontlight.hasColorTemperature()) {
+    addSliderRow(screen, tr(STR_WARMTH), warmth, ACTION_WARMTH, ACTION_WARMTH_STEP, /*showToggle=*/false);
+  }
+  screen.spacer(screen.theme().spaceSm);
+}
+
+void FrontlightPanelActivity::buildQuickTiles(UiScreen& screen) {
+  const auto& theme = screen.theme();
   // Match the reader toolbar's equal icon slots; the full slot is the touch target.
   if (mappedInput.hasTouch()) {
     const int tileCount = bleturner::status().compiledIn ? kTileCount : kTileCount - 1;

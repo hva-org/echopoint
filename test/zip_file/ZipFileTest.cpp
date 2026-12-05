@@ -321,6 +321,58 @@ TEST_F(ZipFileTest, PreloadedDirectoryServesLookupsWithoutOpeningTheArchive) {
   EXPECT_EQ(Storage.openCount, opensAfterPreload);
 }
 
+TEST_F(ZipFileTest, StoredEntryRangePointsAtItsBytesPastTheLocalExtraField) {
+  const std::string audio = "ID3-not-really-audio-bytes";
+  ZipBuilder builder;
+  builder.addStored("mimetype", "application/epub+zip")
+      .addDeflated("OEBPS/chapter.xhtml", DEFLATED_BYTES, static_cast<uint32_t>(DEFLATED_TEXT.size()))
+      .addStored("OEBPS/audio/0001.mp3", audio, std::string(9, 'x'));
+  const std::vector<uint8_t> bytes = builder.build();
+  Storage.setFile(path, bytes);
+
+  ZipFile zip(path);
+  ZipFile::EntryRange range{};
+  ASSERT_TRUE(zip.entryDataRange("OEBPS/audio/0001.mp3", &range));
+  EXPECT_EQ(range.method, METHOD_STORED);
+  EXPECT_EQ(range.compressedSize, audio.size());
+  EXPECT_EQ(range.uncompressedSize, audio.size());
+  ASSERT_LE(range.dataOffset + range.compressedSize, bytes.size());
+  EXPECT_EQ(std::string(bytes.begin() + range.dataOffset, bytes.begin() + range.dataOffset + range.compressedSize),
+            audio);
+}
+
+TEST_F(ZipFileTest, DeflatedEntryRangeReportsItsMethodAndSizes) {
+  ZipBuilder builder;
+  builder.addStored("mimetype", "application/epub+zip")
+      .addDeflated("OEBPS/chapter.xhtml", DEFLATED_BYTES, static_cast<uint32_t>(DEFLATED_TEXT.size()));
+  install(builder);
+
+  ZipFile zip(path);
+  ZipFile::EntryRange range{};
+  ASSERT_TRUE(zip.entryDataRange("OEBPS/chapter.xhtml", &range));
+  EXPECT_EQ(range.method, METHOD_DEFLATED);
+  EXPECT_EQ(range.compressedSize, DEFLATED_BYTES.size());
+  EXPECT_EQ(range.uncompressedSize, DEFLATED_TEXT.size());
+  EXPECT_FALSE(zip.entryDataRange("OEBPS/missing.mp3", &range));
+}
+
+TEST_F(ZipFileTest, EntryRangeThatRunsPastTheFileIsRefused) {
+  ZipBuilder builder;
+  builder.addStored("mimetype", "application/epub+zip").addStored("audio.mp3", "short");
+  std::vector<uint8_t> bytes = builder.build();
+  // The second central header's compressed size (offset 20) claims far more than the file holds.
+  const size_t secondHeader = builder.centralDirOffset + 46 + std::string("mimetype").size();
+  ASSERT_EQ(bytes[secondHeader], 0x50);
+  bytes[secondHeader + 20] = 0xff;
+  bytes[secondHeader + 21] = 0xff;
+  Storage.setFile(path, std::move(bytes));
+
+  ZipFile zip(path);
+  ZipFile::EntryRange range{};
+  EXPECT_FALSE(zip.entryDataRange("audio.mp3", &range));
+  EXPECT_TRUE(zip.entryDataRange("mimetype", &range));
+}
+
 TEST_F(ZipFileTest, RejectsArchivesWithoutAnEndOfCentralDirectoryRecord) {
   Storage.setFile(path, std::vector<uint8_t>(64, 0));
   ZipFile zip(path);
