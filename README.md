@@ -123,7 +123,7 @@ them.
 Download the firmware from the
 [latest release](https://github.com/hva-org/echopoint/releases/latest). Each release has
 one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
-`echopoint-2.1.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file. From
+`echopoint-2.2.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file. From
 2.0.0-echo.2, releases also have the read-aloud voices,
 `echopoint-voices-<version>.zip`.
 
@@ -194,12 +194,12 @@ the details.
 
 Set up the toolchain first; see
 [Getting Started](docs/contributing/getting-started.md). Then build a release
-and flash it over USB (replace `2.1.0-echo.1` with the release you want):
+and flash it over USB (replace `2.2.0-echo.1` with the release you want):
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.1.0-echo.1
+git checkout 2.2.0-echo.1
 git submodule update --init --recursive
 pio run -e metalio_eink4-audiobook-gh_release -t upload
 ```
