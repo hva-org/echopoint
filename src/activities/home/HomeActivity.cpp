@@ -34,6 +34,9 @@ int HomeActivity::getMenuItemCount() const {
   if (slotItem() != HomeMenuItem::NONE) {
     count++;
   }
+#if CROSSPOINT_GAMES
+  count++;
+#endif
   return count;
 }
 
@@ -333,6 +336,11 @@ void HomeActivity::loop() {
       case HomeMenuItem::OPDS_BROWSER:
         onOpdsBrowserOpen();
         break;
+#if CROSSPOINT_GAMES
+      case HomeMenuItem::GAMES:
+        onGamesOpen();
+        break;
+#endif
       case HomeMenuItem::FILE_TRANSFER:
         onFileTransferOpen();
         break;
@@ -557,6 +565,12 @@ void HomeActivity::render(RenderLock&&) {
     menuItems.insert(menuItems.begin() + 2, hasPlugins ? tr(STR_PLUGINS) : tr(STR_OPDS_BROWSER));
     menuIcons.insert(menuIcons.begin() + 2, hasPlugins ? Plugins : Book);
   }
+#if CROSSPOINT_GAMES
+  // After the slot, the position indexToMenuItem gives it.
+  const int gamesRow = slotItem() != HomeMenuItem::NONE ? 3 : 2;
+  menuItems.insert(menuItems.begin() + gamesRow, tr(STR_GAMES_TITLE));
+  menuIcons.insert(menuIcons.begin() + gamesRow, Games);
+#endif
 
   if (metrics.homeContinueReadingInMenu && !recentBooks.empty()) {
     // Insert Continue Reading at the top if enabled in theme
@@ -601,3 +615,7 @@ void HomeActivity::onFileTransferOpen() { activityManager.goToFileTransfer(); }
 void HomeActivity::onOpdsBrowserOpen() { activityManager.goToBrowser(); }
 
 void HomeActivity::onPluginsOpen() { activityManager.goToPlugins(); }
+
+#if CROSSPOINT_GAMES
+void HomeActivity::onGamesOpen() { activityManager.goToGames(); }
+#endif

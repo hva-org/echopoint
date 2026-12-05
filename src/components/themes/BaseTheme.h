@@ -147,7 +147,10 @@ enum UIIcon {
   Hotspot,
   Bookmark,
   Usb,
-  Blocks
+  Blocks,
+#if CROSSPOINT_GAMES
+  Games,
+#endif
 };
 
 // Default theme implementation (Classic Theme)
