@@ -231,8 +231,12 @@ to the SD card and use **Settings → System → SD Card Firmware Update**.
 the partition table, its notes will say so and ask for another USB install.
 
 **Beta notes**:
-- Some screen changes flash the panel black and white three times. This
-  comes from the upstream panel driver and is expected in this beta.
+- Full refreshes and the sleep screen redraw in one pass, without the triple
+  black-and-white flash. Each time a menu, the toolbar or another screen
+  follows a book page, the panel flashes black and white once. This removes
+  the page's ink so it leaves no ghost.
+- The frontlight now uses its full range: the same brightness setting is
+  much brighter than in earlier betas. Lower it after updating.
 - Building the Plus firmware needs PlatformIO Core 6.2.0. Check out the
   release tag (`git checkout plus-<version>`), then run
   `git submodule sync --recursive` and `git submodule update --init --recursive`:
