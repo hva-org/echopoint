@@ -1,8 +1,11 @@
 #include <Epub.h>
 #include <Epub/Page.h>
 #include <GfxRenderer.h>
+#include <MediaOverlay.h>
+#include <SpanIndexer.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -179,8 +182,9 @@ class PageWordsParserTest : public ::testing::Test {
 
   // Lays out a body fragment through the same one-shot parse the section build uses, which also
   // assigns the source offsets, and returns the words of all its pages in order.
-  std::vector<Word> parse(const std::string& body) {
-    const std::string html = "<html><body>" + body + "</body></html>";
+  std::vector<Word> parse(const std::string& body) { return parseDocument("<html><body>" + body + "</body></html>"); }
+
+  std::vector<Word> parseDocument(const std::string& html) {
     filepath = (std::filesystem::temp_directory_path() /
                 ("readaloud-page-words-" + std::to_string(std::hash<std::string>{}(html)) + ".xhtml"))
                    .string();
@@ -259,4 +263,97 @@ TEST_F(PageWordsParserTest, DropCapLetterIsGluedToTheFirstWord) {
   ASSERT_GE(words.size(), 2u);
   EXPECT_EQ(words[0].text, "The");
   EXPECT_EQ(words[1].text, "old");
+}
+
+// --- Media Overlay sentence offsets against the parser's word offsets ---
+
+// The words the read-aloud highlight marks for a clip: those overlapping [start, end).
+std::string markedWords(const std::vector<Word>& words, const mediaoverlay::Clip& clip) {
+  std::string out;
+  for (const auto& w : words) {
+    if (w.end <= clip.start || w.start >= clip.end) continue;
+    if (!out.empty()) out += ' ';
+    out += w.text;
+  }
+  return out;
+}
+
+std::vector<mediaoverlay::Clip> indexSentences(const std::string& html, const std::vector<std::string>& names) {
+  std::vector<mediaoverlay::Clip> clips(names.size());
+  std::vector<mediaoverlay::IdRef> ids;
+  for (size_t i = 0; i < names.size(); ++i) {
+    ids.push_back(mediaoverlay::IdRef{mediaoverlay::idHash(names[i]), static_cast<uint32_t>(i)});
+  }
+  std::sort(ids.begin(), ids.end());
+  mediaoverlay::SpanIndexer indexer(ids.data(), ids.size(), clips.data(), clips.size());
+  EXPECT_TRUE(indexer.setup());
+  EXPECT_EQ(indexer.write(reinterpret_cast<const uint8_t*>(html.data()), html.size()), html.size());
+  EXPECT_TRUE(indexer.finish());
+  indexer.fillMissing();
+  return clips;
+}
+
+// The sentence spans a read-along book wraps: each marks exactly its own words on the page.
+TEST_F(PageWordsParserTest, MediaOverlaySentenceOffsetsMarkExactlyTheirWords) {
+  const std::string html =
+      "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+      "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">\n"
+      "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>Chapter</title>"
+      "<style>p { margin: 0 }</style></head>\n<body class=\"calibre1\">\n"
+      "<h2 id=\"section-2\"><span id=\"fr-s1\">3</span></h2>\n"
+      "<p><span id=\"fr-s2\">Akio had married Yaeko about eighteen years ago.</span> <span id=\"fr-s3\">They had been\n"
+      "introduced by his superior at work.</span></p>\n"
+      "<p><span id=\"fr-s4\">Tom &amp; Jerry&#8217;s day&nbsp;out&mdash;finally.</span> "
+      "<em><span id=\"fr-s5\">Half in italics</span> and</em><span id=\"fr-s6\"> half out.</span></p>\n"
+      "<ul><li><span id=\"fr-s7\">First item.</span></li><li><span id=\"fr-s8\">Second item.</span></li></ul>\n"
+      "<p><span id=\"fr-s9\">A note<a href=\"n.xhtml#n1\"><sup>1</sup></a> here.</span> <span id=\"fr-s10\">Last "
+      "one.</span></p>\n"
+      "</body></html>";
+  const auto words = parseDocument(html);
+  const auto clips = indexSentences(
+      html, {"fr-s1", "fr-s2", "fr-s3", "fr-s4", "fr-s5", "fr-s6", "fr-s7", "fr-s8", "fr-s9", "fr-s10", "fr-s99"});
+  for (size_t i = 0; i + 1 < clips.size(); ++i) EXPECT_TRUE(clips[i].flags & mediaoverlay::CLIP_FOUND) << i;
+  EXPECT_EQ(markedWords(words, clips[0]), "3");
+  EXPECT_EQ(markedWords(words, clips[1]), "Akio had married Yaeko about eighteen years ago.");
+  EXPECT_EQ(markedWords(words, clips[2]), "They had been introduced by his superior at work.");
+  // The parser breaks words at a no-break space.
+  EXPECT_EQ(markedWords(words, clips[3]), "Tom & Jerry\u2019s day out\u2014finally.");
+  EXPECT_EQ(markedWords(words, clips[4]), "Half in italics");
+  EXPECT_EQ(markedWords(words, clips[5]), "half out.");
+  // A list marker takes its item's first offset, so it is marked with the item, as for the voice.
+  EXPECT_EQ(markedWords(words, clips[6]), "\u2022 First item.");
+  EXPECT_EQ(markedWords(words, clips[7]), "\u2022 Second item.");
+  EXPECT_EQ(markedWords(words, clips[8]), "A note 1 here.");
+  EXPECT_EQ(markedWords(words, clips[9]), "Last one.");
+  // Not in the chapter: nothing to mark.
+  EXPECT_EQ(markedWords(words, clips[10]), "");
+}
+
+// The parser's special cases inside sentence spans: each is counted the same way by both.
+TEST_F(PageWordsParserTest, MediaOverlayOffsetsMatchTheParserAroundSpecialContent) {
+  std::string dropCap =
+      "<p><span id=\"d1\"><span style=\"float: left; font-size: 3em\">T</span>he old house stood alone.</span>";
+  for (int i = 0; i < 60; ++i) dropCap += " word";
+  dropCap += " <span id=\"d2\">After the drop cap.</span></p>";
+  const std::string html =
+      "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.1//EN\" \"http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd\">"
+      "<html xmlns=\"http://www.w3.org/1999/xhtml\"><head><title>T</title></head><body>" +
+      dropCap +
+      "<p><span id=\"i1\">Look at <img src=\"missing.png\" alt=\"a cat\"/> this.</span> <span id=\"i2\">Then "
+      "on.</span></p>"
+      "<p><span id=\"e1\">An &zzz; entity.</span> <span id=\"r1\">The "
+      "<ruby>word<rp>(</rp><rt>gloss</rt><rp>)</rp></ruby> "
+      "here.</span></p><script>var x = 1;</script><p><span id=\"s1\">After the script.</span></p></body></html>";
+  const auto words = parseDocument(html);
+  const auto clips = indexSentences(html, {"d1", "d2", "i1", "i2", "e1", "r1", "s1"});
+  for (size_t i = 0; i < clips.size(); ++i) EXPECT_TRUE(clips[i].flags & mediaoverlay::CLIP_FOUND) << i;
+  ASSERT_EQ(countElements(TAG_PageDropCap), 1u);
+  EXPECT_EQ(markedWords(words, clips[0]), "The old house stood alone.");
+  EXPECT_EQ(markedWords(words, clips[1]), "After the drop cap.");
+  EXPECT_EQ(markedWords(words, clips[3]), "Then on.");
+  EXPECT_EQ(markedWords(words, clips[4]), "An &zzz; entity.");
+  EXPECT_EQ(markedWords(words, clips[6]), "After the script.");
+  // An image without a decoder is shown as its alt text, inside the sentence; ruby text is not drawn.
+  EXPECT_EQ(markedWords(words, clips[2]), "Look at [Image: a cat] this.");
+  EXPECT_EQ(markedWords(words, clips[5]), "The word here.");
 }

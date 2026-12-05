@@ -16,6 +16,9 @@
  * deliberately avoided: on the S3 it returned wrong sums when both cores ran it at the same time
  * (single-core runs were exact), while this plain load + multiply-accumulate loop stays exact on
  * two cores. The firmware's selftest checks both cases. */
+/* EchoPoint: Xtensa (ESP32-S3) only. Other targets link the weak C kernels in vtts_kernels_ref.c. */
+#if defined(__XTENSA__)
+
 #include <stdint.h>
 
 #include "vtts_par.h" /* EchoPoint: vtts_port_name */
@@ -139,3 +142,5 @@ void vtts_dots_s8s8(const int8_t *w, const int8_t *x, int stride, int n, int len
 
 /* EchoPoint: name of the linked kernels, for the boot log. */
 const char *vtts_port_name(void) { return "esp32s3-simd"; }
+
+#endif /* __XTENSA__ */

@@ -21,6 +21,11 @@ struct GfxRenderer {
   mutable bool ink[SIZE][SIZE] = {};
   mutable int outside = 0;
   int left = 0, top = 0, right = 0, bottom = 0;
+  // No UI scale here: the rect is already in panel pixels.
+  void physicalRect(int&, int&, int&, int&) const {}
+  struct PhysicalScope {
+    explicit PhysicalScope(const GfxRenderer&) {}
+  };
   void drawPixel(int x, int y, bool state) const {
     assert(state);
     if (x < left || x >= right || y < top || y >= bottom) ++outside;

@@ -52,14 +52,6 @@ bool HalClock::localTime(struct tm& out) const {
   return true;
 }
 
-bool HalClock::getTime(uint8_t& hour, uint8_t& minute) const {
-  struct tm local;
-  if (!localTime(local)) return false;
-  hour = static_cast<uint8_t>(local.tm_hour);
-  minute = static_cast<uint8_t>(local.tm_min);
-  return true;
-}
-
 bool HalClock::formatTime(char* buf, size_t bufSize, bool use12Hour) const {
   if (bufSize < (use12Hour ? 9u : 6u)) return false;
   struct tm local;
@@ -108,7 +100,13 @@ bool HalClock::syncFromNTP() {
       dt.minute = static_cast<uint8_t>(timeinfo.tm_min);
       dt.second = static_cast<uint8_t>(timeinfo.tm_sec);
       dt.weekday = static_cast<uint8_t>(timeinfo.tm_wday);
-      const bool ok = _sdkRtc.set(dt);
+      // One retry: on the Metalio Plus the shared I2C bus has NACKed this write
+      // while WiFi was busy.
+      bool ok = _sdkRtc.set(dt);
+      if (!ok) {
+        delay(10);
+        ok = _sdkRtc.set(dt);
+      }
       if (ok) {
         _cachedUtc = epochFromUtc(dt);
         _hasCachedTime = true;

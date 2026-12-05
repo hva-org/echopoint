@@ -15,10 +15,12 @@
 #include "CrossPointSettings.h"
 #include "HapticFeedback.h"
 #include "OpdsServerStore.h"
+#include "SdCardFontSystem.h"
 #include "boot_sleep/BootActivity.h"
 #include "boot_sleep/SleepActivity.h"
 #include "browser/OpdsBookBrowserActivity.h"
 #include "components/HeaderBackTapTarget.h"
+#include "components/UiAppHelpers.h"
 #include "home/CrashActivity.h"
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
@@ -95,7 +97,14 @@ void ActivityManager::renderTaskLoop() {
       // The sleep screen forces normal polarity itself (SleepActivity).
       display.setInverted(SETTINGS.screenInverted != 0);
       const uint32_t renderingVisit = screenVisit;
+#if CROSSPOINT_GRAY_UI
+      // Frames this render shows go out as 16-level images.
+      const bool grayFrame = currentActivity->wantsGrayFrame() && renderer.beginGrayFrame();
+#endif
       currentActivity->render(std::move(lock));
+#if CROSSPOINT_GRAY_UI
+      if (grayFrame) renderer.endGrayFrame();
+#endif
       paintedVisit.store(renderingVisit, std::memory_order_release);
     }
     // Notify any task blocked in requestUpdateAndWait() that the render is done.
@@ -111,6 +120,16 @@ void ActivityManager::renderTaskLoop() {
 }
 
 void ActivityManager::loop() {
+#if CROSSPOINT_VECTOR_FONTS
+  if (sdFontSystem.uiTtfFailed()) {
+    RenderLock lock(RenderLock::Mode::Try);
+    if (lock.ownsLock()) {
+      sdFontSystem.recoverUiFont(renderer);
+      refreshSharedUiThemeTokens(makeUiTarget(renderer));
+      requestUpdate();
+    }
+  }
+#endif
   if (mappedInput.consumeSuppressedRelease()) return;
 
   if (currentActivity && currentActivity->requiresExclusiveStorageLoop()) {
@@ -124,7 +143,8 @@ void ActivityManager::loop() {
     return;
   }
 
-  if (currentActivity) {
+  // Radio shutdown can defer a screen change after the outgoing activity has released its resources.
+  if (currentActivity && pendingAction == PendingAction::None) {
     if (!currentActivity->isHomeActivity() && mappedInput.wasHomeGesture()) {
       if (currentActivity->handleHomeGesture()) {
         return;
@@ -178,6 +198,7 @@ void ActivityManager::loop() {
         continue;
       }
 
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       ActivityResult pendingResult = std::move(currentActivity->result);
 
@@ -235,6 +256,7 @@ void ActivityManager::loop() {
         HeaderBackTapTarget::clear();
         LOG_DBG("ACT", "Pushed to activity stack, new size = %zu", stackActivities.size());
       }
+      mappedInput.discardBufferedTouch();
       ++screenVisit;
       pendingAction = PendingAction::None;
       currentActivity = std::move(pendingActivity);
@@ -277,6 +299,7 @@ void ActivityManager::replaceActivity(std::unique_ptr<Activity>&& newActivity) {
     pendingAction = PendingAction::Replace;
   } else {
     // No current activity, safe to launch immediately
+    mappedInput.discardBufferedTouch();
     currentActivity = std::move(newActivity);
     currentActivity->onEnter();
   }
@@ -413,6 +436,20 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
 #endif
     }
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // Leaving a book: its anti-aliased greys and the fast page turns before them
+  // leave traces that a changed-pixels-only update keeps, so draw Home clean
+  // (every pixel), as the vendor firmware does on a screen change from greys.
+  // Screens opened from the book (menu, footnotes, dictionary, clip selection)
+  // sit on the stack above the reader, so look through it. Matches the reader
+  // activity names "EpubReader" and "XtcReader".
+  if (BoardConfig::isMetalioEInk4Plus()) {
+    const auto isReader = [](const Activity* a) { return a && (a->name == "EpubReader" || a->name == "XtcReader"); };
+    bool fromBook = isReader(currentActivity.get());
+    for (const auto& a : stackActivities) fromBook = fromBook || isReader(a.get());
+    if (fromBook) cleanInitialRefresh = true;
+  }
+#endif
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;

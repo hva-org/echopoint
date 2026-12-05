@@ -184,8 +184,9 @@ struct Status {
   bool scanning;
   bool connected;
   bool connecting;
-  bool idleStopped;     // stopped for idleness, until a key or the user starts it again
-  bool readerDeferred;  // the book's start was refused for memory
+  bool idleStopped;      // stopped for idleness, until a key or the user starts it again
+  bool readerDeferred;   // the book's start was refused for memory
+  bool buildFitsBeside;  // running, and a chapter build fits next to it (RadioPolicy.h, S31 only)
 };
 Status status();
 // Why the radio may not be on at the last tick (Ok: it may), from radioVerdict.
@@ -219,7 +220,6 @@ void scan(uint32_t durationMs);
 // Pairs (or connects) this remote. It becomes the chosen one only once it links (service()); a
 // pairing that fails leaves the choice as it was.
 bool pair(const char* addr, const char* name);
-void disconnect();
 // Forgets the bond, its button table and, if it was the chosen remote, the choice.
 // True when the Config changed (the host saves it).
 bool forget(const char* addr);

@@ -4,6 +4,7 @@
 #include <Epub/FootnoteEntry.h>
 #include <Epub/PageLink.h>
 #include <Epub/Section.h>
+#include <HalMemory.h>
 
 #include <atomic>
 #include <memory>
@@ -24,6 +25,11 @@
 #endif
 
 class EpubReaderActivity final : public ReaderActivity {
+#ifdef BOARD_HAS_PSRAM
+  // Reused for this reader's lifetime; never consumes internal RAM.
+  HalMemory::PsramBuffer grayPlanes;
+  size_t grayPlaneCapacity = 0;
+#endif
   std::shared_ptr<Epub> epub;
   std::unique_ptr<Epub::SyncMetadata> vocabularyMetadata;
   std::unique_ptr<Section> section = nullptr;
@@ -59,6 +65,7 @@ class EpubReaderActivity final : public ReaderActivity {
   int idlePrewarmSpine = -1;
   int idlePrewarmPage = -1;
   int idlePrewarmOffset = 0;
+  bool idlePrewarmBackward = false;
   unsigned long lastRenderCompleteMs = 0;
   bool bookmarkRemoved = false;
   std::vector<BookmarkEntry> cachedBookmarks;
@@ -70,7 +77,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // over the page instead of pushing the full-screen list menu. Select opens the
   // Toolbar; its tools open the Contents/Text/More bottom-sheet panels.
   enum class Overlay { None, Toolbar, Contents, Text, More };
-  Overlay overlay = Overlay::None;
+  // Written by the loop task and read by the render task, which paints the
+  // overlay as soon as it sees it open.
+  std::atomic<Overlay> overlay{Overlay::None};
   int focusedTool = 0;  // toolbar tool focus: 0=Contents, 1=Text, 2=More
   int panelIndex = 0;   // selected row within the active panel
   // Panel list navigation: a tap steps one row, a hold jumps PANEL_HOLD_STEP rows in one go
@@ -94,6 +103,10 @@ class EpubReaderActivity final : public ReaderActivity {
   // overlay, letting panel->toolbar steps restore the page without a full
   // re-render. Discarded on close / whenever the page under the overlay changes.
   bool overlayPageStored = false;
+  // Counts the overlay paints renderBook() makes after rendering a page. It
+  // tells openOverlay() that the render task painted the overlay it was
+  // opening while it waited for the RenderLock.
+  std::atomic<uint32_t> overlayPaintsAfterRender{0};
   // A background build step lent the framebuffer: it came back white while the panel still shows the
   // page. Until renderBook() redraws, nothing may be painted straight onto it. Set by the loop task,
   // cleared by the render task.
@@ -184,6 +197,13 @@ class EpubReaderActivity final : public ReaderActivity {
   void openReaderMenu();
   // Toolbar reader menu (see Overlay above).
   bool usesToolbarMenu() const;
+  // The toolbar and its panels are UI drawn over the page: on a gray-UI panel
+  // their frames go out as 16-level images like any other screen's. Begun when
+  // the chrome is painted, ended once that paint has been pushed.
+  bool overlayGrayFrame = false;
+  // The page on screen went out with a grayscale pass (images or AA text).
+  bool pageShownWithGrays = false;
+  void endOverlayGrayFrame();
   void openOverlay(Overlay target);
   void closeOverlayToPage();
   void discardOverlayPage();
@@ -196,6 +216,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void showTextRowPopup(int row);
   // Persist + re-paginate + re-render under the open panel (live preview).
   void applyTextSettingLive();
+  void stepFontSize(int direction);
   void paintOverlayPopup();
   // Persist the reader text settings, (re)load the selected SD font, and
   // re-paginate the current chapter so changes apply without re-opening the book.
@@ -227,7 +248,7 @@ class EpubReaderActivity final : public ReaderActivity {
 
   void renderContents(std::unique_ptr<Page> page, int orientedMarginTop, int orientedMarginRight,
                       int orientedMarginBottom, int orientedMarginLeft);
-  void drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
+  bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
 #if CROSSPOINT_TTS
   // --- Read aloud: the session state and the sentence logic are in ReadAloudReader. ---
@@ -245,6 +266,15 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pendingReadAloudStart = false;
   // The highlight or the view moved under the toolbar: its stored page is out of date.
   bool overlaySpeechMoved = false;
+  // The step of a start or resume drawn over the page (under the render lock; a paint clears it,
+  // so the next tick draws it again), the step seen last and since when.
+  readaloud::ReadAloudService::Step readAloudStepShown = readaloud::ReadAloudService::Step::None;
+  readaloud::ReadAloudService::Step readAloudStepSeen = readaloud::ReadAloudService::Step::None;
+  unsigned long readAloudStepSinceMs = 0;
+  // A start shows its steps at once; a resume only once one takes this long.
+  uint32_t readAloudStepDelayMs = 0;
+  // The pause for an output that did not come up has been reported.
+  bool readAloudOutputFailureShown = false;
   // The play row's label the toolbar's More panel drew last (render writes, loop compares): the
   // panel is drawn again when reading changes under it.
   mutable std::atomic<StrId> morePlayShown{StrId::STR_TTS_START};
@@ -267,6 +297,7 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
+  void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);
   void beginReadAloud(bool mayImport, bool stacked);
@@ -324,6 +355,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void coveredLoop() override;
 #endif
   void loop() override;
+  void prepareForSleep() override;
   void render(RenderLock&& lock) override;
 
   bool pageTurn(bool isForward) override;

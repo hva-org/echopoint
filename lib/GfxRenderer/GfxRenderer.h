@@ -3,6 +3,9 @@
 #include <EpdFontFamily.h>
 #include <HalDisplay.h>
 
+#include <algorithm>
+#include <cmath>
+
 namespace BidiUtils {
 // Paragraph base direction for the Unicode BiDi algorithm (UAX#9).
 // AUTO: scan text for first strong directional character (P2/P3 rules)
@@ -18,15 +21,24 @@ class TtfEpdFont;
 #include <array>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
 #include "Bitmap.h"
 #include "FontVariantProvider.h"
+#include "ScaledFont.h"
 
 namespace glyphBitmap {
 struct Frame;
 }
+
+// GfxRenderer::drawMask() exists (lets adapters test for it). Only on the
+// gray-UI board, the one it has been checked on; every other board keeps the
+// per-pixel bitmap path it had.
+#if CROSSPOINT_GRAY_UI
+#define GFX_RENDERER_HAS_DRAW_MASK 1
+#endif
 
 // Color representation: uint8_t mapped to 4x4 Bayer matrix dithering levels
 // 0 = transparent, 1-16 = gray levels (white to black)
@@ -45,7 +57,45 @@ class GfxRenderer {
     LandscapeCounterClockwise  // 800x480 logical coordinates, native panel orientation
   };
 
+#if CROSSPOINT_HIRES_UI_ICONS
+  // A square 1-bit icon (`sourceSize` pixels a side) and the same artwork at
+  // `hiResSize`, in the same bit layout. An icon matches a row when it has the
+  // source's size and bytes.
+  struct HiResIcon {
+    const uint8_t* source;
+    const uint8_t* hiRes;
+    uint8_t sourceSize;
+    uint8_t hiResSize;
+  };
+#endif
+
  private:
+  float uiScale_ = 1.0f;
+#if CROSSPOINT_HIRES_UI_ICONS
+  const HiResIcon* hiResIcons_ = nullptr;
+  size_t hiResIconCount_ = 0;
+  const HiResIcon* hiResIcon(const uint8_t* bits, int size) const;
+#endif
+  mutable bool uiScaleActive_ = false;
+  int sp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) * uiScale_)); }
+  int lp(const int v) const { return static_cast<int>(lroundf(static_cast<float>(v) / uiScale_)); }
+  // Line widths never scale below one physical pixel.
+  int spw(const int v) const { return v <= 0 ? v : std::max(1, sp(v)); }
+  void spRect(int& x, int& y, int& w, int& h) const {
+    const int x1 = sp(x + w), y1 = sp(y + h);
+    x = sp(x);
+    y = sp(y);
+    w = x1 - x;
+    h = y1 - y;
+  }
+  void drawIconScaled(const uint8_t bitmap[], int x, int y, int size, int outSize) const;
+#if CROSSPOINT_GRAY_UI
+  // One physical pixel of a scaled mask at `coverage` / 256: inked from half
+  // coverage, and during a gray frame recorded at its real level.
+  void plotCoverage(int x, int y, bool black, int coverage) const;
+#endif
+  void drawImageScaled(const uint8_t bitmap[], int x, int y, int width, int height, int outWidth, int outHeight) const;
+
   static constexpr size_t BW_BUFFER_CHUNK_SIZE = 8000;  // 8KB chunks to allow for non-contiguous memory
 
   HalDisplay& display;
@@ -62,12 +112,12 @@ class GfxRenderer {
   uint32_t frameBufferSize = HalDisplay::BUFFER_SIZE;
   std::vector<uint8_t*> bwBufferChunks;
   std::map<int, EpdFontFamily> fontMap;
+  std::vector<std::unique_ptr<ScaledFont>> scaledFaces_;  // faces built by insertUiFont()
   // Mutable because ensureSdCardFontReady() is const (called from layout code
   // that holds a const GfxRenderer&) but triggers SD card reads and heap
   // allocation inside the SdCardFont objects. Same pragmatic compromise as
   // fontCacheManager_ below.
   mutable std::map<int, SdCardFont*> sdCardFonts_;
-  mutable std::map<int, uint16_t> sdCardFontScales_;  // fontId -> 8.8 fixed point scale (256=1.0x)
   // TTF (vector) fonts: rebuilt per page by ensureSdCardFontReady(). Mutable for
   // the same reason as sdCardFonts_ (const layout path triggers a rebuild).
   mutable std::map<int, TtfEpdFont*> ttfFonts_;
@@ -92,9 +142,47 @@ class GfxRenderer {
   // the BW framebuffer (no storeBwBuffer). Mutable because the render path is
   // const. See beginStripTarget()/endStripTarget().
   mutable uint8_t* _stripBuf = nullptr;
+#ifdef BOARD_HAS_PSRAM
+  mutable uint8_t* _grayPairMsb = nullptr;
+#endif
   mutable int _stripY0 = 0;
   mutable int _stripRows = 0;
   mutable bool _stripActive = false;
+#if CROSSPOINT_GRAY_UI
+  // Gray frame (see beginGrayFrame): one byte per panel pixel, row-major.
+  // GRAY_FOLLOWS_FB means the pixel is whatever the framebuffer says; any
+  // other value is its ink, 0 = white .. 15 = black.
+  static constexpr uint8_t GRAY_FOLLOWS_FB = 0xFF;
+  // Flat levels for the two dither colors: their ink shares, 1 in 4 and 1 in 2.
+  static constexpr uint8_t GRAY_LIGHT_INK = 4;
+  static constexpr uint8_t GRAY_DARK_INK = 8;
+  // The two edge levels shown without CROSSPOINT_GRAY_UI_FULL_TONE. On the
+  // Metalio E-Ink4-Plus the display maps these inks to the waveform levels its
+  // overlay grayscale uses for a book page's light and dark gray.
+  static constexpr uint8_t GRAY_EDGE_LIGHT_INK = 9;
+  static constexpr uint8_t GRAY_EDGE_DARK_INK = 12;
+  mutable uint8_t* grayInk_ = nullptr;
+  mutable uint8_t* grayImage_ = nullptr;  // the packed 16-level image handed to the display
+  mutable bool grayFrameActive_ = false;
+  mutable bool grayLevelsApplied_ = false;  // the panel has been given kGrayUiLevels
+  // Show the framebuffer and the recorded levels as one 16-level image.
+  bool displayGrayFrame(HalDisplay::RefreshMode refreshMode) const;
+  // Record the 8-bit gray copy stored after a thumbnail's 1-bit bitmap, if any.
+  void recordBitmapGray(const Bitmap& bitmap, int x, int y, float scale, bool isScaled, int cropPixX,
+                        int cropPixY) const;
+  // Ink of panel pixel (px, py) as drawn so far.
+  uint8_t grayUnder(int px, int py) const;
+  // Blend ink `target` over logical pixel (x, y) at coverage / 256.
+  void grayBlend(int x, int y, int target, int coverage) const;
+  void recordGlyphInk(const uint8_t* bitmap, int width, int height, const glyphBitmap::Frame& physical, bool twoBit,
+                      bool state, int left, int top, int right, int bottom) const;
+  // Set panel pixels [phyX0, phyX1] x [phyY0, phyY1] to `ink`; with preserve,
+  // only where that is darker than what is there.
+  void grayFill(int phyX0, int phyY0, int phyX1, int phyY1, uint8_t ink, bool preserve) const;
+  // Soften the outer edge of a quarter disc of `radius` (and the inner edge of
+  // a ring from `innerRadius`, 0 = disc) just drawn in `ink` around (cx, cy).
+  void grayArcEdge(int radius, int innerRadius, int cx, int cy, int xDir, int yDir, int ink) const;
+#endif
   mutable int clipLeft_ = 0;
   mutable int clipTop_ = 0;
   mutable int clipRight_ = 32767;
@@ -148,13 +236,16 @@ class GfxRenderer {
   // Setup
   void begin();  // must be called right after display.begin()
   void insertFont(int fontId, EpdFontFamily font);
+  // Registers a UI font drawn at the board's UI scale: under a scale other than
+  // 1 its glyphs are scaled from `font` at runtime, so text keeps its size
+  // relative to the scaled layout. Call after begin().
+  void insertUiFont(int fontId, const EpdFontFamily& font);
   // Clears both the flash-font map and any SD-font registration for fontId.
   // Coupled to avoid dangling SdCardFont* in sdCardFonts_ when callers free
   // the underlying SdCardFont and forget the SD-side unregister.
   void removeFont(int fontId) {
     fontMap.erase(fontId);
     sdCardFonts_.erase(fontId);
-    sdCardFontScales_.erase(fontId);
   }
   void setFontCacheManager(FontCacheManager* m) { fontCacheManager_ = m; }
   FontCacheManager* getFontCacheManager() const { return fontCacheManager_; }
@@ -172,21 +263,10 @@ class GfxRenderer {
   using TextGetter = const char* (*)(const void* ctx, uint32_t index);
   void prewarmFallbackText(int fontId, TextGetter getter, const void* ctx, uint32_t textCount,
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
-  void prewarmFallbackText(int fontId, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   bool isFontCacheScanning() const;
   const std::map<int, EpdFontFamily>& getFontMap() const { return fontMap; }
   void registerSdCardFont(int fontId, SdCardFont* font) { sdCardFonts_[fontId] = font; }
-  void unregisterSdCardFont(int fontId) { removeFont(fontId); }
-  void clearSdCardFonts() {
-    sdCardFonts_.clear();
-    sdCardFontScales_.clear();
-  }
-  void registerSdCardFontScale(int fontId, uint16_t scale) { sdCardFontScales_[fontId] = scale; }
-  void clearSdCardFontScales() { sdCardFontScales_.clear(); }
-  uint16_t getSdCardFontScale(int fontId) const {
-    auto it = sdCardFontScales_.find(fontId);
-    return (it != sdCardFontScales_.end()) ? it->second : 256;
-  }
+  void clearSdCardFonts() { sdCardFonts_.clear(); }
   const std::map<int, SdCardFont*>& getSdCardFonts() const { return sdCardFonts_; }
   bool isSdCardFont(int fontId) const { return sdCardFonts_.count(fontId) > 0; }
   // TTF (vector) fonts rendered via TtfEpdFont/FreeInkFont. Registered like an
@@ -204,6 +284,11 @@ class GfxRenderer {
   void setFontVariantProvider(const FontVariantProvider& provider) { fontVariantProvider_ = provider; }
   int resolveFontVariant(const int fontId, const float scale) const {
     return fontVariantProvider_.resolveFont(fontId, scale);
+  }
+  int resolveFontFamily(const uint32_t family, const float scale) const {
+    return fontVariantProvider_.resolveFamily
+               ? fontVariantProvider_.resolveFamily(fontVariantProvider_.ctx, family, scale)
+               : 0;
   }
   // True when fontId is registered, loading it through the variant provider if needed.
   bool ensureFontLoaded(const int fontId) const {
@@ -232,6 +317,7 @@ class GfxRenderer {
   // Screen ops
   int getScreenWidth() const;
   int getScreenHeight() const;
+  // Always returns logical UI units, independent of the render task's PhysicalScope.
   void tapToLogical(float nx, float ny, int& outX, int& outY) const;
   void displayBuffer(HalDisplay::RefreshMode refreshMode = HalDisplay::FAST_REFRESH) const;
   // One-shot: the next displayBuffer(), displayBufferAsync(), or
@@ -255,12 +341,9 @@ class GfxRenderer {
   // fadingFix isn't forcing the blocking path. Callers can skip overlap
   // scaffolding (e.g. whole-plane grayscale buffers) when false.
   bool supportsAsyncRefresh() const;
-  // True when the display can overlap an ordinary B/W refresh with grayscale
-  // composition without bypassing a required grayscale base waveform.
+  // When checking stripUploads, pass the grayscale mode used for the planes.
   HalDisplay::GrayscaleCapabilities grayscaleCapabilities(
       HalDisplay::GrayscaleMode mode = HalDisplay::GrayscaleMode::Overlay) const;
-  // Compatibility queries for Overlay mode.
-  bool supportsAsyncGrayscaleBase() const;
   // EXPERIMENTAL: Windowed update - display only a rectangular region
   // Repaint a B/W rectangle over retained gray pixels; false means the caller must use its normal paint.
   bool displayRetainedGrayscaleOverlay(int x, int y, int width, int height, bool restore = false) const;
@@ -275,6 +358,10 @@ class GfxRenderer {
   // after the orientation rotate, so it is orientation-agnostic. Used to render
   // grayscale planes band-by-band without a full second buffer.
   void beginStripTarget(uint8_t* scratch, int stripY0, int stripRows) const;
+#ifdef BOARD_HAS_PSRAM
+  // Caller owns both equally sized targets until endStripTarget(). Text-only passes.
+  void beginGrayPairTarget(uint8_t* lsb, uint8_t* msb, int rows) const;
+#endif
   void endStripTarget() const;
 
   // Band culling for tiled grayscale. Takes a glyph bounding box in logical
@@ -296,9 +383,13 @@ class GfxRenderer {
   // Drawing
   // UI drawing clip in logical coordinates; independent of panel orientation.
   std::array<int, 4> getClipRect() const {
+    if (uiScaleActive_) {
+      return {lp(clipLeft_), lp(clipTop_), lp(clipRight_ - clipLeft_), lp(clipBottom_ - clipTop_)};
+    }
     return {clipLeft_, clipTop_, clipRight_ - clipLeft_, clipBottom_ - clipTop_};
   }
   void setClipRect(int x, int y, int width, int height) const {
+    if (uiScaleActive_) spRect(x, y, width, height);
     clipLeft_ = x;
     clipTop_ = y;
     clipRight_ = x + width;
@@ -325,6 +416,46 @@ class GfxRenderer {
                        bool roundBottomLeft, bool roundBottomRight, Color color) const;
   void drawImage(const uint8_t bitmap[], int x, int y, int width, int height) const;
   void drawIcon(const uint8_t bitmap[], int x, int y, int size) const;
+#if CROSSPOINT_HIRES_UI_ICONS
+  // Under a UI scale, drawIcon and drawMask draw an icon's hi-res artwork when
+  // the table has it. The table must outlive the renderer.
+  void setHiResIcons(const HiResIcon* icons, size_t count) {
+    hiResIcons_ = icons;
+    hiResIconCount_ = count;
+  }
+#endif
+#if CROSSPOINT_GRAY_UI
+  // Draw a 1-bit mask (row-major, MSB first, natural orientation) scaled to
+  // width x height at (x, y). `inkIsZero` says which bit value is ink; black
+  // false draws the ink white. Scaling is bilinear, so curves and diagonals
+  // stay even at the board's UI scale.
+  void drawMask(const uint8_t* bits, int srcWidth, int srcHeight, bool inkIsZero, int x, int y, int width, int height,
+                bool black = true) const;
+#endif
+  // Board UI scale (BoardProfile::uiScale). While active, every public draw
+  // and measure call takes and returns logical coordinates, multiplied by the
+  // scale on the way to the panel; glyphs, icons and bitmaps are drawn at
+  // physical resolution. 1.0 (every board but the dense ones) is the identity.
+  float uiScale() const { return uiScale_; }
+  // Converts a rect in the caller's units to physical pixels (unchanged when
+  // no UI scale is active).
+  void physicalRect(int& x, int& y, int& width, int& height) const {
+    if (uiScaleActive_) spRect(x, y, width, height);
+  }
+  // While alive, drawing calls take and return physical pixels. Scaled public
+  // calls use it so their implementation is not scaled again; callers use it
+  // for content that already is panel pixels: book images, XTC pages, sleep
+  // and BMP images.
+  struct PhysicalScope {
+    const GfxRenderer& renderer;
+    bool previous;
+    explicit PhysicalScope(const GfxRenderer& r) : renderer(r), previous(r.uiScaleActive_) { r.uiScaleActive_ = false; }
+    ~PhysicalScope() { renderer.uiScaleActive_ = previous; }
+  };
+  // A bitmap's size in the caller's units: its pixels are physical, so under
+  // UI scale it covers fewer logical units.
+  int bitmapWidth(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getWidth()) : bitmap.getWidth(); }
+  int bitmapHeight(const Bitmap& bitmap) const { return uiScaleActive_ ? lp(bitmap.getHeight()) : bitmap.getHeight(); }
   bool drawBitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0, float cropY = 0,
                   bool whiteAsTransparent = false) const;
   bool drawBitmap1Bit(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight) const;
@@ -353,6 +484,19 @@ class GfxRenderer {
   void drawText(int fontId, int x, int y, const char* text, bool black = true,
                 EpdFontFamily::Style style = EpdFontFamily::REGULAR,
                 BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const;
+
+  // A word as layout measured it: `text` is its logical form, which picks the
+  // font as for any string, and `display` the form resolveForDisplay() made
+  // of it, or nullptr when it made none. The overloads taking one draw and
+  // measure a display form without shaping again, so a page turn draws what
+  // layout measured; without one they resolve `text` like any string.
+  struct LaidOutText {
+    const char* text;
+    const char* display;
+  };
+  void drawText(int fontId, int x, int y, const LaidOutText& text, bool black = true,
+                EpdFontFamily::Style style = EpdFontFamily::REGULAR,
+                BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0) const;
   // Draws one glyph at scale256/256 of its size with its baseline at baselineY (drop caps).
   // Outlines are bilinearly resampled from the font bitmap, so no larger font is loaded.
   // Returns the scaled advance in pixels.
@@ -370,6 +514,42 @@ class GfxRenderer {
   int getTextAdvanceX(int fontId, const char* text, EpdFontFamily::Style style, int8_t tracking = 0,
                       BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
                       TextMeasureMode mode = TextMeasureMode::Layout) const;
+  int getTextAdvanceX(int fontId, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
+                      BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
+                      TextMeasureMode mode = TextMeasureMode::Layout) const;
+
+  // The form getTextAdvanceX measures a complex-script `text` in: shaped
+  // glyph tokens (ShapingTokens.h), or reordered vowel signs when the font
+  // cannot shape. A font that shapes but could not shape `text` just now
+  // (e.g. memory ran short) gets the unshaped form, so the page draws the width
+  // layout measured. Returns false, leaving `out` untouched, when `text`
+  // draws as it is: a font that cannot shape needs no reordering, or the font
+  // does not draw the script. Tied to this font and style; layout stores it
+  // in the page cache as a LaidOutText display form.
+  bool resolveForDisplay(int fontId, const char* text, EpdFontFamily::Style style, std::string& out) const;
+
+  // While one of these is alive, repeated runs shape once (see
+  // ComplexShaper::beginMemo). Scope it to a paragraph's layout.
+  class ShapingMemoScope {
+    const bool enabled;
+
+   public:
+    explicit ShapingMemoScope(bool enabled = true);
+    ~ShapingMemoScope();
+    ShapingMemoScope(const ShapingMemoScope&) = delete;
+    ShapingMemoScope& operator=(const ShapingMemoScope&) = delete;
+  };
+
+ private:
+  // drawText and getTextAdvanceX once `text` is the visual stream (bidi
+  // resolved, complex scripts shaped) and `resolvedFontId` the font it draws in.
+  // `shapedText`: `text` may hold shaping tokens; other text skips token handling.
+  void drawVisualText(int fontId, int resolvedFontId, int x, int y, const char* text, bool shapedText, bool black,
+                      EpdFontFamily::Style style, int8_t tracking) const;
+  int measureVisualText(int resolvedFontId, const char* text, bool shapedText, EpdFontFamily::Style style,
+                        int8_t tracking, TextMeasureMode mode) const;
+
+ public:
   int getFontAscenderSize(int fontId) const;
   int getLineHeight(int fontId) const;
   // Explicit line spacing scales font size; the one-argument form returns font metrics.
@@ -387,15 +567,36 @@ class GfxRenderer {
                            EpdFontFamily::Style style = EpdFontFamily::REGULAR) const;
   int getTextHeight(int fontId) const;
 
+#if CROSSPOINT_GRAY_UI
+  // Gray frame: between begin and end, drawing goes to the framebuffer as
+  // usual and each pixel's real level is recorded beside it: the coverage of
+  // glyph, icon and corner edges, a flat level for the dither colors, and the
+  // gray copy of cover thumbnails. displayBuffer() and displayBufferAsync()
+  // then show the two together as a 16-level image instead of the B/W frame.
+  // begin returns false when the panel takes no 16-level image or the buffers
+  // cannot be allocated.
+  bool beginGrayFrame() const;
+  void endGrayFrame() const { grayFrameActive_ = false; }
+  bool isGrayFrame() const { return grayFrameActive_; }
+  // Show a still picture in the panel's 16 levels, placed as drawBitmap()
+  // places it, in one clean frame of the panel's own table (smooth levels; a
+  // still does not mind that they pass through black). The levels come from
+  // the bitmap itself when it has 8 or more bits per pixel, else from the
+  // 8-bit gray copy stored after it. False, with nothing shown, when there is
+  // neither or the panel takes no 16-level image; the bitmap's read position
+  // is then undefined (rewindToData() before drawing it another way).
+  bool displayGray16Bitmap(const Bitmap& bitmap, int x, int y, int maxWidth, int maxHeight, float cropX = 0,
+                           float cropY = 0) const;
+#else
+  static bool isGrayFrame() { return false; }
+#endif
+
   // Grayscale functions
   void setRenderMode(RenderMode mode);
   RenderMode getRenderMode() const { return renderMode; }
-  // Grayscale preconditioning settle pass (no-op on X4). The rect overload
-  // takes the gray region in LOGICAL screen coordinates and rotates it to the
-  // panel; the no-arg overload settles the full frame. Call after the BW base
-  // frame is displayed and before the grayscale planes are written.
+  // Settle the full frame after displaying the B/W base and before writing
+  // the grayscale planes (no-op on X4).
   void preconditionGrayscale() const;
-  void preconditionGrayscale(int x, int y, int w, int h) const;
   // Display the framebuffer as the base frame for a grayscale overlay that
   // follows (X3: OEM differential base waveform; others: plain display with
   // `fallback`).
@@ -415,12 +616,9 @@ class GfxRenderer {
 
   // Tiled grayscale (X4): stream one band of a plane straight to controller RAM
   // from `scratch` (panelWidthBytes * numRows, physical rows [yStart, yStart+
-  // numRows)), bypassing the framebuffer. supportsStripGrayscale() gates use.
+  // numRows)), bypassing the framebuffer. Check grayscaleCapabilities(mode).stripUploads
+  // with the same grayscale mode used for the planes.
   void writeGrayscalePlaneStrip(bool lsbPlane, const uint8_t* scratch, int yStart, int numRows) const;
-  bool supportsStripGrayscale() const;
-  // Paper Mono: the base activation is deferred so base + gray planes go out
-  // as one waveform. Route the base through displayGrayscaleBase() when true.
-  bool combinesGrayscaleBase() const;
   bool storeBwBuffer();  // Returns true if buffer was stored successfully
   // Restore and free the stored buffer. resyncPanelBaseline rewrites the
   // controller's differential baseline to the restored frame — correct after
@@ -435,7 +633,7 @@ class GfxRenderer {
   void cleanupGrayscaleWithFrameBuffer() const;
 
   // Font helpers
-  const uint8_t* getGlyphBitmap(const EpdFontData* fontData, const EpdGlyph* glyph) const;
+  const uint8_t* getGlyphBitmap(const GlyphBitmapSource& source, const EpdGlyph* glyph) const;
 
   // Lend the 48 KB framebuffer's bytes to a memory-hungry phase (chapter
   // builds) WITHOUT freeing the allocation, so it never moves and repeated

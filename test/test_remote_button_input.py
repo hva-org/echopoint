@@ -32,6 +32,9 @@ struct HalGPIO {
   uint8_t button = 0;
   unsigned long powerHeldMs = 20;
   void update() {}
+  uint32_t captureAt = 1000;
+  bool homePresent = false, homeTap = false, homePress = false;
+  uint32_t touchFrameTime() const { return captureAt; }
   bool wasAnyPressed() const { return pressed; }
   bool wasAnyReleased() const { return released; }
   bool wasPressed(uint8_t b) const { return b == button && pressed; }
@@ -42,10 +45,11 @@ struct HalGPIO {
   unsigned long getHeldTime() const { return 900; }
   unsigned long getPowerButtonHeldTime() const { return powerHeldMs; }
   bool wasCapacitivePagePressed() const { return false; }
-  bool hasHomeKey() const { return false; }
-  bool wasHomeKeyTapped() const { return false; }
+  bool hasHomeKey() const { return homePresent; }
+  bool wasHomeKeyTapped() const { return homeTap; }
   bool wasHomeKeyLongPressed() const { return false; }
-  bool wasHomeKeyPressed() const { return false; }
+  bool wasHomeKeyPressed() const { return homePress; }
+  bool wasPinch(float&) const { return false; }
 };
 """
 harness = r"""
@@ -59,10 +63,14 @@ namespace BoardConfig {
   } ACTIVE;
   bool x4Pro = false;
   bool isX4Pro() { return x4Pro; }
+  bool paperMono = false;
+  bool isPaperMono() { return paperMono; }
+  bool isMetalioEInk4Plus() { return false; }
 }
 unsigned long clockMs = 1000;
 unsigned long millis() { return clockMs; }
 constexpr unsigned long TOUCH_HELD_OVERRIDE_WINDOW_MS = 250;
+constexpr unsigned long SHORTCUT_BUTTON_LONG_PRESS_MS = 500;
 struct CrossPointSettings {
   enum { VIBRATION_OFF, VIBRATION_TOUCH_PAGE };
   POWER_ACTIONS
@@ -73,6 +81,7 @@ struct CrossPointSettings {
   uint16_t getPowerButtonDuration() const { return shortPwrBtn == SLEEP ? 10 : 400; }
   int vibration = VIBRATION_OFF, hapticIntensity = 0;
   int homeButtonTapAction = 0, homeButtonDoubleTapAction = 0, homeButtonLongPressAction = 0;
+  int shortcutButtonTapAction = 0, shortcutButtonDoubleTapAction = 0, shortcutButtonLongPressAction = 0;
 } SETTINGS;
 struct HalHaptics {
   static void feedback(bool, bool, int) {}
@@ -217,6 +226,24 @@ int main() {
   }
 #endif
   SETTINGS.doublePwrBtn = doubleAction;
+
+  // HOME taps replay in one wall-clock instant but retain their capture spacing.
+  gpio.held = false; gpio.released = false;
+  gpio.homePresent = true;
+  SETTINGS.homeButtonTapAction = static_cast<int>(HomeButtonAction::Home);
+  SETTINGS.homeButtonDoubleTapAction = static_cast<int>(HomeButtonAction::ToggleFrontlight);
+  const auto home = [&](uint32_t at, bool tap, bool press=false) {
+    gpio.captureAt = at; gpio.homeTap = tap; gpio.homePress = press;
+    input.update();
+    return input.homeButtonAction();
+  };
+  assert(home(100, true) == HomeButtonAction::Ignore);
+  assert(home(500, false, true) == HomeButtonAction::Home);
+  assert(home(520, true) == HomeButtonAction::Ignore);
+  assert(home(871, false) == HomeButtonAction::Home);
+  assert(home(1000, true) == HomeButtonAction::Ignore);
+  assert(home(1100, false, true) == HomeButtonAction::Ignore);
+  assert(home(1120, true) == HomeButtonAction::ToggleFrontlight);
 }
 """
 harness = harness.replace("POWER_ACTIONS", power_actions)
@@ -341,21 +368,38 @@ void checkPowerClicks() {
   assert(!input.wasPowerSingleClick());
   // Configured Sleep is still dispatched separately from the single-click marker.
   SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+  // The Paper Mono SDK reports a PMIC click with a zero hold duration.
+  BoardConfig::paperMono = true;
+  const unsigned long allowSleepAt = 7200;
   frame(7000, true, true, false, 0);
-  frame(7020, false, false, true, 20);
-  assert(!input.powerSleepClick());
-  frame(7521, false, false, false, 20);
-  assert(input.powerSleepClick());
+  frame(7020, false, false, true, 0);
+  // Input was sampled during startup, but this loop reached sleep dispatch late.
+  clockMs = 7201;
+  dispatchSleep(input, gpio, true, allowSleepAt, 7020);
+  assert(!slept);
+  // The double-click wait would end after the startup sleep guard expires.
+  frame(7521, false, false, false, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(!slept);
+  // A fresh click after startup still sleeps after the double-click wait.
+  frame(7600, true, true, false, 0);
+  frame(7620, false, false, true, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(!slept);
+  frame(8121, false, false, false, 0);
+  dispatchSleep(input, gpio, true, allowSleepAt);
+  assert(slept && !forwardedRelease);
+  BoardConfig::paperMono = false;
 
   // Wake and restart contacts must never enter the configurable click classifier.
   SETTINGS.shortPwrBtn = CrossPointSettings::PWR_SYNC;
   for (const bool suppress : {false, true}) {
     input.beginPowerInput(suppress, true);
-    frame(8000, false, true, false, 0);
-    frame(8020, false, false, true, 20);
+    frame(8200, false, true, false, 0);
+    frame(8220, false, false, true, 20);
     assert(input.wasPowerReleaseConsumed());
     assert(!input.wasPowerSingleClick() && !pickerConfirms(input));
-    frame(8521, false, false, false, 20);
+    frame(8721, false, false, false, 20);
     assert(input.homeButtonAction() == HomeButtonAction::Ignore);
     assert(!input.powerSleepClick() && !input.wasPowerSingleClick());
   }
@@ -389,7 +433,7 @@ wake_validation_end = main_source.index("\n  }\n", wake_validation) + len("\n  }
 frontlight_init = main_source.index("  Frontlight.begin(")
 assert wake_validation_end < frontlight_init < main_source.index("  handleSlideSwitch();", wake_validation_end)
 release_guard = main_source.split("  if (mappedInputManager.wasPowerReleaseConsumed()) {", 1)[1].split(
-    "  if (mappedInputManager.powerSleepClick()) {", 1)[0]
+    "  const bool powerDoubleClickEnabled =", 1)[0]
 sleep_dispatch = main_source.split("  const bool awaitingClickWindow =", 1)[1].split(
     "#if FREEINK_DEVICE_PAPERMONO", 1)[0]
 dispatch_harness = r"""
@@ -397,7 +441,8 @@ bool slept = false, forwardedRelease = false;
 void enterDeepSleep() { slept = true; }
 #define LOG_DBG(...) ((void)0)
 void dispatchSleep(MappedInputManager& mappedInputManager, HalGPIO& gpio,
-                   bool powerDoubleClickEnabled, unsigned long allowSleepAt) {
+                   bool powerDoubleClickEnabled, unsigned long allowSleepAt,
+                   unsigned long loopStartTime = millis()) {
   slept = forwardedRelease = false;
   if (mappedInputManager.wasPowerReleaseConsumed()) {
 """ + release_guard + "  const bool awaitingClickWindow =" + sleep_dispatch + r"""
@@ -425,6 +470,8 @@ harness = harness.replace("void checkRemoteButtons() {", dispatch_harness + "voi
 with tempfile.TemporaryDirectory() as directory:
     directory = Path(directory)
     (directory / "HalGPIO.h").write_text(stub)
+    # MappedInputManager.h reads CROSSPOINT_GRAY_UI from HalDisplay.h.
+    (directory / "HalDisplay.h").write_text("#pragma once\n#define CROSSPOINT_GRAY_UI 0\n")
     cpp = directory / "remote_input.cpp"
     executable = directory / "remote_input"
     cpp.write_text("#include <initializer_list>\n" + harness)

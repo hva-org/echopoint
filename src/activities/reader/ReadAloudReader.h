@@ -10,6 +10,10 @@
 // user asks to go back. Reading goes on while another screen covers the page; the view catches up
 // when the page is shown again.
 //
+// A book with its own narration plays that instead (ReadAloudNarration.h): the service walks the
+// clips of whole chapters, and the reader maps the clip playing to its sentence and hands over the
+// next chapter's clips when asked.
+//
 // Everything runs on the main loop, under the render lock the caller holds.
 
 #if CROSSPOINT_TTS
@@ -23,6 +27,7 @@
 #include <string>
 #include <vector>
 
+#include "ReadAloudNarration.h"
 #include "audio/ReadAloudService.h"
 
 class GfxRenderer;
@@ -64,15 +69,19 @@ class ReadAloudReader {
   };
 
   bool active() const { return active_; }
+  // The last prepare() chose the book's narration over the voice.
+  bool narrated() const { return narrated_; }
+  // The narration of `epub`, read once per book.
+  const NarrationInfo& narrationInfo(const Epub& epub) { return narration_.inspect(epub); }
   bool following() const { return following_; }
   // The view stays where the user put it (a restart after a settings change while browsing).
   void stopFollowing() { following_ = false; }
   const Highlight& highlight() const { return highlight_; }
   VoiceId voice() const { return voice_; }
 
-  // Picks the voice for `epub` and the saved choices and checks its files. `sampleWords` are the
-  // words of the displayed page, for choosing the language of an untagged book. Then needsImport()
-  // may ask for importWordList() before start().
+  // Picks the book's narration, or the voice for `epub` and the saved choices and checks its files.
+  // `sampleWords` are the words of the displayed page, for choosing the language of an untagged
+  // book. Then needsImport() may ask for importWordList() before start().
   Error prepare(const Epub& epub, const std::vector<Word>& sampleWords);
   static bool needsImport() { return READ_ALOUD.needsImport(); }
   // Copies the English word list into flash with a progress popup drawn straight onto the frame. It
@@ -101,6 +110,11 @@ class ReadAloudReader {
   // The sentence highlight is repainted this many times on one page; read and cleared at a turn.
   uint16_t takeHighlightRepaints();
   void countHighlightRepaint() { ++highlightRepaints_; }
+  // A highlight move the screen did not show: the page owes the clean a pause or stop gives it,
+  // without counting toward the cleanup after many repaints.
+  void oweHighlightClean() {
+    if (highlightRepaints_ == 0) highlightRepaints_ = 1;
+  }
   // A restart on the same page keeps the count the page has taken.
   void addHighlightRepaints(const uint16_t count) { highlightRepaints_ += count; }
 
@@ -130,8 +144,16 @@ class ReadAloudReader {
   void followTo(const Meta& meta, const Context& view, Action& action);
   void showPlaying(const Meta& meta, const Context& view, Action& action);
   void resumeIfShowing(const Context& view);
-  void jumpTo(uint16_t spine, uint32_t offset, int minPage);
+  bool jumpTo(uint16_t spine, uint32_t offset, int minPage);
   void finish();
+
+  // --- narration ---
+  void narrationTick(const Context& view, Action& action);
+  // A new run from the clip at `offset` of `spine`, or from the next narrated chapter. False when
+  // no narration is left.
+  bool narrateFrom(uint16_t spine, uint32_t offset);
+  NarrationSpinePtr heldSpine(int spine) const;
+  static Meta clipMeta(const NarrationSpine& spine, uint32_t clip);
 
   static constexpr size_t META_RING = 16;
   static constexpr int MAX_QUEUED = 3;
@@ -192,6 +214,14 @@ class ReadAloudReader {
 
   std::vector<Word> words_;
   std::vector<Utterance> sentences_;
+
+  NarrationBook narration_;
+  bool narrated_ = false;
+  // The chapters the narration may still play: the one playing up to the last one queued.
+  std::vector<NarrationSpinePtr> held_;
+  int32_t answeredAfter_ = -1;  // the service's last request for a next chapter, answered
+  int32_t nextSearch_ = -1;     // the chapter to try next for that request; -1 when none is open
+  Meta jumpMeta_;               // the first clip of a start or a skip
 };
 
 }  // namespace readaloud

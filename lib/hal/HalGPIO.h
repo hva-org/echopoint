@@ -47,6 +47,13 @@ class HalGPIO {
   bool usbStateChanged = false;
   uint8_t previousCapacitivePageButtons = 0;
   bool capacitivePagePressed = false;
+  // Synthetic tap from the serial CMD:TAP hook: phase 1 = finger down, 2 = lifted.
+  float tapNx = 0.0f;
+  float tapNy = 0.0f;
+  uint8_t tapPhase = 0;
+  unsigned long tapDownMs = 0;
+  unsigned long tapHoldMs = 0;
+  bool tapPressEdge = false;
 
  public:
   enum class DeviceType : uint8_t { X4, X3 };
@@ -89,8 +96,9 @@ class HalGPIO {
   unsigned long getHeldTime() const;
   unsigned long getPowerButtonHeldTime() const;
   // True when any button contact is closed right now, read straight from the
-  // hardware (ADC ladder off its idle rail, the power GPIO asserted, or the T5S3
-  // expander key, one I2C read), without going through the debounced state.
+  // hardware (ADC ladder off its idle rail, the power GPIO asserted, a button
+  // GPIO low on non-ladder boards, or the T5S3 expander key, one I2C read),
+  // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
   bool hasTouch() const;
@@ -123,9 +131,23 @@ class HalGPIO {
   // Ignore the remainder of the current contact (its continued hold and its
   // release edge). Self-clears once the contact ends.
   void suppressTouchContact();
+  void discardBufferedTouch() { inputMgr.discardBufferedTouch(); }
+  uint32_t touchFrameTime() const { return inputMgr.touchFrameTime(); }
   unsigned long lastTouchHeldMs() const;
   bool wasSwipe(float& nxStart, float& nyStart, float& nxEnd, float& nyEnd) const;
+  // Two-finger pinch on release: scale < 1 pinched in, > 1 spread apart.
+  bool wasPinch(float& scale) const;
   bool wasTouchActivity() const;
+  // Serial test hook: touch down at normalized panel coordinates, held for
+  // holdMs (at least this loop pass), then lifted as a tap.
+  void injectTap(float nx, float ny, unsigned long holdMs) {
+    tapNx = nx;
+    tapNy = ny;
+    tapPhase = 1;
+    tapPressEdge = true;
+    tapDownMs = millis();
+    tapHoldMs = holdMs;
+  }
   void setSharedConfirmPowerShortPressEmitsPower(bool enabled);
 
   // Verify that the physical power button remains held through input debounce.
@@ -135,6 +157,11 @@ class HalGPIO {
 
   // Check if USB is connected
   bool isUsbConnected() const;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // True only when the charger answers that the cable is out. A failed read is no answer, where
+  // isUsbConnected() would guess from the charging state.
+  bool isUsbKnownAbsent() const;
+#endif
 
   // Whether a cold boot with no USB detected can be trusted to mean a held
   // power button (Xteink-style button-energized rail with reliable USB

@@ -4,6 +4,9 @@ ESP-IDF uses Apache-2.0, with separate terms for some components.
 The following original notices cover common framework components.
 The platform release and build configuration select the components for each device.
 The GCC runtime exception applies only to files that grant that exception.
+The source links below name ESP-IDF v5.5.5, used by the Metalio E-Ink 4 builds.
+The Metalio E-Ink 4 Plus builds use ESP-IDF 6.1.0 (see "ESP-IDF source"), where
+these files are identical; there the newlib notice is components/esp_libc/COPYING.NEWLIB.
 
 ========================================================================
 components/freertos/FreeRTOS-Kernel/LICENSE.md

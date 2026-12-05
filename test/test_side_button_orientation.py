@@ -31,6 +31,7 @@ struct HalGPIO {
   bool wasPressed(uint8_t b) const { return pressed == b; }
   bool wasReleased(uint8_t b) const { return pressed == b; }
   bool isPressed(uint8_t b) const { return pressed == b; }
+  bool wasPinch(float&) const { return false; }
   bool isPowerButtonPhysicallyPressed() const { return isPressed(BTN_POWER); }
 };
 """
@@ -40,6 +41,11 @@ harness = r"""
 #include <initializer_list>
 #include <FreeInkUICore.h>
 namespace fui = freeink::ui;
+namespace BoardConfig {
+  bool onePage = false;
+  bool isOnePage() { return onePage; }
+  bool isMetalioEInk4Plus() { return false; }
+}
 #define private public
 #include "MappedInputManager.h"
 #undef private
@@ -154,6 +160,13 @@ int main() {
           const auto labels = input.mapLabels("back", "confirm", previous, next);
           assert(labels.btn3 == (swapNav ? next : previous));
           assert(labels.btn4 == (swapNav ? previous : next));
+          BoardConfig::onePage = true;
+          const auto onePageLabels = input.mapLabels("back", "confirm", previous, next);
+          assert(onePageLabels.btn1 == labels.btn1);
+          assert(onePageLabels.btn2 == labels.btn3);
+          assert(onePageLabels.btn3 == labels.btn4);
+          assert(onePageLabels.btn4 == labels.btn2);
+          BoardConfig::onePage = false;
           for (uint8_t layout = 0; layout < 5; ++layout) {
             SETTINGS.sideButtonLayout = layout;
             for (int physical = 0; physical < 7; ++physical) {
@@ -202,6 +215,8 @@ int main() {
 with tempfile.TemporaryDirectory() as directory:
     tmp = Path(directory)
     (tmp / "HalGPIO.h").write_text(stub)
+    # MappedInputManager.h reads CROSSPOINT_GRAY_UI from HalDisplay.h.
+    (tmp / "HalDisplay.h").write_text("#pragma once\n#define CROSSPOINT_GRAY_UI 0\n")
     (tmp / "orientation.cpp").write_text(harness)
     subprocess.run(["c++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-I" + directory,
                     "-I" + str(ROOT / "src"), "-I" + str(ROOT / "freeink-sdk/libs/ui/FreeInkUI/include"), str(tmp / "orientation.cpp"), "-o", str(tmp / "orientation")], check=True)
