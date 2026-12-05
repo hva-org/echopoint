@@ -8,12 +8,15 @@ on:
 permissions:
   contents: read
 
-# Pushes to develop run on the owner's self-hosted runners (label blue-machine).
-# Pull requests stay on GitHub-hosted runners: this is a public repository, and
-# a pull request from a fork must not run code on the owner's machine.
+# Pushes to develop, and pull requests from branches of this repository (only
+# people with write access can push those), run on the owner's self-hosted
+# runners (label blue-machine). Pull requests from forks stay on GitHub-hosted
+# runners. A fork's pull request runs its own copy of this file and can ask for
+# any runner, so only the repository's approval setting for workflows from
+# outside contributors keeps fork code off the owner's runners.
 jobs:
   clang-format:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,7 +43,7 @@ jobs:
           git diff --exit-code || (echo "Please run 'bin/clang-format-fix' to fix formatting issues" && exit 1)
 
   cppcheck:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -94,7 +97,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.env }}
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -211,7 +214,7 @@ jobs:
           if-no-files-found: error
 
   unit-tests:
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -252,7 +255,7 @@ jobs:
       - cppcheck
       - unit-tests
     if: always()
-    runs-on: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
+    runs-on: ${{ fromJSON((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository) && '["ubuntu-latest"]' || '["self-hosted", "blue-machine"]') }}
     steps:
       - name: Fail because needed jobs failed
         # Fail if any job failed or was cancelled (skipped jobs are ok)
