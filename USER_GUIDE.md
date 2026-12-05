@@ -703,7 +703,7 @@ Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts]
 
 ### 3.11 Games (EchoPoint)
 
-EchoPoint for the Metalio E-Ink 4 has five puzzle and card games: Sudoku, Minesweeper, 2048, Solitaire and Nonogram. CrossPoint firmware does not have them.
+EchoPoint for the Metalio E-Ink 4 has five puzzle and card games: Sudoku, Minesweeper, 2048, Solitaire and Nonogram. They are also part of the Metalio E-Ink 4 Plus betas (`plus-` releases). CrossPoint firmware does not have them.
 
 - **Opening a game**: Choose **Games** on the Home screen (with the **Cover Grid** theme, the game controller tab), then a game. The games are played by touch.
 - **Leaving and resuming**: The back button in the header, or a swipe right from the left edge, returns to the games list. Each game is saved when you leave it, go Home or the device sleeps, and continues where you left it next time. Saves are in `/.crosspoint/games/` on the SD card.

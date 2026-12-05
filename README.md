@@ -195,8 +195,8 @@ the details.
 ## Metalio E-Ink 4 Plus (beta)
 
 EchoPoint also runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel),
-with the reader, audiobooks, the speaker, Bluetooth headphones and read
-aloud. The Plus builds come from the `feat/metalio-eink4-plus` branch, on top
+with the reader, audiobooks, the speaker, Bluetooth headphones, read
+aloud and the games. The Plus builds come from the `feat/metalio-eink4-plus` branch, on top
 of CrossPoint's own Plus work, which is not released upstream yet. This
 section is only in that branch's README.
 They are published as separate **beta pre-releases** whose tags start with
