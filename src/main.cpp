@@ -1209,8 +1209,7 @@ void loop() {
         float fx = -1.0f;
         float fy = -1.0f;
         unsigned long holdMs = 0;
-        if (sscanf(cmd.c_str() + 4, "%f %f %lu", &fx, &fy, &holdMs) >= 2 && fx >= 0 && fx <= 1 && fy >= 0 &&
-            fy <= 1) {
+        if (sscanf(cmd.c_str() + 4, "%f %f %lu", &fx, &fy, &holdMs) >= 2 && fx >= 0 && fx <= 1 && fy >= 0 && fy <= 1) {
           // Inverse of GfxRenderer::tapToLogical's orientation mapping.
           float nx = fx;
           float ny = fy;
@@ -1247,8 +1246,7 @@ void loop() {
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed ||
-                         mappedInputManager.hasRemoteClick();
+                         halTiltSensor.hadActivity() || remoteActed || mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   bool backgroundWork = activityManager.preventAutoSleep();
