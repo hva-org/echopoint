@@ -1,8 +1,8 @@
 # vtts in EchoPoint
 
 On-device text-to-speech runtime used by read-aloud (`CROSSPOINT_TTS`, envs
-`metalio_eink4-audiobook-tts`, the release env `metalio_eink4-audiobook-gh_release` and, on the
-Metalio E-Ink 4 Plus beta branch, `metalio_eink4_plus-audiobook-tts`). It is
+`metalio_eink4-audiobook-tts`, the release env `metalio_eink4-audiobook-gh_release`, and for the
+Metalio E-Ink 4 Plus `metalio_eink4_plus-audiobook-tts` and its release env). It is
 vendored with local patches. Only the English and Vietnamese front-ends are built.
 
 - Upstream: https://github.com/tuanpmt/vtts, tag v0.13.0, commit
@@ -49,7 +49,8 @@ Indonesian and Portuguese off: it builds the Unicode tables and the English word
   16, otherwise it runs scalar code: load the model blob at a 16-byte aligned address.
 - Do not define `VTTS_PROFILE`; it needs `vtts_now_us`.
 - The library is in `lib_ignore` of every env except `metalio_eink4-audiobook-tts`,
-  `metalio_eink4-audiobook-gh_release` and `metalio_eink4_plus-audiobook-tts`.
+  `metalio_eink4-audiobook-gh_release`, `metalio_eink4_plus-audiobook-tts` and
+  `metalio_eink4_plus-audiobook-gh_release`.
 
 ## Local patches
 

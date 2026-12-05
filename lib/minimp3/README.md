@@ -12,7 +12,7 @@ the same portable C path as the device).
 
 License: CC0-1.0 (public domain dedication), see `LICENSE`.
 
-Only the EchoPoint audiobook environments (`metalio_eink4-audiobook*`, `metalio_eink4_plus-audiobook-tts`) build this library; the other
+Only the EchoPoint audiobook environments (`metalio_eink4-audiobook*`, `metalio_eink4_plus-audiobook*`) build this library; the other
 environments list it in `lib_ignore`. Do not reformat these files.
 
 To update, copy `minimp3.h` and `LICENSE` from a newer commit and change the

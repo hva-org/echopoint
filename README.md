@@ -1,4 +1,4 @@
-<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4, with on-device read aloud (TTS) and an audiobook player" width="100%"></h1>
+<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4 Plus and E-Ink 4, with on-device read aloud (TTS) and an audiobook player" width="100%"></h1>
 
 <table>
   <tr>
@@ -11,24 +11,30 @@
 </table>
 <p align="center"><sub>Illustrations drawn from the firmware's layout code and English strings, not device screenshots: the elements and labels match the device; fonts and gray shading differ slightly.</sub></p>
 
-Read and listen on the Metalio E-Ink 4: the CrossPoint e-book reader, an
-audiobook player, and read aloud that speaks your EPUB books with voices that
-run on the device. Both play through the built-in speaker or Bluetooth
-headphones.
+Read and listen on the Metalio E-Ink 4 Plus and the Metalio E-Ink 4: the
+CrossPoint e-book reader, an audiobook player, and read aloud that speaks your
+EPUB books with voices that run on the device. Both play through the built-in
+speaker or Bluetooth headphones.
 
 [![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
-[![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=develop&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Adevelop)
+[![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=main&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Amain)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](licenses/README.md)
 
 EchoPoint is an unofficial fork of
 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader),
 the open-source e-reader firmware. It is built on the
-[FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) and runs on one device:
-the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
+[FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) and runs on two devices:
+
+- the **Metalio E-Ink 4 Plus** (ESP32-S31, 4.7" panel);
+- the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
+
+Both are built on CrossPoint's own Plus support and its UI scaling, which are
+not released upstream yet, and on an SDK fork; see
+[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
 
 CrossPoint focuses on reading and leaves other features to forks
 (see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
-focus, as are games, so EchoPoint adds them for the Metalio E-Ink 4 and keeps
+focus, as are games, so EchoPoint adds them for these two devices and keeps
 the rest of CrossPoint.
 
 EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
@@ -36,8 +42,11 @@ The menus on the device still say "CrossPoint".
 
 > [!TIP]
 > **[Download the latest firmware](https://github.com/hva-org/echopoint/releases/latest)**:
-> the `echopoint-<version>-metalio_eink4.bin` file on the release page. Release
-> 2.0.0-echo.1 was tested on a Metalio E-Ink 4 on 2026-11-27. Read aloud needs
+> the file for your device on the release page:
+> `echopoint-<version>-metalio_eink4_plus.bin` (E-Ink 4 Plus) or
+> `echopoint-<version>-metalio_eink4.bin` (E-Ink 4). For a first install, see
+> [Install](#install). Release 2.0.0-echo.1 was tested on a Metalio E-Ink 4 on
+> 2026-11-27. Read aloud needs
 > [2.0.0-echo.2](https://github.com/hva-org/echopoint/releases/tag/2.0.0-echo.2) or later and the voices file from the same
 > release page.
 
@@ -92,15 +101,16 @@ Which headphones work depends on the board's Bluetooth audio module.
 
 ### How the audio gets out
 
-![EchoPoint reads the book from the SD card, decodes it on the ESP32-S3 and sends 16 kHz mono audio over I2S to the board's Bluetooth audio module, which plays it on the speaker or sends it to Bluetooth headphones.](docs/images/echopoint/audio-path.svg)
+![EchoPoint reads the book from the SD card, decodes it on the ESP32-S3 (Metalio E-Ink 4 shown) and sends 16 kHz mono audio over I2S to the board's Bluetooth audio module, which plays it on the speaker or sends it to Bluetooth headphones.](docs/images/echopoint/audio-path.svg)
 
 The speaker and the headphones both go through the board's Bluetooth audio
-module. EchoPoint sends it commands over UART2 to choose the output and to
+module. EchoPoint sends it commands over a UART (UART2 on the E-Ink 4, UART1
+on the Plus) to choose the output and to
 pair headphones, and streams the audio to it over I2S.
 
 ## Everything from CrossPoint
 
-EchoPoint keeps the CrossPoint reader. On the Metalio E-Ink 4 this includes:
+EchoPoint keeps the CrossPoint reader. On both devices this includes:
 
 - **Reader engine**: EPUB 2/3 with images, hyphenation, kerning, tables, CJK
   ruby, footnotes, bookmarks, go-to-percent, auto page turn, orientation and
@@ -123,16 +133,21 @@ them.
 ## Install
 
 Download the firmware from the
-[latest release](https://github.com/hva-org/echopoint/releases/latest). Each release has
-one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
-`echopoint-2.2.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file. From
+[latest release](https://github.com/hva-org/echopoint/releases/latest). From
+2.3.0-echo.1 each release has both devices, each with a firmware file
+`echopoint-<version>-<device>.bin` and a license file `LICENSE-<device>`, where
+`<device>` is `metalio_eink4_plus` or `metalio_eink4` (for example
+`echopoint-2.3.0-echo.1-metalio_eink4_plus.bin`). The Plus also has a full
+flash image for the first install over USB; see
+[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus). Earlier releases were for the
+E-Ink 4 only, and the Plus had separate betas with `plus-` tags. From
 2.0.0-echo.2, releases also have the read-aloud voices,
 `echopoint-voices-<version>.zip`.
 
 **If the device already runs EchoPoint or CrossPoint** (a version with
 **SD Card Firmware Update**):
 
-1. Copy the `.bin` file to the SD card.
+1. Copy your device's firmware file (not the `-full.bin` image) to the SD card.
 2. On the device, open **Settings → System → SD Card Firmware Update** and
    pick the file.
 3. Keep the device powered until it restarts.
@@ -146,13 +161,16 @@ different device.
 names. The voices take about 13 MB of the card.
 
 **Updates over Wi-Fi**: **Settings → System → Check for Updates** installs
-the newest full release from this repository. It does not offer pre-releases;
-install those from the SD card.
+the newest full release from this repository, the file for the device's own
+model. It does not offer pre-releases; install those from the SD card. On the
+Plus, it finds releases from 2.3.0-echo.1 on; this has not been tried on a Plus
+yet, and the SD card update is the tested way.
 
 **First install from the stock Metalio firmware**: there is no web installer.
-Build the release and flash it over USB with PlatformIO; see
+On the E-Ink 4, build the release and flash it over USB with PlatformIO; see
 [Build from source](#build-from-source). This repository does not document a
-way back to the stock firmware.
+way back to the E-Ink 4's stock firmware. On the Plus, flash the full image;
+see [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
 
 ## Using audiobooks
 
@@ -192,23 +210,30 @@ the details.
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.
 
-## Metalio E-Ink 4 Plus (beta)
+## Metalio E-Ink 4 Plus
 
-EchoPoint also runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel),
-with the reader, audiobooks, the speaker, Bluetooth headphones, read
-aloud and the games. The Plus builds come from the `feat/metalio-eink4-plus` branch, on top
-of CrossPoint's own Plus work, which is not released upstream yet. This
-section is only in that branch's README.
-They are published as separate **beta pre-releases** whose tags start with
-`plus-` (for example `plus-2.1.0-echo.1`). The E-Ink 4 releases and **Check
-for Updates** never offer them.
+EchoPoint runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel), with the
+reader, audiobooks, the speaker, Bluetooth headphones, read aloud and the
+games. It builds on CrossPoint's own Plus support
+([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277)),
+which is not released upstream yet, and on an SDK fork,
+[hva-org/freeink-sdk](https://github.com/hva-org/freeink-sdk) (branch
+`echopoint/metalio-eink4-plus`), until the SDK takes the Plus
+([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)). The
+E-Ink 4 build uses both as well: the fork also keeps the E-Ink 4's UI at scale
+1.0, which upstream has not taken yet. Leave the fork only when upstream has
+both.
 
-Each Plus beta has:
-- `echopoint-plus-<version>-metalio_eink4_plus-full.bin`: the full flash
-  image for the first install over USB;
-- `echopoint-plus-<version>-metalio_eink4_plus.bin`: the firmware alone, for
-  later updates from the SD card;
-- the read-aloud voices and `LICENSE`, as in the E-Ink 4 releases.
+From 2.3.0-echo.1 every release has the Plus firmware next to the E-Ink 4
+firmware. Before that, the Plus had separate beta pre-releases whose tags
+start with `plus-` (the last is `plus-2.2.0-echo.3`).
+
+Each release has, for the Plus:
+- `echopoint-<version>-metalio_eink4_plus-full.bin`: the full flash image for
+  the first install over USB;
+- `echopoint-<version>-metalio_eink4_plus.bin`: the firmware alone, for
+  updates;
+- `LICENSE-metalio_eink4_plus` and the read-aloud voices.
 
 **First install** (over USB, from the stock or any other non-EchoPoint
 firmware; it replaces the firmware and the partition table):
@@ -220,52 +245,63 @@ firmware; it replaces the firmware and the partition table):
    `esptool --chip esp32s31 read-flash 0 0x1000000 metalio-plus-backup.bin`.
    Keep this file: it is the only way back to the previous firmware.
 3. Flash the full image:
-   `esptool --chip esp32s31 write-flash 0x0 echopoint-plus-<version>-metalio_eink4_plus-full.bin`.
+   `esptool --chip esp32s31 write-flash 0x0 echopoint-<version>-metalio_eink4_plus-full.bin`.
    It also erases the device's settings memory (NVS): the key that protected
    books are tied to and the BLE page-turner pairings. Settings and Wi-Fi
    networks are on the SD card and stay. Use it once, for the first install,
-   and update later betas from the SD card.
+   and update later releases as below.
 4. Copy the `voices` folder to the SD card for read aloud (see [Install](#install)).
 
-**Updates**: copy the new `echopoint-plus-<version>-metalio_eink4_plus.bin`
-to the SD card and use **Settings → System → SD Card Firmware Update**.
-**Check for Updates** does not find Plus betas yet. If a later beta changes
+**Updates**: **Settings → System → Check for Updates** finds releases from
+2.3.0-echo.1 on (not yet tried on a Plus). Or copy the new
+`echopoint-<version>-metalio_eink4_plus.bin` to the SD card and use
+**Settings → System → SD Card Firmware Update**. If a later release changes
 the partition table, its notes will say so and ask for another USB install.
 
-**Beta notes**:
+**Notes**:
 - Full refreshes and the sleep screen redraw in one pass, without the triple
   black-and-white flash. Each time a menu, the toolbar or another screen
   follows a book page, the panel flashes black and white once. This removes
   the page's ink so it leaves no ghost.
-- The frontlight now uses its full range: the same brightness setting is
-  much brighter than in earlier betas. Lower it after updating.
-- Building the Plus firmware needs PlatformIO Core 6.2.0. Check out the
-  release tag (`git checkout plus-<version>`), then run
-  `git submodule sync --recursive` and `git submodule update --init --recursive`:
-  the Plus line uses an SDK fork, `hva-org/freeink-sdk`. Then build
-  `metalio_eink4_plus-audiobook-gh_release`.
+- The frontlight uses its full range: the same brightness setting is much
+  brighter than in the betas before `plus-2.2.0-echo.2`. Lower it after
+  updating.
 
 ## Build from source
 
 Set up the toolchain first; see
-[Getting Started](docs/contributing/getting-started.md). Then build a release
-and flash it over USB (replace `2.2.0-echo.1` with the release you want):
+[Getting Started](docs/contributing/getting-started.md). EchoPoint builds with
+PlatformIO Core 6.2.0. Then build a release and flash it over USB (replace
+`2.3.0-echo.1` with the release you want), running only the `pio run` line for
+your device:
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.2.0-echo.1
+git checkout 2.3.0-echo.1
+git submodule sync --recursive
 git submodule update --init --recursive
-pio run -e metalio_eink4-audiobook-gh_release -t upload
+pio run -e metalio_eink4_plus-audiobook-gh_release -t upload   # Metalio E-Ink 4 Plus
+pio run -e metalio_eink4-audiobook-gh_release -t upload        # Metalio E-Ink 4
 ```
 
-This gives the same firmware as the release file, so **Check for Updates**
-offers the next full release. For development, build
+On a Plus that still runs the stock firmware, back up the flash first (step 2
+in [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus)).
+
+`git submodule sync` makes the SDK follow the address in the release you
+checked out: from 2.3.0-echo.1 that is the SDK fork. This gives the same
+firmware as the release file, so **Check for Updates** offers the next full
+release. For development, build `metalio_eink4_plus-audiobook-tts` or
 `metalio_eink4-audiobook-tts` (or `metalio_eink4-audiobook`, without read
 aloud) instead: it adds debug logging and reports a `-dev-<branch>-<sha>`
 version.
 
 ## Releases
+
+EchoPoint has one branch, `main`, for both devices. Changes reach it through
+pull requests; CI builds every pull request and every push to `main` on
+GitHub's runners. The old `develop` and `feat/metalio-eink4-plus` branches are
+kept as they were but no longer used.
 
 How a release is made:
 
@@ -274,11 +310,15 @@ How a release is made:
    version was the CrossPoint release EchoPoint builds on; from 2.1.0-echo.1
    EchoPoint raises it for its own feature releases. `<n>` counts the builds
    of one version.
-2. Publish a GitHub release whose tag is exactly that version, without a `v`.
-   Mark untested builds as pre-releases.
-3. The [release workflow](.github/workflows/release.yml) builds the firmware
-   and attaches `echopoint-<version>-metalio_eink4.bin` and `LICENSE` to the
-   release.
+2. Publish a GitHub release on `main` whose tag is exactly that version,
+   without a `v`, first as a pre-release. Every Latest release reaches both
+   devices through **Check for Updates**, so mark it Latest (`gh release edit
+   <version> --prerelease=false --latest`) only after the workflow has attached
+   the files and the build has been tested on both devices.
+3. The [release workflow](.github/workflows/release.yml) builds both devices
+   and attaches, per device, `echopoint-<version>-<device>.bin` and
+   `LICENSE-<device>`, and for the Plus also
+   `echopoint-<version>-metalio_eink4_plus-full.bin`.
 4. Attach the read-aloud voices by hand as `echopoint-voices-<version>.zip`.
    It holds one folder, `echopoint-voices-<version>`, with:
    - `voices/`: the six voice files that the firmware loads (names in
@@ -299,13 +339,9 @@ How a release is made:
 Check for Updates on the device only sees full releases, so a pre-release
 reaches only people who install it themselves.
 
-**Metalio E-Ink 4 Plus betas** are made from the `feat/metalio-eink4-plus`
-branch. The tag is `plus-<version>`, with the version from that branch's
-`platformio.ini`. Publish it as a pre-release with `--latest=false` (the
-release workflow refuses anything else) and `--target feat/metalio-eink4-plus`.
-The workflow attaches the firmware, the full image and `LICENSE`; attach the
-voices zip by hand. Afterwards check that `releases/latest` is still the E-Ink 4
-release, also after promoting or editing a beta.
+Up to `plus-2.2.0-echo.3` the Plus had its own beta line on the
+`feat/metalio-eink4-plus` branch, with `plus-<version>` pre-releases. The
+release workflow now refuses any tag that is not the `platformio.ini` version.
 
 ## License
 

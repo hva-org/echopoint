@@ -1,6 +1,7 @@
 > [!NOTE]
 > This is upstream CrossPoint's scope, kept unchanged. EchoPoint, a fork of CrossPoint, also ships
-> audiobook playback, read aloud and games for the Metalio E-Ink 4; see the [README](README.md).
+> audiobook playback, read aloud and games for the Metalio E-Ink 4 Plus and the Metalio E-Ink 4; see the
+> [README](README.md).
 
 # Project Vision & Scope: CrossPoint Reader
 
