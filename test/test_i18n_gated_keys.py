@@ -14,19 +14,22 @@ class GatedPrefixesTest(unittest.TestCase):
     def test_flag_present_keeps_keys(self):
         self.assertEqual(
             gated_prefixes_to_drop(
-                ["-DFOO=1", "-DCROSSPOINT_AUDIOBOOK=1", "-DCROSSPOINT_SD_LOG=1", "-DCROSSPOINT_TTS=1"]
+                ["-DFOO=1", "-DCROSSPOINT_AUDIOBOOK=1", "-DCROSSPOINT_GAMES=1", "-DCROSSPOINT_SD_LOG=1", "-DCROSSPOINT_TTS=1"]
             ),
             [],
         )
         self.assertNotIn("STR_AUDIOBOOK_", gated_prefixes_to_drop("-D CROSSPOINT_AUDIOBOOK"))
 
     def test_each_prefix_follows_its_own_flag(self):
-        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_AUDIOBOOK=1"), ["STR_SD_LOG_", "STR_TTS_"])
-        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_SD_LOG=1"), ["STR_AUDIOBOOK_", "STR_TTS_"])
-        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_TTS=1"), ["STR_AUDIOBOOK_", "STR_SD_LOG_"])
+        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_AUDIOBOOK=1"), ["STR_GAMES_", "STR_SD_LOG_", "STR_TTS_"])
+        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_SD_LOG=1"), ["STR_AUDIOBOOK_", "STR_GAMES_", "STR_TTS_"])
+        self.assertEqual(gated_prefixes_to_drop("-DCROSSPOINT_TTS=1"), ["STR_AUDIOBOOK_", "STR_GAMES_", "STR_SD_LOG_"])
+        self.assertEqual(
+            gated_prefixes_to_drop("-DCROSSPOINT_GAMES=1"), ["STR_AUDIOBOOK_", "STR_SD_LOG_", "STR_TTS_"]
+        )
 
     def test_flag_absent_or_off_drops_keys(self):
-        both = ["STR_AUDIOBOOK_", "STR_SD_LOG_", "STR_TTS_"]
+        both = ["STR_AUDIOBOOK_", "STR_GAMES_", "STR_SD_LOG_", "STR_TTS_"]
         self.assertEqual(gated_prefixes_to_drop(["-DFOO=1"]), both)
         self.assertIn("STR_AUDIOBOOK_", gated_prefixes_to_drop("-DCROSSPOINT_AUDIOBOOK=0"))
         self.assertIn("STR_AUDIOBOOK_", gated_prefixes_to_drop("-DCROSSPOINT_AUDIOBOOK_X=1"))
