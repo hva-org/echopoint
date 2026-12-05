@@ -28,8 +28,8 @@ the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
 
 CrossPoint focuses on reading and leaves other features to forks
 (see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
-focus, so EchoPoint adds them for the Metalio E-Ink 4 and keeps the rest of
-CrossPoint.
+focus, as are games, so EchoPoint adds them for the Metalio E-Ink 4 and keeps
+the rest of CrossPoint.
 
 EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
 The menus on the device still say "CrossPoint".
@@ -82,6 +82,8 @@ The menus on the device still say "CrossPoint".
   output.
 - **Power button**: set a short click or a double click to play or pause the
   open book, or reading aloud, from any screen.
+- **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
+  and saved when you leave them.
 
 Audio goes out as 16 kHz mono, which suits speech more than music.
 Which headphones work depends on the board's Bluetooth audio module.

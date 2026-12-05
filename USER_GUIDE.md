@@ -3,7 +3,7 @@
 Welcome to the **CrossPoint** firmware. This guide outlines the hardware controls, navigation, and reading features of the device.
 
 > [!NOTE]
-> EchoPoint uses this CrossPoint guide. Its additions are in [3.9 Audiobooks](#39-audiobooks-echopoint) and [3.10 Read Aloud](#310-read-aloud-echopoint). The device menus still say CrossPoint, and some sections describe other devices.
+> EchoPoint uses this CrossPoint guide. Its additions are in [3.9 Audiobooks](#39-audiobooks-echopoint), [3.10 Read Aloud](#310-read-aloud-echopoint) and [3.11 Games](#311-games-echopoint). The device menus still say CrossPoint, and some sections describe other devices.
 
 - [CrossPoint User Guide](#crosspoint-user-guide)
   - [1. Hardware Overview](#1-hardware-overview)
@@ -42,6 +42,7 @@ Welcome to the **CrossPoint** firmware. This guide outlines the hardware control
     - [3.8 Custom Fonts (SD Card)](#38-custom-fonts-sd-card)
     - [3.9 Audiobooks (EchoPoint)](#39-audiobooks-echopoint)
     - [3.10 Read Aloud (EchoPoint)](#310-read-aloud-echopoint)
+    - [3.11 Games (EchoPoint)](#311-games-echopoint)
   - [4. Reading Mode](#4-reading-mode)
     - [Page Turning](#page-turning)
     - [Chapter Navigation](#chapter-navigation)
@@ -681,6 +682,21 @@ Read aloud speaks EPUB books with text-to-speech that runs on the device ([vtts]
 - **Screen**: Each highlighted sentence is a quick screen update. While less than about 1.5 seconds of speech is ready (mostly at high speeds, with the M voice or with 1 CPU core), the highlight waits and moves once more is ready or with the next page. It can then stay on an earlier sentence or pass over one. On the Metalio E-Ink 4 Plus this keeps highlight repaints from interrupting the voice; on the E-Ink 4 it mostly delays the highlight. When reading pauses or stops after the highlight has moved on a page, that page gets one clean refresh (a short black flash), so no ghost image is left on screen.
 - **Audiobooks**: Read aloud and an audiobook never play together. Starting read aloud closes the audiobook, and playing an audiobook stops read aloud.
 - **Battery**: The device does not sleep on its own while reading aloud; after three hours without a button press or touch, reading pauses so it can.
+
+---
+
+### 3.11 Games (EchoPoint)
+
+EchoPoint for the Metalio E-Ink 4 has five puzzle and card games: Sudoku, Minesweeper, 2048, Solitaire and Nonogram. CrossPoint firmware does not have them.
+
+- **Opening a game**: Choose **Games** on the Home screen (with the **Cover Grid** theme, the game controller tab), then a game. The games are played by touch.
+- **Leaving and resuming**: The back button in the header, or a swipe right from the left edge, returns to the games list. Each game is saved when you leave it, go Home or the device sleeps, and continues where you left it next time. Saves are in `/.crosspoint/games/` on the SD card.
+- **New game**: **New** starts a new game and asks for the difficulty or size where the game has one. When a game ends, a message offers a new game; **Close** keeps the finished board on screen.
+- **Sudoku**: Tap a cell, then a digit. Tapping the digit the cell already holds clears it, as does **Erase**. With **Notes** on, digits are added to or removed from an empty cell's pencil marks. Given digits are bold, and a bar under a digit marks a clash in its row, column or box. Easy, Medium and Hard puzzles each have exactly one solution.
+- **Minesweeper**: Tap a cell to open it; the first cell you open is never a mine. Long-press a cell, or tap it with **Flag** on, to place or remove a flag. Tapping an opened number whose flags are all placed opens the cells around it. The header shows the mines left. The grid fills the screen in the orientation used when the game started.
+- **2048**: Swipe to slide the tiles; equal tiles merge. Darker tiles hold larger numbers. Reaching 2048 shows a message, and you can play on. Here a swipe from the left edge moves the tiles, so leave with the header's back button.
+- **Solitaire** (Klondike): Tap the stock (top left) to turn over cards; when it is empty, a tap turns the waste back into the stock. Tap a card, or the first card of a run, to pick it up (it turns gray), then tap the column or foundation to move it to. Tap a picked top card again to send it to its foundation. Spades and clubs are solid, hearts and diamonds outlined. **New** offers Draw 1 or Draw 3.
+- **Nonogram**: The numbers beside each row and above each column give the lengths of its runs of filled cells, in order. With **Fill** selected a tap fills a cell; with **Cross** selected it marks a cell as empty. Tap again to clear. Sizes are 5 x 5 and 10 x 10. Puzzles are usually solvable one line at a time, without guessing, and any filling that matches all the numbers counts as solved.
 
 ## 4. Reading Mode
 
