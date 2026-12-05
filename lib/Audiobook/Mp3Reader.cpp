@@ -118,6 +118,7 @@ bool Mp3Reader::open(CachedReader& cache) {
   } else if (available >= 36 + 18 && std::memcmp(p + 36, "VBRI", 4) == 0) {
     totalFrames_ = be32(p + 36 + 14);
     audioStart_ = framePos + first_.length;
+    hasVbri_ = true;
   }
 
   if (totalFrames_ > 0) {
@@ -134,6 +135,103 @@ uint64_t Mp3Reader::frameStartMs(const uint64_t frameIndex) const {
   return frameIndex * first_.samplesPerFrame * 1000 / first_.sampleRate;
 }
 
+#if CROSSPOINT_TTS
+uint32_t Mp3Reader::frameIndexStep() const {
+  const uint32_t perSecond = first_.sampleRate / first_.samplesPerFrame;
+  return perSecond > 0 ? perSecond : 1;
+}
+
+size_t Mp3Reader::frameIndexCapacity() const {
+  const uint64_t frames = durationMs_ * first_.sampleRate / 1000 / first_.samplesPerFrame + 1;
+  return static_cast<size_t>(frames / frameIndexStep() + 2);
+}
+
+void Mp3Reader::useFrameIndex(uint32_t* positions, const size_t capacity, bool (*cancelled)(void*), void* user,
+                              const uint64_t maxScanBytes) {
+  // Without a table the bitrate gives the position; positions are stored in 32 bits.
+  if ((!hasToc_ && !hasVbri_) || audioEnd_ > UINT32_MAX) return;
+  index_ = positions;
+  indexCapacity_ = capacity;
+  indexed_ = 0;
+  scanPos_ = audioStart_;
+  scanFrame_ = 0;
+  scan_ = Scan::Open;
+  maxScanBytes_ = maxScanBytes;
+  cancelled_ = cancelled;
+  cancelUser_ = user;
+}
+
+// Reads frame headers on from where the last scan stopped until entry `entry` is known.
+bool Mp3Reader::indexEntry(const size_t entry, uint64_t& pos) {
+  if (entry >= indexCapacity_) return false;
+  const uint32_t step = frameIndexStep();
+  while (indexed_ <= entry) {
+    if (scan_ != Scan::Open) return false;
+    // Checked once per entry: a scan of a long file takes seconds.
+    if (scanFrame_ % step == 0 && cancelled_ && cancelled_(cancelUser_)) return false;
+    Mp3FrameHeader header;
+    const int found = locateFrame(scanPos_, scanFrame_, header);
+    if (found <= 0) {
+      scan_ = found == 0 ? Scan::Ended : Scan::Lost;
+      return false;
+    }
+    indexFrame(header.length);  // never full here: indexed_ <= entry < indexCapacity_
+  }
+  pos = index_[entry];
+  return true;
+}
+
+bool Mp3Reader::atScan() const {
+  return index_ && scan_ == Scan::Open && position_ == scanPos_ && frameIndex_ == scanFrame_;
+}
+
+bool Mp3Reader::indexFrame(const uint16_t length) {
+  if (scanFrame_ % frameIndexStep() == 0) {
+    if (indexed_ >= indexCapacity_) return false;
+    index_[indexed_++] = static_cast<uint32_t>(scanPos_);
+  }
+  scanPos_ += length;
+  ++scanFrame_;
+  return true;
+}
+
+bool Mp3Reader::seekIndexed(const uint64_t ms, uint64_t& actualMs) {
+  const uint64_t frame = ms * first_.sampleRate / 1000 / first_.samplesPerFrame;  // the frame that holds `ms`
+  const uint32_t step = frameIndexStep();
+  const size_t entry = static_cast<size_t>(frame / step);
+  // Far past what was read, the table: reading tens of MB of headers would take minutes.
+  if (entry >= indexed_ && scan_ == Scan::Open && durationMs_ > 0) {
+    const uint64_t scannedMs = frameStartMs(scanFrame_);
+    if (ms > scannedMs && (ms - scannedMs) * (audioEnd_ - audioStart_) / durationMs_ > maxScanBytes_) return false;
+  }
+  uint64_t pos = 0;
+  if (!indexEntry(entry, pos)) {
+    if (scan_ != Scan::Ended) return false;  // the table
+    // The audio ends before `ms`.
+    position_ = audioEnd_;
+    frameIndex_ = scanFrame_;
+    actualMs = frameStartMs(scanFrame_);
+    return true;
+  }
+  position_ = pos;
+  frameIndex_ = static_cast<uint64_t>(entry) * step;
+  // On to the frame that holds `ms`, carrying the index reading along, so playing on extends it.
+  while (frameIndex_ < frame) {
+    const bool extendsIndex = atScan();
+    Mp3FrameHeader header;
+    if (locateFrame(position_, frameIndex_, header) <= 0) break;
+    if (extendsIndex) {
+      scanPos_ = position_;
+      indexFrame(header.length);
+    }
+    position_ += header.length;
+    ++frameIndex_;
+  }
+  actualMs = frameStartMs(frameIndex_);
+  return true;
+}
+#endif
+
 bool Mp3Reader::seekMs(const uint64_t ms, uint64_t& actualMs) {
   if (!cache_) return false;
   if (ms >= durationMs_) {
@@ -141,6 +239,9 @@ bool Mp3Reader::seekMs(const uint64_t ms, uint64_t& actualMs) {
     actualMs = durationMs_;
     return true;
   }
+#if CROSSPOINT_TTS
+  if (index_ && seekIndexed(ms, actualMs)) return true;
+#endif
 
   const uint64_t audioBytes = audioEnd_ - audioStart_;
   uint64_t target = 0;
@@ -170,29 +271,45 @@ bool Mp3Reader::seekMs(const uint64_t ms, uint64_t& actualMs) {
   return true;
 }
 
-int Mp3Reader::nextPacket(uint8_t* dst, const size_t capacity, uint64_t& startMs) {
-  if (!cache_ || position_ >= audioEnd_) return 0;
-  Mp3FrameHeader header;
-  if (!frameAt(position_, header) || header.sampleRate != first_.sampleRate) {
+int Mp3Reader::locateFrame(uint64_t& pos, const uint64_t frameIndex, Mp3FrameHeader& header) {
+  if (pos >= audioEnd_) return 0;
+  if (!frameAt(pos, header) || header.sampleRate != first_.sampleRate) {
     // Merged audiobooks can carry a tag (often cover art) between tracks.
-    position_ = skipId3(position_);
-    if (position_ >= audioEnd_) return 0;
+    pos = skipId3(pos);
+    if (pos >= audioEnd_) return 0;
     uint64_t found = 0;
-    if (!frameAt(position_, header) || header.sampleRate != first_.sampleRate) {
-      if (!findFrame(position_ + 1, position_ + SYNC_SEARCH_BYTES, found, header)) {
+    if (!frameAt(pos, header) || header.sampleRate != first_.sampleRate) {
+      if (!findFrame(pos + 1, pos + SYNC_SEARCH_BYTES, found, header)) {
         // Trailing junk ends the track; lost sync with audio left is an error.
         // Past the header's frame count the rest is taken as junk. That count
         // is only a hint: after a seek frameIndex_ is estimated, and merged
         // files keep their first part's count.
-        const bool pastCount = totalFrames_ > 0 && frameIndex_ >= totalFrames_;
-        return pastCount || audioEnd_ - position_ <= SYNC_SEARCH_BYTES ? 0 : -1;
+        const bool pastCount = totalFrames_ > 0 && frameIndex >= totalFrames_;
+        return pastCount || audioEnd_ - pos <= SYNC_SEARCH_BYTES ? 0 : -1;
       }
-      position_ = found;
+      pos = found;
     }
   }
-  if (position_ + header.length > audioEnd_) return 0;
+  return pos + header.length > audioEnd_ ? 0 : 1;
+}
+
+int Mp3Reader::nextPacket(uint8_t* dst, const size_t capacity, uint64_t& startMs) {
+  if (!cache_) return 0;
+#if CROSSPOINT_TTS
+  // Playing on from where the index reading stopped: the same frames, so they extend it.
+  const bool extendsIndex = atScan();
+#endif
+  Mp3FrameHeader header;
+  const int located = locateFrame(position_, frameIndex_, header);
+  if (located <= 0) return located;
   if (header.length > capacity) return -1;
   if (!cache_->readAt(position_, dst, header.length)) return -1;
+#if CROSSPOINT_TTS
+  if (extendsIndex) {
+    scanPos_ = position_;  // past any tag or junk the frame search skipped, as a scan would be
+    indexFrame(header.length);
+  }
+#endif
   startMs = frameStartMs(frameIndex_);
   position_ += header.length;
   frameIndex_++;

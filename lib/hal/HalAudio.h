@@ -15,9 +15,15 @@
 //   book; renewSpeakerMode() does that without blocking.
 // - Headset commands follow a firmware that drives this module: no mode
 //   command it does not need, and no step waits for a reply it may not send.
-// - The I2S channels are created fresh for every stream, while the module
+// - The I2S channel is created fresh for every stream, while the module
 //   already clocks in its mode. A channel kept across a mode change stayed
-//   silent until a restart.
+//   silent until a restart. Only the transmit half is created: nothing reads
+//   the module's receive line, and a microphone owner would need its own.
+// - The channel's DMA buffers need internal RAM. A session that holds the
+//   channel keeps them between streams (holdChannel()), so page builds during
+//   a pause cannot take them. Each stream still deletes and re-creates the
+//   channel in one step, which could fail only if another task took the
+//   freed memory in between.
 // - Before a stream starts, a short write of silence checks that the module
 //   clocks the bus; if not, wakeOutput() tries the commands that may restart
 //   it, checking after each one.
@@ -134,10 +140,19 @@ class HalAudio {
   const char* connectedAddress() const { return connected_.address; }
   const char* connectedName() const { return connected_.name; }
 
-  // Creates the I2S channels and starts them. The amplifier is enabled only
+  // Creates the I2S channel now and keeps it, with its DMA buffers, until
+  // releaseChannel(): streams and clock checks still get a fresh channel, made
+  // in the same step as the old one is deleted. False when it cannot be
+  // created (not enough DMA-capable RAM). Requires begin(). One holder at a
+  // time: read aloud.
+  bool holdChannel();
+  // Deletes a held channel, unless a stream still uses it (stopStream() does then).
+  void releaseChannel();
+
+  // Creates the I2S channel and starts it. The amplifier is enabled only
   // for speaker output in speaker mode.
   bool startStream();
-  // Stops and deletes the I2S channels.
+  // Stops the I2S channel, and deletes it unless it is held.
   void stopStream();
   // Writes 16 kHz mono samples at `volume` (0-100), blocking until the DMA
   // takes them. Returns the count written; less on a 100 ms clock timeout.
@@ -179,7 +194,11 @@ class HalAudio {
 
   bool openBus();
   bool openI2s();
+  // Deleted at once and created again: the fresh channel a stream or a check needs.
+  bool renewI2s();
+  // The end of a stream or a check: a held channel is only stopped, any other deleted.
   void closeI2s();
+  void deleteI2s();
   bool probeClock();
   void pollWake(uint32_t now);
   void forgetClock() { clockConfirmed_ = false; }
@@ -201,6 +220,7 @@ class HalAudio {
   uint32_t linkSinceMs_ = 0;
 
   bool open_ = false;
+  bool channelHeld_ = false;
 
   // What the driver knows of the module, which keeps its state while powered.
   ModuleMode moduleMode_ = ModuleMode::Unknown;

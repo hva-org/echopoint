@@ -51,6 +51,7 @@ foreach(test_name Mp3ReaderTest Mp4ReaderTest)
   )
   target_compile_definitions(${test_name} PRIVATE
     AUDIOBOOK_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+    CROSSPOINT_TTS=1
   )
   target_link_libraries(${test_name} PRIVATE
     crosspoint_test_common
@@ -93,6 +94,35 @@ target_link_libraries(DecodeChainTest PRIVATE
   m
 )
 gtest_discover_tests(DecodeChainTest)
+
+add_executable(EntrySourceTest
+  EntrySourceTest.cpp
+  ${AUDIOBOOK_READER_SOURCES}
+  ${REPO_ROOT}/lib/Audiobook/AudioDecoder.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/ClipWalker.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/MediaOverlay.cpp
+  ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+)
+target_include_directories(EntrySourceTest PRIVATE
+  ${REPO_ROOT}/test/fs_helpers/stubs
+  ${REPO_ROOT}/lib/Audiobook
+  ${REPO_ROOT}/lib/MediaOverlay
+  ${REPO_ROOT}/lib/FsHelpers
+  ${REPO_ROOT}/lib/Memory
+  ${REPO_ROOT}/lib/Utf8
+)
+target_compile_definitions(EntrySourceTest PRIVATE
+  AUDIOBOOK_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures"
+  CROSSPOINT_TTS=1
+)
+target_link_libraries(EntrySourceTest PRIVATE
+  crosspoint_test_common
+  decoders_host
+  GTest::gtest_main
+  m
+)
+gtest_discover_tests(EntrySourceTest)
 
 add_executable(BookModelTest BookModelTest.cpp ${REPO_ROOT}/lib/Audiobook/BookModel.cpp)
 target_include_directories(BookModelTest PRIVATE ${REPO_ROOT}/lib/Audiobook)

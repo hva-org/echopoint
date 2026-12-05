@@ -251,6 +251,15 @@ class EpubReaderActivity final : public ReaderActivity {
   bool pendingReadAloudStart = false;
   // The highlight or the view moved under the toolbar: its stored page is out of date.
   bool overlaySpeechMoved = false;
+  // The step of a start or resume drawn over the page (under the render lock; a paint clears it,
+  // so the next tick draws it again), the step seen last and since when.
+  readaloud::ReadAloudService::Step readAloudStepShown = readaloud::ReadAloudService::Step::None;
+  readaloud::ReadAloudService::Step readAloudStepSeen = readaloud::ReadAloudService::Step::None;
+  unsigned long readAloudStepSinceMs = 0;
+  // A start shows its steps at once; a resume only once one takes this long.
+  uint32_t readAloudStepDelayMs = 0;
+  // The pause for an output that did not come up has been reported.
+  bool readAloudOutputFailureShown = false;
   // The play row's label the toolbar's More panel drew last (render writes, loop compares): the
   // panel is drawn again when reading changes under it.
   mutable std::atomic<StrId> morePlayShown{StrId::STR_TTS_START};
@@ -273,6 +282,7 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
+  void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);
   void beginReadAloud(bool mayImport, bool stacked);

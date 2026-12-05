@@ -8,6 +8,7 @@
 #include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
+#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <PcmPipeline.h>
@@ -28,6 +29,7 @@
 #include "CrossPointSettings.h"
 #include "audio/AudioOutput.h"
 #include "audio/AudiobookService.h"
+#include "audio/ReadAloudSessionConfig.h"
 #include "util/TaskWatchdog.h"
 
 namespace readaloud {
@@ -92,9 +94,6 @@ constexpr size_t SLOT_COUNT = 8;
 constexpr size_t SLOT_BYTES = 1700;
 // Utterance text is cut at this many bytes, on a code point boundary.
 constexpr size_t SLOT_TEXT_BYTES = SLOT_BYTES - 16;
-constexpr size_t SAMPLES_PER_MESSAGE = 512;
-// About 6 s of 16 kHz audio plus message headers.
-constexpr size_t MESSAGE_BYTES = 200 * 1024;
 constexpr size_t PREBUFFER_SAMPLES = HalAudio::SAMPLE_RATE;  // 1 s
 // The audio buffer measured in the DMA ring: a gap longer than this is heard.
 constexpr int64_t UNDERRUN_GAP_US = 100 * 1000;
@@ -106,9 +105,6 @@ constexpr size_t ARENA_RESERVE_M = 1700 * 1024;
 constexpr size_t MODEL_M_THRESHOLD = 2 * 1024 * 1024;
 
 // --- memory gates ---
-constexpr size_t MIN_INTERNAL_FREE = 48 * 1024;
-constexpr size_t MIN_INTERNAL_LARGEST = 16 * 1024;
-constexpr size_t PSRAM_MARGIN = 256 * 1024;
 constexpr size_t FAST_SCRATCH_BYTES = 40 * 1024;
 // Output staging (vtts.h) was upstream's v0.7 work-around for wrong two-core sums on the S3. The
 // cause was the loopnez kernel loop; v0.13 kernels use branch loops and upstream dropped staging
@@ -118,12 +114,8 @@ constexpr bool USE_OUT_STAGE = false;
 
 // --- tasks and timing ---
 constexpr uint32_t SYNTH_STACK = 20 * 1024;  // in PSRAM: it must not write flash or NVS
-constexpr uint32_t OUT_STACK = 6144;         // as the audiobook reader task; halAudio.write runs here
 constexpr uint8_t MAX_SILENT_FAILURES = 3;
 constexpr UBaseType_t SYNTH_PRIORITY = 5;
-constexpr UBaseType_t OUT_PRIORITY = 6;
-constexpr BaseType_t AUDIO_CORE = 0;
-constexpr TickType_t WAIT_TICKS = pdMS_TO_TICKS(50);
 constexpr uint32_t DRAIN_STOP_MS = 2000;
 constexpr uint32_t STOP_WAIT_MS = 3000;
 constexpr uint32_t PAUSE_WAIT_MS = 500;
@@ -214,8 +206,9 @@ struct ReadAloudService::Engine {
   vtts_lex lex;
   vtts_text_opts options;
   vtts_text_ws* workspace;
-  uint8_t receive[sizeof(MessageHeader) + SAMPLES_PER_MESSAGE * sizeof(int16_t)];  // output task
 };
+
+size_t ReadAloudService::receiveBytes() { return sizeof(MessageHeader) + SAMPLES_PER_MESSAGE * sizeof(int16_t); }
 
 // What the synthesis task tracks for one utterance, for the log and for aborting.
 struct ReadAloudService::UtteranceRun {
@@ -375,14 +368,18 @@ bool ReadAloudService::allocateSession() {
 
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
-  const size_t psramNeeded = modelBytes_ + arenaReserve_ + MESSAGE_BYTES + sizeof(vtts_text_ws) + runtimeBytes_ +
-                             SLOT_COUNT * SLOT_BYTES + sizeof(Engine) + SYNTH_STACK;
+  const size_t psramNeeded = modelBytes_ + arenaReserve_ + MESSAGE_BYTES + receiveBytes() + sizeof(vtts_text_ws) +
+                             runtimeBytes_ + SLOT_COUNT * SLOT_BYTES + sizeof(Engine) + SYNTH_STACK;
   LOG_INF("TTS", "Memory before: PSRAM free %u largest %u need %u; internal free %u largest %u",
           static_cast<unsigned>(psram.freeBytes), static_cast<unsigned>(psram.largestBlockBytes),
           static_cast<unsigned>(psramNeeded), static_cast<unsigned>(internal.freeBytes),
           static_cast<unsigned>(internal.largestBlockBytes));
+  const auto dma = HalMemory::getDmaHeap();
+  LOG_INF("TTS", "DMA RAM with the audio channel held: free %u largest %u", static_cast<unsigned>(dma.freeBytes),
+          static_cast<unsigned>(dma.largestBlockBytes));
   if (psram.largestBlockBytes < std::max(modelBytes_, arenaReserve_) || psram.freeBytes < psramNeeded + PSRAM_MARGIN ||
-      internal.freeBytes < MIN_INTERNAL_FREE || internal.largestBlockBytes < MIN_INTERNAL_LARGEST) {
+      internal.freeBytes < MIN_INTERNAL_FREE || internal.largestBlockBytes < MIN_INTERNAL_LARGEST ||
+      dma.freeBytes < MIN_DMA_FREE || dma.largestBlockBytes < MIN_DMA_LARGEST) {
     LOG_ERR("TTS", "Not enough memory for this voice");
     return false;
   }
@@ -395,6 +392,7 @@ bool ReadAloudService::allocateSession() {
   }
   arena_ = allocatePsram(arenaReserve_);
   messageStorage_ = allocatePsram(MESSAGE_BYTES + 1);  // the buffer API needs one spare byte
+  receive_ = allocatePsram(receiveBytes());
   engine_ = reinterpret_cast<Engine*>(allocatePsram(sizeof(Engine)));
   slots_ = reinterpret_cast<Slot*>(allocatePsram(SLOT_COUNT * SLOT_BYTES));
   runtime_ = allocatePsram(runtimeBytes_);
@@ -402,7 +400,7 @@ bool ReadAloudService::allocateSession() {
   if (slots_) memset(slots_, 0, SLOT_COUNT * SLOT_BYTES);
   if (engine_) engine_->workspace = reinterpret_cast<vtts_text_ws*>(allocatePsram(sizeof(vtts_text_ws)));
   slotMutex_ = xSemaphoreCreateMutex();
-  if (!model_ || !arena_ || !messageStorage_ || !engine_ || !slots_ || !runtime_ || !engine_->workspace ||
+  if (!model_ || !arena_ || !messageStorage_ || !receive_ || !engine_ || !slots_ || !runtime_ || !engine_->workspace ||
       !slotMutex_) {
     LOG_ERR("TTS", "OOM: session buffers");
     return false;
@@ -430,18 +428,37 @@ void ReadAloudService::freeSession() {
   if (runtime_) heap_caps_free(runtime_);
   if (slots_) heap_caps_free(slots_);
   if (engine_) heap_caps_free(engine_);
+  if (receive_) heap_caps_free(receive_);
   if (messageStorage_) heap_caps_free(messageStorage_);
   if (arena_) heap_caps_free(arena_);
   if (model_) heap_caps_free(model_);
   runtime_ = nullptr;
   slots_ = nullptr;
   engine_ = nullptr;
+  receive_ = nullptr;
   messageStorage_ = nullptr;
   arena_ = nullptr;
   model_ = nullptr;
-  modelFile_.close();
+  // A narration session never opens the model file, and close() asserts on a file never opened.
+  if (modelFile_) modelFile_.close();
   if (loadBuffer_) heap_caps_free(loadBuffer_);
   loadBuffer_ = nullptr;
+  halAudio.releaseChannel();  // also after a failed start; the session's tasks have stopped
+}
+
+Error ReadAloudService::openOutput() {
+  if (!audiobook::ensureOutput()) {
+    LOG_ERR("TTS", "Audio output did not open");
+    return Error::OutputFailed;
+  }
+  // Before the session's own buffers: the channel's DMA buffers need internal RAM that those take.
+  if (!halAudio.holdChannel()) {
+    LOG_ERR("TTS", "No memory for the audio channel");
+    return Error::OutputNoMemory;
+  }
+  // The speaker played when its commands went out again for each session.
+  halAudio.renewSpeakerMode();
+  return Error::None;
 }
 
 Error ReadAloudService::start(const Config& requested) {
@@ -464,6 +481,7 @@ Error ReadAloudService::start(const Config& requested) {
 
   // The two never play together.
   AUDIOBOOK.close();
+  mode_ = Mode::Tts;
 
   const VoiceInfo& voice = VOICES[static_cast<uint8_t>(config.voice)];
   if (!Storage.openFileForRead("TTS", voice.file, modelFile_)) return Error::VoiceFileMissing;
@@ -476,8 +494,19 @@ Error ReadAloudService::start(const Config& requested) {
   config_ = config;
   batteryAtStart_ = static_cast<uint8_t>(powerManager.getBatteryPercentage());
 
-  loadBuffer_ = allocateInternal(LOAD_IO_BYTES);  // SD reads go through internal RAM; freed after loading
-  if (!allocateSession() || !loadBuffer_) {
+  const Error output = openOutput();
+  if (output != Error::None) {
+    freeSession();
+    return output;
+  }
+  if (!allocateSession()) {
+    freeSession();
+    return Error::NotEnoughMemory;
+  }
+  // After the memory check, which it would count against. SD reads go through internal RAM; freed
+  // after loading.
+  loadBuffer_ = allocateInternal(LOAD_IO_BYTES);
+  if (!loadBuffer_) {
     freeSession();
     return Error::NotEnoughMemory;
   }
@@ -487,17 +516,25 @@ Error ReadAloudService::start(const Config& requested) {
     freeSession();
     return Error::LexiconImportFailed;
   }
-  if (!audiobook::ensureOutput()) {
-    LOG_ERR("TTS", "Audio output did not open");
-    freeSession();
-    return Error::OutputFailed;
-  }
-  // The speaker played when its commands went out again for each session.
-  halAudio.renewSpeakerMode();
 
   const float label = audiobook::playbackSpeed(config.speedIndex);
   speedPlan(config.method, effectiveSpeed(label), voice.calibration, lengthScale_, pipelineSpeed_);
   gain_ = gainFromDb(voice.gainDb);
+  resetSessionCounters();
+  loadStartedMs_ = sessionStartedMs_;
+  state_ = State::Loading;
+  revision_++;
+  LOG_INF("TTS",
+          "Start: voice %u (%s) method %u speed %.2f (%.3f) cores %u, length scale %.3f, pipeline speed %.3f, "
+          "battery %u%%",
+          static_cast<unsigned>(config.voice), voice.file, static_cast<unsigned>(config.method), label,
+          effectiveSpeed(label), static_cast<unsigned>(config.cores), lengthScale_, pipelineSpeed_,
+          static_cast<unsigned>(batteryAtStart_));
+  return Error::None;
+}
+
+// Before the tasks of a new session start.
+void ReadAloudService::resetSessionCounters() {
   quit_ = false;
   userPaused_ = false;
   streamOn_ = false;
@@ -525,18 +562,10 @@ Error ReadAloudService::start(const Config& requested) {
   slotTaken_ = -1;
   endsAtStreamOff_ = 0;
   waiting_ = false;
+  outputUp_ = false;
+  awaitingAudio_ = true;
   drainedSinceMs_ = 0;
   sessionStartedMs_ = millis();
-  loadStartedMs_ = sessionStartedMs_;
-  state_ = State::Loading;
-  revision_++;
-  LOG_INF("TTS",
-          "Start: voice %u (%s) method %u speed %.2f (%.3f) cores %u, length scale %.3f, pipeline speed %.3f, "
-          "battery %u%%",
-          static_cast<unsigned>(config.voice), voice.file, static_cast<unsigned>(config.method), label,
-          effectiveSpeed(label), static_cast<unsigned>(config.cores), lengthScale_, pipelineSpeed_,
-          static_cast<unsigned>(batteryAtStart_));
-  return Error::None;
 }
 
 void ReadAloudService::loadStep() {
@@ -651,7 +680,8 @@ void ReadAloudService::finishLoading() {
 bool ReadAloudService::startTasks() {
   synthAlive_ = true;
   outAlive_ = true;
-  if (xTaskCreatePinnedToCore(outputEntry, "tts_out", OUT_STACK, this, OUT_PRIORITY, &outTask_, AUDIO_CORE) != pdPASS) {
+  if (xTaskCreatePinnedToCoreWithCaps(outputEntry, "tts_out", OUT_STACK, this, OUT_PRIORITY, &outTask_, AUDIO_CORE,
+                                      MALLOC_CAP_SPIRAM) != pdPASS) {
     outAlive_ = false;
     synthAlive_ = false;
   } else if (xTaskCreatePinnedToCoreWithCaps(synthEntry, "tts_syn", SYNTH_STACK, this, SYNTH_PRIORITY, &synthTask_,
@@ -669,8 +699,9 @@ bool ReadAloudService::joinTasks() {
   // No notify: the synth task may have deleted itself already, and it wakes every WAIT_TICKS.
   quit_ = true;
   const unsigned long start = millis();
-  while ((synthAlive_ || outAlive_) && millis() - start < STOP_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(10));
-  if (synthAlive_ || outAlive_) {
+  const auto alive = [this] { return synthAlive_.load() || outAlive_.load() || narrReaderAlive_.load(); };
+  while (alive() && millis() - start < STOP_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(10));
+  if (alive()) {
     LOG_ERR("TTS", "A task did not stop; keeping its buffers");
     tasksStuck_ = true;
     return false;
@@ -678,6 +709,7 @@ bool ReadAloudService::joinTasks() {
   tasksStuck_ = false;
   synthTask_ = nullptr;
   outTask_ = nullptr;
+  narrReaderTask_ = nullptr;
   return true;
 }
 
@@ -698,16 +730,25 @@ void ReadAloudService::stop() {
 }
 
 void ReadAloudService::releaseEngine() {
-  vtts_set_fast_scratch(nullptr, 0);
-  vtts_set_out_stage(nullptr, 0);
-  if (parOk_) vtts_par_deinit();
-  parOk_ = false;
-  vtts_runtime_bind(nullptr, 0);
+  if (mode_ == Mode::Narration) {
+    freeNarration();
+  } else {
+    vtts_set_fast_scratch(nullptr, 0);
+    vtts_set_out_stage(nullptr, 0);
+    if (parOk_) vtts_par_deinit();
+    parOk_ = false;
+    vtts_runtime_bind(nullptr, 0);
+  }
   freeSession();
   playing_ = UINT64_MAX;
+  mode_ = Mode::Tts;
 }
 
 void ReadAloudService::logSessionEnd() {
+  if (mode_ == Mode::Narration) {
+    logNarrationEnd();
+    return;
+  }
   LOG_INF("TTS",
           "Stop: %lu s, %u utterances, engine %u ms, synth %u ms, underruns %u, stack free min synth %u out %u B, "
           "battery %u%% (start %u%%)",
@@ -736,6 +777,7 @@ void ReadAloudService::resume() {
   stalledMs_ = 0;
   if (lastError() == Error::OutputFailed) lastError_ = static_cast<uint8_t>(Error::None);
   halAudio.resetWake();  // a failed check may run again
+  awaitingAudio_ = true;
   revision_++;
 }
 
@@ -745,6 +787,32 @@ void ReadAloudService::toggle() {
   } else {
     pause();
   }
+}
+
+ReadAloudService::Step ReadAloudService::step() const {
+  if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_) return Step::None;
+  if (!outputUp_.load() || waiting_) {
+    return halAudio.output() == HalAudio::Output::Headphones ? Step::Headphones : Step::Speaker;
+  }
+  if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
+  // The model loads once; later the voice waits only for its next sentence.
+  return state_.load() == State::Loading ? Step::Voice : Step::None;
+}
+
+const char* ReadAloudService::stepText(const Step step) {
+  switch (step) {
+    case Step::None:
+      return "";
+    case Step::Speaker:
+      return tr(STR_TTS_STEP_SPEAKER);
+    case Step::Headphones:
+      return tr(STR_AUDIOBOOK_CONNECTING_HEADPHONES);
+    case Step::Voice:
+      return tr(STR_TTS_LOADING);
+    case Step::Narration:
+      return tr(STR_TTS_STEP_NARRATION);
+  }
+  return "";
 }
 
 void ReadAloudService::setReaderOpen(const bool open) {
@@ -766,6 +834,8 @@ Playing ReadAloudService::playing() const {
 bool ReadAloudService::isSynthesizingOrPlaying() const {
   const State s = state_.load();
   if (s == State::Idle) return false;
+  // Paused before the output came up: nothing runs until the user resumes.
+  if (isPaused() && !outputUp_.load()) return false;
   if (s == State::Loading) return true;
   return streamOn_.load() || (synthWorking_.load() && !synthBlocked_.load()) || (waiting_ && !isPaused());
 }
@@ -779,7 +849,7 @@ bool ReadAloudService::speechBufferBelow(const uint32_t ms) const {
 // Queue
 
 bool ReadAloudService::enqueue(const SpeechItem& utterance) {
-  if (state_.load() == State::Idle || !slotMutex_) return false;
+  if (state_.load() == State::Idle || !slotMutex_ || mode_ == Mode::Narration) return false;
   const char* text = utterance.text ? utterance.text : "";
   bool queued = false;
   const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
@@ -808,6 +878,7 @@ bool ReadAloudService::enqueue(const SpeechItem& utterance) {
 }
 
 uint32_t ReadAloudService::flush() {
+  if (mode_ == Mode::Narration) return narrate(nullptr, 0);
   if (!slotMutex_) return generation_.load();
   const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
   xSemaphoreTake(mutex, portMAX_DELAY);
@@ -871,15 +942,21 @@ void ReadAloudService::tick() {
   if (s == State::Idle) {
     // A task that did not stop in time has gone since: free what it was using. No blocking join
     // here, so a task that never exits cannot stall every loop.
-    if (tasksStuck_ && !synthAlive_.load() && !outAlive_.load()) {
+    if (tasksStuck_ && !synthAlive_.load() && !outAlive_.load() && !narrReaderAlive_.load()) {
       tasksStuck_ = false;
       synthTask_ = nullptr;
       outTask_ = nullptr;
+      narrReaderTask_ = nullptr;
       releaseEngine();
     }
     return;
   }
   if (s == State::Loading) {
+    // The output comes up before the voice loads.
+    if (!outputUp_.load()) {
+      tickOutput();
+      return;
+    }
     loadStep();
     return;
   }
@@ -925,7 +1002,8 @@ void ReadAloudService::tickOutput() {
   }
 
   drainedSinceMs_ = 0;
-  if (pending_.load() <= 0 && bufferedSamples_.load() <= 0) {
+  // A session brings its output up first, before anything is queued.
+  if (outputUp_.load() && pending_.load() <= 0 && bufferedSamples_.load() <= 0) {
     if (waiting_) halAudio.cancelWake();
     waiting_ = false;
     return;
@@ -934,6 +1012,7 @@ void ReadAloudService::tickOutput() {
   const bool headphones = halAudio.output() == HalAudio::Output::Headphones;
   if (!audiobook::outputReady()) {
     if (!waiting_) {
+      awaitingAudio_ = true;  // the reader says what it waits for, also after the output dropped
       halAudio.resetWake();
       // Retry the saved headphones after a timeout or a lost link.
       if (headphones && !halAudio.headsetConnected() && !halAudio.isBusy() &&
@@ -965,7 +1044,13 @@ void ReadAloudService::tickOutput() {
     }
     return;
   }
+  if (waiting_) revision_++;  // the step shown moves on
   waiting_ = false;
+  if (!outputUp_.exchange(true)) {
+    LOG_INF("TTS", "Output up after %lu ms", static_cast<unsigned long>(now - sessionStartedMs_));
+    revision_++;
+    if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
+  }
 
   // Start with about a second buffered, or when the first utterance is complete, or when nothing
   // more is coming.
@@ -982,6 +1067,7 @@ void ReadAloudService::tickOutput() {
   }
   stalledMs_ = 0;
   streamOn_ = true;
+  awaitingAudio_ = false;
   revision_++;
 }
 
@@ -1268,7 +1354,7 @@ void ReadAloudService::runSelfTest() {
 }
 
 void ReadAloudService::selfTestRequest() {
-  if (state_.load() != State::Active) {
+  if (state_.load() != State::Active || mode_ == Mode::Narration) {
     LOG_INF("TTS", "Selftest: start read-aloud first");
     return;
   }
@@ -1322,7 +1408,7 @@ void ReadAloudService::outputEntry(void* self) { static_cast<ReadAloudService*>(
 
 // Never logs: its stack is small. It only updates counters.
 void ReadAloudService::outputLoop() {
-  uint8_t* const receive = engine_->receive;
+  uint8_t* const receive = receive_;
   MessageHeader header{};
   bool havePending = false;
   size_t offset = 0;  // samples of the pending Pcm message already written
@@ -1330,7 +1416,7 @@ void ReadAloudService::outputLoop() {
   while (!quit_.load()) {
     if (!havePending) {
       outBusy_ = false;
-      const size_t n = xMessageBufferReceive(messages_, receive, sizeof(Engine::receive), WAIT_TICKS);
+      const size_t n = xMessageBufferReceive(messages_, receive, receiveBytes(), WAIT_TICKS);
       if (n < sizeof(MessageHeader)) continue;
       memcpy(&header, receive, sizeof(header));
       havePending = true;
@@ -1391,7 +1477,7 @@ void ReadAloudService::outputLoop() {
   outBusy_ = false;
   outStackFree_ = uxTaskGetStackHighWaterMark(nullptr);
   outAlive_ = false;
-  vTaskDelete(nullptr);
+  vTaskDeleteWithCaps(nullptr);
 }
 
 }  // namespace readaloud

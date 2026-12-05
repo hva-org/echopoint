@@ -89,6 +89,8 @@ constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
 // render runs below the synthesis worker and only shares memory bandwidth, so there the wait mostly
 // delays the highlight.
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
+// A resume says what it waits for only when that takes this long: each popup is a screen refresh.
+constexpr uint32_t RESUME_STEP_DELAY_MS = 1000;
 #endif
 
 #if CROSSPOINT_TTS
@@ -1772,6 +1774,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     return;
   }
 #if CROSSPOINT_TTS
+  readAloudStepShown = readaloud::ReadAloudService::Step::None;  // this paint covers it
   if (readAloudPopup.isActive()) {
     renderer.clearScreen();
     readAloudPopup.processRender(renderer, mappedInput);
@@ -2849,6 +2852,7 @@ void EpubReaderActivity::beginReadAloud(const bool mayImport, const bool stacked
   // The speech turns the pages.
   automaticPageTurnActive = false;
   autoTurnOption = 0;
+  readAloudStepDelayMs = 0;  // a start shows each step
 }
 
 void EpubReaderActivity::startReadAloud() {
@@ -2906,6 +2910,7 @@ void EpubReaderActivity::restartReadAloud() {
       readAloud.addHighlightRepaints(repaints);
       if (!wasFollowing) readAloud.stopFollowing();
       if (wasPaused) READ_ALOUD.pause();
+      readAloudStepDelayMs = 0;  // a restart shows each step, as a start does
     } else if (repaints > 0) {
       oweReadAloudClean();  // reading ended on a page that took fast repaints
     }
@@ -2963,9 +2968,14 @@ void EpubReaderActivity::goToReadingPosition() {
 
 void EpubReaderActivity::openReadAloudSettings() {
   const readaloud::ReadAloudSettings before = SETTINGS.readAloud;
+  readaloud::NarrationInfo narration;
+  if (epub) {
+    RenderLock lock;  // the first look reads the package document from the card
+    narration = readAloud.narrationInfo(*epub);
+  }
   // The reading goes on under the settings. The result does not open the menu again: it stops,
   // restarts at the sentence being read now, or checks a newly chosen voice.
-  startActivityForResult(std::make_unique<ReadAloudSettingsActivity>(renderer, mappedInput),
+  startActivityForResult(std::make_unique<ReadAloudSettingsActivity>(renderer, mappedInput, std::move(narration)),
                          [this, before](const ActivityResult&) {
                            const readaloud::ReadAloudSettings& now = SETTINGS.readAloud;
                            if (!now.enabled) {
@@ -3027,6 +3037,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
+  // Before the low-memory return: a start that waits, or an output that failed, is said even then.
+  showReadAloudStatus(covered);
   if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) return;
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
@@ -3050,6 +3062,41 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
       requestUpdate();
     }
   }
+}
+
+// What a start or a resume waits for, over the page, and a pause because the output did not come up.
+// Loop task, under the render lock. The step popup allocates nothing; the failure message copies a
+// short text.
+void EpubReaderActivity::showReadAloudStatus(const bool covered) {
+  using Step = readaloud::ReadAloudService::Step;
+  const bool outputFailed =
+      READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::OutputFailed;
+  if (!outputFailed) {
+    readAloudOutputFailureShown = false;  // a resume cleared it; a new failure is said again
+  } else if (!readAloudOutputFailureShown && !covered && !readAloudPopup.isActive()) {
+    readAloudOutputFailureShown = true;
+    showReadAloudError(readaloud::Error::OutputFailed, true);
+    return;
+  }
+
+  const Step actual = READ_ALOUD.step();
+  if (actual == Step::None) readAloudStepDelayMs = RESUME_STEP_DELAY_MS;  // until the next start
+  const Step step = covered ? Step::None : actual;
+  const unsigned long now = millis();
+  if (step != readAloudStepSeen) {
+    readAloudStepSeen = step;
+    readAloudStepSinceMs = now;
+  }
+  if (step == readAloudStepShown) return;
+  if (step == Step::None) {
+    readAloudStepShown = Step::None;
+    if (!covered) requestUpdate();  // the page without the popup
+    return;
+  }
+  if (now - readAloudStepSinceMs < readAloudStepDelayMs || readAloudPopup.isActive()) return;
+  LOG_INF("TTS", "Showing the step: %s", readaloud::ReadAloudService::stepText(step));
+  readAloudStepShown = step;
+  GUI.drawPopup(renderer, readaloud::ReadAloudService::stepText(step));
 }
 
 // Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for
