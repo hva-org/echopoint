@@ -343,6 +343,65 @@ Up to `plus-2.2.0-echo.3` the Plus had its own beta line on the
 `feat/metalio-eink4-plus` branch, with `plus-<version>` pre-releases. The
 release workflow now refuses any tag that is not the `platformio.ini` version.
 
+## Upstream sync
+
+EchoPoint follows CrossPoint's `develop` branch and the SDK commit it pins.
+CrossPoint's Plus support
+([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277))
+and the SDK's Plus support
+([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)) are not
+merged yet, so EchoPoint carries both. A sync has these steps.
+
+Once, add the upstream remotes:
+
+```sh
+git remote add upstream https://github.com/crosspoint-reader/crosspoint-reader.git
+git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.git
+```
+
+1. **SDK.** In the app folder, run `git fetch --multiple origin upstream` and
+   find the SDK commit that upstream `develop` pins:
+   `git ls-tree upstream/develop freeink-sdk`. In `freeink-sdk/`, run
+   `git fetch --multiple origin upstream`, branch from
+   `origin/echopoint/metalio-eink4-plus`, and merge that commit. If #166 has
+   new commits, merge them too (`git fetch upstream pull/166/head`, then
+   `git merge FETCH_HEAD`). Keep #166 and the commit that keeps the E-Ink 4 at
+   uiScale 1.0; otherwise take upstream's code. Run the host tests in
+   `test/host` of each SDK library the merge changed. Push the branch to
+   `hva-org/freeink-sdk` before the app points at it.
+2. **App.** Branch from `origin/main`, merge `upstream/develop`, and set
+   `freeink-sdk` to the SDK merge commit. If #4277 has new commits, merge them
+   too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`). In
+   conflicts, take upstream's behavior, and keep every commit that
+   `git log --no-merges upstream/develop..origin/main` lists: mainly the Plus
+   code from #4277 and EchoPoint's audiobooks, read aloud, games, README,
+   licence notes, version and release files.
+3. **Overlaps.** Git reports only lines that conflict. Also look for changes
+   in `develop` that break #4277 code without a conflict, such as deleted
+   source files or new build flags, and report them on #4277. EchoPoint keeps
+   `Ubuntu-Regular.ttf` and `Ubuntu-Bold.ttf`, which `develop` deleted,
+   because #4277's font script still reads them: delete them when it no
+   longer does.
+4. **Envs.** EchoPoint's envs in `platformio.ini` copy the `build_flags` of
+   `metalio_eink4` (from `develop`) and `metalio_eink4_plus` (from #4277), and
+   the `lib_ignore` of `[base]`: compare them after the merge.
+5. **Checks.** Build `metalio_eink4_plus-audiobook-gh_release` and
+   `metalio_eink4-audiobook-gh_release`, run the host tests
+   (`pio run -t unit-tests`), and test on both devices. Then open a pull
+   request into `main` and, when CI passes, merge it with a merge commit. Never
+   squash or rebase it: that drops upstream's commits from `main`, and the next
+   sync repeats the same conflicts.
+6. **Fork branch.** Move `echopoint/metalio-eink4-plus` to the SDK merge commit
+   (a fast-forward, or a merge if the branch moved) and push it. Never rebase
+   or force-push this branch, and keep the fork: each release's license file
+   links its SDK commit there.
+
+When upstream merges #4277 or #166, its version of the Plus code may differ
+from the copy EchoPoint carries. Expect conflicts in the Plus files, and take
+upstream's version. Point `.gitmodules` back to `Free-Ink/freeink-sdk`, with
+`branch = main`, only when the upstream SDK has both the Plus support and the
+E-Ink 4 uiScale 1.0 change.
+
 ## License
 
 - CrossPoint's original code uses the MIT license in [LICENSE](LICENSE).
