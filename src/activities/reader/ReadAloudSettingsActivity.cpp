@@ -55,7 +55,62 @@ std::string speedText(const uint8_t index) {
   snprintf(text, sizeof(text), "%gx", static_cast<double>(audiobook::playbackSpeed(index)));
   return text;
 }
+
+constexpr StrId ROW_NAMES[] = {StrId::STR_TTS_ENABLE,
+                               StrId::STR_TTS_READ_BY,
+                               StrId::STR_TTS_FORMAT,
+                               StrId::STR_TTS_NARRATOR,
+                               StrId::STR_TTS_NARRATION_LENGTH,
+                               StrId::STR_TTS_NARRATION_AUDIO,
+                               StrId::STR_TTS_NARRATED,
+                               StrId::STR_TTS_VOICE,
+                               StrId::STR_TTS_SIZE,
+                               StrId::STR_TTS_METHOD,
+                               StrId::STR_TTS_SPEED,
+                               StrId::STR_TTS_CORES,
+                               StrId::STR_TTS_HIGHLIGHT};
+
+// A list value is never shortened and takes the row's width from its label: a name from the book
+// is cut to fit beside it.
+constexpr size_t MAX_NARRATOR_CHARS = 26;
+
+std::string shortened(const std::string& text, const size_t maxChars) {
+  size_t chars = 0;
+  for (size_t i = 0; i < text.size(); ++i) {
+    if ((static_cast<unsigned char>(text[i]) & 0xC0) == 0x80) continue;  // inside a code point
+    if (++chars > maxChars) return text.substr(0, i) + "\u2026";
+  }
+  return text;
+}
 }  // namespace
+
+ReadAloudSettingsActivity::ReadAloudSettingsActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
+                                                     NarrationInfo narrationInfo)
+    : UiListActivity("ReadAloudSettings", renderer, mappedInput), narration(std::move(narrationInfo)) {
+  static_assert(sizeof(ROW_NAMES) / sizeof(ROW_NAMES[0]) == ROW_COUNT, "row names");
+  using Status = NarrationInfo::Status;
+  const auto add = [this](const Row row) { shown[rowCount++] = row; };
+  add(RowEnabled);
+  if (narration.status != Status::None) {
+    add(RowReadBy);
+    add(RowFormat);
+  }
+  if (narration.status == Status::Ready) {
+    if (!narration.narrator.empty()) add(RowNarrator);
+    if (narration.durationMs > 0) add(RowLength);
+    add(RowAudio);
+    add(RowNarrated);
+    add(RowSpeed);  // 1x is the narrator's own pace
+  } else {
+    if (narration.status == Status::AudioUnsupported) add(RowAudio);
+    add(RowVoice);
+    add(RowSize);
+    add(RowMethod);
+    add(RowSpeed);
+    add(RowCores);
+  }
+  add(RowHighlight);
+}
 
 void ReadAloudSettingsActivity::onExit() {
   popup.dismiss();
@@ -65,7 +120,58 @@ void ReadAloudSettingsActivity::onExit() {
 
 const char* ReadAloudSettingsActivity::headerTitle() const { return tr(STR_TTS_SETTINGS); }
 
-std::string ReadAloudSettingsActivity::valueText(const int row) const {
+std::string ReadAloudSettingsActivity::narrationText(const Row row) const {
+  using Status = NarrationInfo::Status;
+  char text[96];
+  switch (row) {
+    case RowReadBy:
+      switch (narration.status) {
+        case Status::Ready:
+          return tr(STR_TTS_READ_BY_NARRATION);
+        case Status::AudioUnsupported:
+          return tr(STR_TTS_READ_BY_VOICE_UNSUPPORTED);
+        case Status::Protected:
+          return tr(STR_TTS_READ_BY_VOICE_PROTECTED);
+        case Status::Unreadable:
+        case Status::None:
+          break;
+      }
+      return tr(STR_TTS_READ_BY_VOICE_UNREADABLE);
+    case RowFormat:
+      return tr(STR_TTS_FORMAT_MEDIA_OVERLAY);
+    case RowNarrator:
+      return shortened(narration.narrator, MAX_NARRATOR_CHARS);
+    case RowLength: {
+      const uint32_t minutes = (narration.durationMs + 30000) / 60000;
+      if (minutes >= 60) {
+        snprintf(text, sizeof(text), tr(STR_TTS_HOURS_MINUTES), static_cast<unsigned>(minutes / 60),
+                 static_cast<unsigned>(minutes % 60));
+      } else {
+        snprintf(text, sizeof(text), tr(STR_TTS_MINUTES), static_cast<unsigned>(minutes));
+      }
+      return text;
+    }
+    case RowAudio: {
+      std::string formats;
+      const auto add = [&formats](const char* name) { formats += (formats.empty() ? "" : " + ") + std::string(name); };
+      if (narration.mp4Tracks > 0) add("AAC (M4A)");
+      if (narration.mp3Tracks > 0) add("MP3");
+      if (narration.otherTracks > 0) add(tr(STR_TTS_AUDIO_UNSUPPORTED));
+      const unsigned files = narration.mp3Tracks + narration.mp4Tracks + narration.otherTracks;
+      snprintf(text, sizeof(text), files == 1 ? tr(STR_TTS_AUDIO_ONE_FILE) : tr(STR_TTS_AUDIO_FILES), formats.c_str(),
+               files);
+      return text;
+    }
+    case RowNarrated:
+      snprintf(text, sizeof(text), tr(STR_TTS_NARRATED_OF), static_cast<unsigned>(narration.narratedChapters),
+               static_cast<unsigned>(narration.chapters));
+      return text;
+    default:
+      return {};
+  }
+}
+
+std::string ReadAloudSettingsActivity::valueText(const Row row) const {
   const ReadAloudSettings& s = SETTINGS.readAloud;
   switch (row) {
     case RowVoice:
@@ -81,16 +187,16 @@ std::string ReadAloudSettingsActivity::valueText(const int row) const {
     case RowHighlight:
       return I18N.get(HIGHLIGHT_LABELS[highlightRow(s.highlight)]);
     default:
-      return {};
+      return narrationText(row);
   }
 }
 
 void ReadAloudSettingsActivity::activateIndex(const int index) {
-  if (popup.isActive() || index < 0 || index >= ROW_COUNT) return;
+  if (popup.isActive() || index < 0 || index >= rowCount) return;
   app.clearTapFlash();
   nav.selected = index;
   ReadAloudSettings& s = SETTINGS.readAloud;
-  switch (index) {
+  switch (shown[index]) {
     case RowEnabled:
       s.enabled = !s.enabled;
       break;
@@ -136,7 +242,7 @@ void ReadAloudSettingsActivity::activateIndex(const int index) {
                  });
       break;
     default:
-      return;
+      return;  // the narration rows only inform
   }
   requestUpdate();
 }
@@ -151,22 +257,19 @@ void ReadAloudSettingsActivity::buildScreen(UiScreen& screen) {
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
-  static constexpr StrId NAMES[ROW_COUNT] = {StrId::STR_TTS_ENABLE,   StrId::STR_TTS_VOICE, StrId::STR_TTS_SIZE,
-                                             StrId::STR_TTS_METHOD,   StrId::STR_TTS_SPEED, StrId::STR_TTS_CORES,
-                                             StrId::STR_TTS_HIGHLIGHT};
-  for (int i = 0; i < ROW_COUNT; ++i) {
-    values[i] = valueText(i);
+  for (int i = 0; i < rowCount; ++i) {
+    values[i] = valueText(shown[i]);
     fui::ListItem item;
-    item.label = I18N.get(NAMES[i]);
+    item.label = I18N.get(ROW_NAMES[shown[i]]);
     item.value = values[i].c_str();
     item.actionValue = static_cast<int16_t>(i);
     rows[i] = item;
   }
-  GUI.setCheckboxRow(rows[RowEnabled], SETTINGS.readAloud.enabled);
+  GUI.setCheckboxRow(rows[0], SETTINGS.readAloud.enabled);  // RowEnabled is always first
 
   fui::ListProps props;
   props.items = rows;
-  props.count = ROW_COUNT;
+  props.count = rowCount;
   props.action = ACTION_ROW;
   props.inputMask = fui::InputTouch;  // physical buttons stay in loop()
   syncListViewport(screen, props);

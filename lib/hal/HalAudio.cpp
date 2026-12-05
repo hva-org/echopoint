@@ -39,7 +39,6 @@ constexpr int MODULE_UART_TX_PIN = metalio::MODULE_UART_TX_PIN;
 constexpr int i2sBclk() { return metalio::I2S_BCLK_PIN; }
 constexpr int i2sWs() { return metalio::I2S_WS_PIN; }
 constexpr int i2sDout() { return metalio::I2S_DOUT_PIN; }
-constexpr int i2sDin() { return metalio::I2S_DIN_PIN; }
 #else
 // UART2 to the module, as in the SDK's acquireAudio().
 constexpr int MODULE_UART_RX_PIN = 47;
@@ -47,19 +46,20 @@ constexpr int MODULE_UART_TX_PIN = 48;
 int i2sBclk() { return BoardConfig::ACTIVE.audio.bclk; }
 int i2sWs() { return BoardConfig::ACTIVE.audio.lrclk; }
 int i2sDout() { return BoardConfig::ACTIVE.audio.dout; }
-int i2sDin() { return BoardConfig::ACTIVE.mic.data; }
 #endif
 }  // namespace
 
 // The I2S part of the SDK's metalio::acquireAudio() (freeink-sdk
-// MetalioAudio.h): slave channels clocked by the module. Keep in step with it.
+// MetalioAudio.h): a slave channel clocked by the module. Keep in step with it,
+// except that only the transmit half is made: nothing here reads the module,
+// and the receive half's DMA buffers (about 11.5 KB of internal RAM) would sit unused.
 bool HalAudio::openI2s() {
   auto& bus = metalio::audioBus();
   if (bus.tx) return true;
   i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_SLAVE);
   chan.auto_clear = true;
-  if (i2s_new_channel(&chan, &bus.tx, &bus.rx) != ESP_OK) {
-    bus.tx = bus.rx = nullptr;
+  if (i2s_new_channel(&chan, &bus.tx, nullptr) != ESP_OK) {
+    bus.tx = nullptr;
     return false;
   }
   i2s_std_config_t cfg = {};
@@ -69,16 +69,29 @@ bool HalAudio::openI2s() {
   cfg.gpio_cfg.bclk = static_cast<gpio_num_t>(i2sBclk());
   cfg.gpio_cfg.ws = static_cast<gpio_num_t>(i2sWs());
   cfg.gpio_cfg.dout = static_cast<gpio_num_t>(i2sDout());
-  cfg.gpio_cfg.din = static_cast<gpio_num_t>(i2sDin());
-  if (i2s_channel_init_std_mode(bus.tx, &cfg) != ESP_OK || i2s_channel_init_std_mode(bus.rx, &cfg) != ESP_OK) {
-    closeI2s();
+  cfg.gpio_cfg.din = I2S_GPIO_UNUSED;
+  if (i2s_channel_init_std_mode(bus.tx, &cfg) != ESP_OK) {
+    deleteI2s();
     return false;
   }
   return true;
 }
 
-// Deletes the I2S channels but keeps the UART and the bus ownership.
+bool HalAudio::renewI2s() {
+  deleteI2s();
+  return openI2s();
+}
+
 void HalAudio::closeI2s() {
+  if (channelHeld_) {
+    metalio::stopAudio(this, false);
+  } else {
+    deleteI2s();
+  }
+}
+
+// Deletes the I2S channel but keeps the UART and the bus ownership.
+void HalAudio::deleteI2s() {
   auto& bus = metalio::audioBus();
   if (bus.microphone) return;  // shared with a microphone owner; not used in this build
   // A writer stuck past stopStream()'s wait still holds the TX handle; keep
@@ -109,7 +122,7 @@ bool HalAudio::openBus() {
 }
 
 bool HalAudio::begin() {
-  // Its own flag, not bus.tx: the channels are deleted between streams.
+  // Its own flag, not bus.tx: the channel is deleted between streams unless a session holds it.
   if (open_) return true;
   // With the bus open, acquireAudio() only takes ownership; it would
   // otherwise send the speaker commands and block for 700 ms.
@@ -118,8 +131,8 @@ bool HalAudio::begin() {
     if (!metalio::audioBus().speaker && !metalio::audioBus().microphone) metalio::destroyAudioBus();
     return false;
   }
-  // The channels are created again for each stream; none are held while idle.
-  closeI2s();
+  // No channel until a stream, a clock check or a read-aloud session needs one.
+  deleteI2s();
   open_ = true;
   link_ = Link::None;
   clearQueue();
@@ -498,8 +511,7 @@ void HalAudio::cancelWake() {
 
 bool HalAudio::probeClock() {
   if (!open_ || streaming_.load()) return false;
-  closeI2s();
-  if (!openI2s() || !metalio::startAudio(this, false)) {
+  if (!renewI2s() || !metalio::startAudio(this, false)) {
     closeI2s();
     return false;
   }
@@ -592,10 +604,9 @@ void HalAudio::pollWake(const uint32_t now) {
 bool HalAudio::startStream() {
   if (!open_) return false;
   if (streaming_.load()) return true;
-  // Fresh channels for every stream, created while the module clocks in its
+  // A fresh channel for every stream, created while the module clocks in its
   // current mode.
-  closeI2s();
-  if (!openI2s() || !metalio::startAudio(this, false)) {
+  if (!renewI2s() || !metalio::startAudio(this, false)) {
     LOG_ERR("AUD", "I2S start failed");
     closeI2s();
     return false;
@@ -611,6 +622,22 @@ bool HalAudio::startStream() {
   streaming_.store(true);
   revision_++;
   return true;
+}
+
+bool HalAudio::holdChannel() {
+  if (!open_) return false;
+  if (!openI2s()) {
+    LOG_ERR("AUD", "The I2S channel could not be created");
+    return false;
+  }
+  channelHeld_ = true;
+  return true;
+}
+
+void HalAudio::releaseChannel() {
+  if (!channelHeld_) return;
+  channelHeld_ = false;
+  if (!streaming_.load()) deleteI2s();
 }
 
 void HalAudio::stopStream() {

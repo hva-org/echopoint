@@ -58,6 +58,8 @@ The menus on the device still say "CrossPoint".
   - Speed from 0.75× to 2×. Play, pause, previous and next paragraph, and stop
     in the control center.
   - The voices are AI-generated (vtts models), not recordings of real people.
+  - A book with its own narration (EPUB 3 Media Overlays with MP3, M4A or M4B
+    audio) plays that recording instead, with the same highlight and page turns.
 - **Audiobook player** for `.mp3`, `.m4b` and `.m4a` files (MP3, AAC-LC and
   HE-AAC; mono or stereo).
   - A folder of MP3 files is one book. Its files play in name order, with

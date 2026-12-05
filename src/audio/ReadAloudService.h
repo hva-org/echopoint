@@ -11,6 +11,11 @@
 // The caller (the reader) owns the text and the position. It keeps a few utterances queued and
 // reads playing() to follow the sentence being spoken, also while another screen is on top. After
 // a jump it calls flush() and queues the new text; ids from an older generation are stale.
+//
+// A book with its own narration (EPUB 3 Media Overlays) plays that instead of a voice: a narration
+// session has no voice to load. Its reader task walks the clips of whole chapters and reads their
+// audio from the EPUB; its decoder task decodes it and feeds the same output task, utterance by
+// utterance, one clip each. The reader hands it a chapter's clips and, when asked, the next one.
 
 #if CROSSPOINT_TTS
 
@@ -27,10 +32,15 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace audiobook {
 class PcmPipeline;
+}
+namespace mediaoverlay {
+struct Clip;
 }
 
 namespace readaloud {
@@ -52,7 +62,40 @@ enum class Error : uint8_t {
   LexiconImportFailed,
   NotEnoughMemory,
   EngineInitFailed,
-  OutputFailed,
+  OutputFailed,    // the output did not come up: a session pauses; a start opens none
+  OutputNoMemory,  // no DMA-capable RAM for the audio channel: the session does not start
+  NarrationNoMemory,
+  NarrationUnreadable,        // the narration's audio or clips could not be read
+  NarrationAudioUnsupported,  // a codec the player has no decoder for
+  NarrationEnded,             // no narration from the reading position on
+};
+
+// A chapter's narration clips, in SMIL order, in PSRAM. Shared by the reader and the narration
+// tasks, so a chapter stays loaded while either still uses it.
+struct NarrationSpine {
+  uint16_t spine = 0;
+  uint32_t count = 0;
+  mediaoverlay::Clip* clips = nullptr;  // PSRAM, owned
+  // A copy of `count` clips in PSRAM; null without the memory.
+  static std::shared_ptr<const NarrationSpine> copyOf(uint16_t spine, const mediaoverlay::Clip* clips, uint32_t count);
+  NarrationSpine() = default;
+  NarrationSpine(const NarrationSpine&) = delete;
+  NarrationSpine& operator=(const NarrationSpine&) = delete;
+  ~NarrationSpine();
+};
+using NarrationSpinePtr = std::shared_ptr<const NarrationSpine>;
+
+// One audio file of the narration: a stored entry of the EPUB, read in place.
+struct NarrationTrack {
+  uint32_t offset = 0;  // of its data in the EPUB file
+  uint32_t size = 0;
+  bool mp4 = false;  // MP4 (AAC); otherwise MP3
+};
+
+struct NarrationConfig {
+  std::string bookPath;  // the EPUB file
+  std::vector<NarrationTrack> tracks;
+  uint8_t speedIndex = 1;  // into audiobook::PLAYBACK_SPEEDS; 1x is the narrator's own pace
 };
 
 // Loading: the model is read from the card across tick() calls. Active: the tasks run.
@@ -89,12 +132,29 @@ class ReadAloudService {
   // Refused while audio streams or a session is open.
   Error importLexicon(ImportProgress progress, void* user);
 
-  // Opens a session: closes an open audiobook, allocates, and starts reading the model (state
-  // Loading); the rest follows in tick(). Returns None when loading began. Later problems show in
-  // state() (back to Idle) and lastError(). Needs prepare() to have passed without needsImport().
+  // Opens a session: closes an open audiobook, takes the audio channel, allocates, and waits in
+  // state Loading for the output; the model is read once it is up, in tick(). Returns None when the
+  // session opened. Later problems show in state() (back to Idle) and lastError(). Needs prepare() to
+  // have passed without needsImport().
   Error start(const Config& config);
   // Stops the tasks and the stream and frees everything. Safe in any state. Blocks up to about 3 s.
   void stop();
+
+  // --- narration ---
+  // For a narrated book instead of prepare(): no voice or word list is needed.
+  void prepareNarration() { needsImport_ = false; }
+  // Opens a narration session (closes an open audiobook, takes the audio channel). It is Active at
+  // once; the reader task reads nothing before the output is up, and nothing plays before narrate().
+  Error startNarration(const NarrationConfig& config);
+  bool narrating() const { return mode_ == Mode::Narration; }
+  // Plays from clip `clip` of `spine`, dropping what was playing; null stops. Returns the new
+  // generation.
+  uint32_t narrate(const NarrationSpinePtr& spine, uint32_t clip);
+  // The chapter whose successor the narration needs next, or -1. Main loop.
+  int32_t narrationWantsNextAfter() const { return narrWantAfter_.load(); }
+  // The chapter that follows chapter `after` (as asked), or null when `after` is the last one with
+  // narration. Ignored when the generation or the request has moved on.
+  void queueNextSpine(uint32_t generation, int32_t after, const NarrationSpinePtr& next);
 
   // A session paused while loading stays silent until resume().
   void pause();
@@ -118,13 +178,21 @@ class ReadAloudService {
   // Loading, output bring-up, prebuffering, stream start and stop. Main loop, every pass.
   void tick();
 
-  // Queues text to speak. False when the queue is full or no session is open. Copies the text.
+  // Queues text to speak. False when the queue is full or no voice session is open. Copies the text.
   bool enqueue(const SpeechItem& utterance);
-  // Drops everything queued and buffered. Returns the new generation.
+  // Drops everything queued and buffered (with narration: stops the run). Returns the new generation.
   uint32_t flush();
 
   // Logs the hash of one fixed sentence at one and at two cores. Runs between utterances.
   void selfTestRequest();
+
+  // What a start or a resume waits for until its first audio plays: the output, the voice's model
+  // or the narration's track. None without a session, while paused, and once the audio plays. Main
+  // loop.
+  enum class Step : uint8_t { None, Speaker, Headphones, Voice, Narration };
+  Step step() const;
+  // The step as the status popup and the control center say it.
+  static const char* stepText(Step step);
 
   // --- status, readable from any task ---
   State state() const { return state_.load(); }
@@ -140,8 +208,8 @@ class ReadAloudService {
   Playing playing() const;
   // The id of the utterance that was played to its end last.
   uint32_t finishedId() const { return finishedId_.load(); }
-  // Queued, being synthesized, or buffered utterances.
-  int outstanding() const { return pending_.load(); }
+  // Queued, being synthesized, or buffered utterances; with narration, also while clips remain.
+  int outstanding() const { return pending_.load() + (mode_ == Mode::Narration && synthWorking_.load() ? 1 : 0); }
   // Writing PCM, or synthesizing; false while paused with a full buffer.
   bool isSynthesizingOrPlaying() const;
   // Synthesis is working or has sentences queued, and less than `ms` of speech is ready to play.
@@ -156,6 +224,7 @@ class ReadAloudService {
  private:
   ReadAloudService() = default;
 
+  enum class Mode : uint8_t { Tts, Narration };
   enum class MessageType : uint8_t { Marker, Pcm, End };
   struct MessageHeader {
     MessageType type;
@@ -167,16 +236,20 @@ class ReadAloudService {
   struct Slot;
   struct Engine;
   struct UtteranceRun;
+  // The output task's copy of one message.
+  static size_t receiveBytes();
 
   // --- main loop ---
   bool allocateSession();
   void freeSession();
+  void resetSessionCounters();
   void loadStep();
   void finishLoading();
   bool startTasks();
   bool joinTasks();
   void releaseEngine();
   void fail(Error error);
+  Error openOutput();
   void tickOutput();
   void stopStream();
   void setError(Error error);
@@ -186,6 +259,17 @@ class ReadAloudService {
   static void outputEntry(void* self);
   void synthLoop();
   void outputLoop();
+
+  // --- narration (ReadAloudNarrationPlayer.cpp) ---
+  struct NarrationShared;
+  bool allocateNarration();
+  void freeNarration();
+  bool startNarrationTasks();
+  void logNarrationEnd();
+  static void narrationReaderEntry(void* self);
+  static void narrationDecoderEntry(void* self);
+  void narrationReaderLoop();
+  void narrationDecoderLoop();
 
   // --- synthesis task ---
   bool takeSlot(Slot*& slot);
@@ -205,10 +289,12 @@ class ReadAloudService {
   static int onPcm(const float* pcm, long count, void* user);
 
   // --- main loop state ---
+  Mode mode_ = Mode::Tts;  // set before the tasks start
   Config config_;
   bool needsImport_ = false;
   bool tasksStuck_ = false;
-  bool waiting_ = false;  // bringing the output up
+  bool waiting_ = false;        // bringing the output up
+  bool awaitingAudio_ = false;  // a start or resume whose first audio has not played yet
   unsigned long waitStartedMs_ = 0;
   bool waitHeadphones_ = false;
   unsigned long drainedSinceMs_ = 0;
@@ -249,10 +335,16 @@ class ReadAloudService {
   std::atomic<uint32_t> revision_{0};
   std::atomic<bool> quit_{false};
   std::atomic<bool> streamOn_{false};
+  // The output came up in this session. Until then nothing loads: the voice model waits, and the
+  // narration reader task reads nothing.
+  std::atomic<bool> outputUp_{false};
   std::atomic<bool> outBusy_{false};
-  std::atomic<bool> synthAlive_{false};
+  std::atomic<bool> synthAlive_{false};  // the synthesis task, or the narration decoder
   std::atomic<bool> outAlive_{false};
-  std::atomic<bool> synthWorking_{false};  // holds a slot
+  std::atomic<bool> narrReaderAlive_{false};
+  // Holds a slot; with narration, clips remain in this generation (narrate() sets it, the decoder
+  // clears it after the last clip, under slotMutex_).
+  std::atomic<bool> synthWorking_{false};
   std::atomic<bool> synthBlocked_{false};  // waiting for room in the message buffer
   std::atomic<bool> selfTest_{false};
   std::atomic<int32_t> bufferedSamples_{0};  // 16 kHz samples sent and not yet written or dropped
@@ -277,6 +369,7 @@ class ReadAloudService {
   uint8_t* model_ = nullptr;
   uint8_t* arena_ = nullptr;
   uint8_t* messageStorage_ = nullptr;
+  uint8_t* receive_ = nullptr;  // output task
   uint8_t* runtime_ = nullptr;
   uint8_t* fast_ = nullptr;
   uint8_t* stage_ = nullptr;
@@ -286,6 +379,11 @@ class ReadAloudService {
   void* slotMutex_ = nullptr;  // SemaphoreHandle_t
   TaskHandle_t synthTask_ = nullptr;
   TaskHandle_t outTask_ = nullptr;
+
+  // Narration: what narrate() and queueNextSpine() hand the reader task, under slotMutex_.
+  NarrationShared* narr_ = nullptr;
+  std::atomic<int32_t> narrWantAfter_{-1};
+  TaskHandle_t narrReaderTask_ = nullptr;
 };
 
 }  // namespace readaloud

@@ -28,6 +28,12 @@ add_executable(ReadAloudPageWordsTest
   ${REPO_ROOT}/lib/Utf8/Utf8.cpp
 )
 target_compile_definitions(ReadAloudPageWordsTest PRIVATE CROSSPOINT_TTS=1)
+target_sources(ReadAloudPageWordsTest PRIVATE
+  ${REPO_ROOT}/lib/MediaOverlay/SpanIndexer.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
+)
+# The parity test needs the real entity table, which the parser stubs replace.
+target_compile_definitions(ReadAloudPageWordsTest PRIVATE PARSER_TEST_REAL_ENTITIES=1)
 target_include_directories(ReadAloudPageWordsTest PRIVATE
   ${PARSER_TEST_DIR}/stubs
   ${REPO_ROOT}/src
@@ -46,5 +52,32 @@ target_include_directories(ReadAloudPageWordsTest PRIVATE
   ${REPO_ROOT}/lib/FsHelpers
   ${REPO_ROOT}/lib/XmlParserUtils
 )
+target_include_directories(ReadAloudPageWordsTest PRIVATE ${REPO_ROOT}/lib/MediaOverlay)
 target_link_libraries(ReadAloudPageWordsTest PRIVATE crosspoint_test_common GTest::gtest_main expat)
 gtest_discover_tests(ReadAloudPageWordsTest)
+
+# Media Overlay parsing (clock values, package, SMIL, sentence offsets, the clip planner) and the clip walk.
+add_executable(MediaOverlayTest
+  MediaOverlayTest.cpp
+  ClipWalkerTest.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/ClipWalker.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/MediaOverlay.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/PackageParser.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/SmilParser.cpp
+  ${REPO_ROOT}/lib/MediaOverlay/SpanIndexer.cpp
+  ${REPO_ROOT}/lib/Epub/Epub/htmlEntities.cpp
+  ${REPO_ROOT}/lib/FsHelpers/FsHelpers.cpp
+  ${REPO_ROOT}/lib/Utf8/Utf8.cpp
+)
+target_include_directories(MediaOverlayTest PRIVATE
+  ${REPO_ROOT}/test/koreader_xpath_resolver/stubs
+  ${REPO_ROOT}/test/fs_helpers/stubs
+  ${REPO_ROOT}/lib/MediaOverlay
+  ${REPO_ROOT}/lib/Audiobook
+  ${REPO_ROOT}/lib/Epub
+  ${REPO_ROOT}/lib/FsHelpers
+  ${REPO_ROOT}/lib/Utf8
+  ${REPO_ROOT}/lib/XmlParserUtils
+)
+target_link_libraries(MediaOverlayTest PRIVATE crosspoint_test_common GTest::gtest_main expat)
+gtest_discover_tests(MediaOverlayTest)

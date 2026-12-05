@@ -413,13 +413,19 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   AudioControls::PlayState play = AudioControls::PlayState::Paused;
   const char* stateText = tr(STR_AUDIOBOOK_NOT_PLAYING);
   const readaloud::State state = READ_ALOUD.state();
-  if (state == readaloud::State::Loading) {
+  const readaloud::ReadAloudService::Step step = READ_ALOUD.step();
+  if (step != readaloud::ReadAloudService::Step::None) {
     play = AudioControls::PlayState::Waiting;
-    stateText = tr(STR_TTS_LOADING);
-  } else if (state == readaloud::State::Active) {
+    stateText = readaloud::ReadAloudService::stepText(step);
+  } else if (state != readaloud::State::Idle) {
     const bool paused = READ_ALOUD.isPaused();
     play = paused ? AudioControls::PlayState::Paused : AudioControls::PlayState::Playing;
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
+    // A pause because the output did not come up says so.
+    if (paused && READ_ALOUD.lastError() == readaloud::Error::OutputFailed) {
+      stateText = audiobook::currentOutput() == HalAudio::Output::Headphones ? tr(STR_TTS_NO_HEADPHONES)
+                                                                             : tr(STR_TTS_NO_SPEAKER);
+    }
   }
   // As the audiobook card: "Playing - 1.25x".
   char line[sizeof(readAloudLine)];
