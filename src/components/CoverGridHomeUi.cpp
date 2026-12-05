@@ -13,6 +13,9 @@
 #include "icons/blocks.h"
 #include "icons/book.h"
 #include "icons/folder.h"
+#if CROSSPOINT_GAMES
+#include "icons/gamesIcons.h"
+#endif
 #include "icons/library.h"
 #include "icons/settings2.h"
 #include "icons/transfer.h"
@@ -283,9 +286,14 @@ void CoverGridHomeUi::drawGrid(UiScreen& screen) {
 }
 
 void CoverGridHomeUi::drawTabs(UiScreen& screen, fui::Rect rect) {
-  static constexpr const uint8_t* ICONS[] = {FolderIcon, LibraryIcon, BlocksIcon, TransferIcon, Settings2Icon};
+  static constexpr const uint8_t* ICONS[] = {FolderIcon,   LibraryIcon,  BlocksIcon,
+#if CROSSPOINT_GAMES
+                                             GamesIcon,
+#endif
+                                             TransferIcon, Settings2Icon};
+  static_assert(sizeof(ICONS) / sizeof(ICONS[0]) == TAB_COUNT);
   int count = 0;
-  for (int i = 0; i < 5; ++i) {
+  for (int i = 0; i < TAB_COUNT; ++i) {
     if (i == 2 && slotTab == SlotTab::NONE) continue;
     auto& tab = tabItems[count];
     tab.value = books->size() + count;
