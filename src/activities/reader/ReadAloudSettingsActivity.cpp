@@ -21,12 +21,34 @@ constexpr StrId VOICE_LABELS[] = {StrId::STR_TTS_VOICE_AUTO, StrId::STR_TTS_VOIC
 constexpr StrId SIZE_LABELS[] = {StrId::STR_TTS_SIZE_S, StrId::STR_TTS_SIZE_M};
 constexpr StrId METHOD_LABELS[] = {StrId::STR_TTS_METHOD_NATIVE, StrId::STR_TTS_METHOD_SONIC,
                                    StrId::STR_TTS_METHOD_HYBRID};
-constexpr StrId HIGHLIGHT_LABELS[] = {StrId::STR_TTS_HIGHLIGHT_UNDERLINE, StrId::STR_TTS_HIGHLIGHT_SHADE,
+// The highlight popup, lightest to darkest, then Off; the stored values are in another order.
+constexpr HighlightStyle HIGHLIGHT_ORDER[] = {HighlightStyle::Underline, HighlightStyle::ShadeLight,
+                                              HighlightStyle::ShadeMedium, HighlightStyle::ShadeDark,
+                                              HighlightStyle::Off};
+constexpr StrId HIGHLIGHT_LABELS[] = {StrId::STR_TTS_HIGHLIGHT_UNDERLINE, StrId::STR_TTS_HIGHLIGHT_SHADE_LIGHT,
+                                      StrId::STR_TTS_HIGHLIGHT_SHADE_MEDIUM, StrId::STR_TTS_HIGHLIGHT_SHADE_DARK,
                                       StrId::STR_STATE_OFF};
 static_assert(sizeof(VOICE_LABELS) / sizeof(VOICE_LABELS[0]) == VOICE_CHOICE_COUNT, "voice labels");
 static_assert(sizeof(SIZE_LABELS) / sizeof(SIZE_LABELS[0]) == VOICE_SIZE_COUNT, "size labels");
 static_assert(sizeof(METHOD_LABELS) / sizeof(METHOD_LABELS[0]) == METHOD_COUNT, "method labels");
 static_assert(sizeof(HIGHLIGHT_LABELS) / sizeof(HIGHLIGHT_LABELS[0]) == HIGHLIGHT_STYLE_COUNT, "highlight labels");
+static_assert(sizeof(HIGHLIGHT_ORDER) / sizeof(HIGHLIGHT_ORDER[0]) == HIGHLIGHT_STYLE_COUNT, "highlight order");
+
+constexpr int highlightRow(const HighlightStyle style) {
+  for (int row = 0; row < HIGHLIGHT_STYLE_COUNT; ++row) {
+    if (HIGHLIGHT_ORDER[row] == style) return row;
+  }
+  return 0;
+}
+constexpr bool everyHighlightHasARow() {
+  for (uint8_t value = 0; value < HIGHLIGHT_STYLE_COUNT; ++value) {
+    if (HIGHLIGHT_ORDER[highlightRow(static_cast<HighlightStyle>(value))] != static_cast<HighlightStyle>(value)) {
+      return false;
+    }
+  }
+  return true;
+}
+static_assert(everyHighlightHasARow(), "HIGHLIGHT_ORDER lists every stored value once");
 
 std::string speedText(const uint8_t index) {
   char text[16];
@@ -57,7 +79,7 @@ std::string ReadAloudSettingsActivity::valueText(const int row) const {
     case RowCores:
       return std::to_string(s.cores);
     case RowHighlight:
-      return I18N.get(HIGHLIGHT_LABELS[static_cast<uint8_t>(s.highlight)]);
+      return I18N.get(HIGHLIGHT_LABELS[highlightRow(s.highlight)]);
     default:
       return {};
   }
@@ -107,9 +129,9 @@ void ReadAloudSettingsActivity::activateIndex(const int index) {
       });
       break;
     case RowHighlight:
-      popup.show(StrId::STR_TTS_HIGHLIGHT, HIGHLIGHT_LABELS, HIGHLIGHT_STYLE_COUNT, static_cast<int>(s.highlight),
+      popup.show(StrId::STR_TTS_HIGHLIGHT, HIGHLIGHT_LABELS, HIGHLIGHT_STYLE_COUNT, highlightRow(s.highlight),
                  [this](int i) {
-                   SETTINGS.readAloud.highlight = static_cast<HighlightStyle>(i);
+                   SETTINGS.readAloud.highlight = HIGHLIGHT_ORDER[i];
                    requestUpdate();
                  });
       break;

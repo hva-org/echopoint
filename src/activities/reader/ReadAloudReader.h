@@ -56,6 +56,7 @@ class ReadAloudReader {
     uint16_t spine = 0;             // Show::Spine
     uint32_t offset = 0;            // Show::Spine
     bool repaintHighlight = false;  // the highlight moved on the displayed page
+    bool jumped = false;            // a start or a skip moved it: show it at once
     bool extendBuild = false;       // the displayed chapter is a partial cache that must grow
     bool stopped = false;           // the session ended: clear the highlight and repaint
     bool clean = false;             // the speech went quiet after highlight repaints: clean the panel

@@ -16,7 +16,7 @@ audiobook player, and read aloud that speaks your EPUB books with voices that
 run on the device. Both play through the built-in speaker or Bluetooth
 headphones.
 
-[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?include_prereleases&label=release)](https://github.com/hva-org/echopoint/releases)
+[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
 [![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=develop&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Adevelop)
 [![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](licenses/README.md)
 
@@ -28,8 +28,8 @@ the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
 
 CrossPoint focuses on reading and leaves other features to forks
 (see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
-focus, so EchoPoint adds them for the Metalio E-Ink 4 and keeps the rest of
-CrossPoint.
+focus, as are games, so EchoPoint adds them for the Metalio E-Ink 4 and keeps
+the rest of CrossPoint.
 
 EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
 The menus on the device still say "CrossPoint".
@@ -82,6 +82,8 @@ The menus on the device still say "CrossPoint".
   output.
 - **Power button**: set a short click or a double click to play or pause the
   open book, or reading aloud, from any screen.
+- **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
+  and saved when you leave them.
 
 Audio goes out as 16 kHz mono, which suits speech more than music.
 Which headphones work depends on the board's Bluetooth audio module.
@@ -121,7 +123,7 @@ them.
 Download the firmware from the
 [latest release](https://github.com/hva-org/echopoint/releases/latest). Each release has
 one firmware file, `echopoint-<version>-metalio_eink4.bin` (for example
-`echopoint-2.0.0-echo.2-metalio_eink4.bin`), and a `LICENSE` file. From
+`echopoint-2.2.0-echo.1-metalio_eink4.bin`), and a `LICENSE` file. From
 2.0.0-echo.2, releases also have the read-aloud voices,
 `echopoint-voices-<version>.zip`.
 
@@ -192,12 +194,12 @@ the details.
 
 Set up the toolchain first; see
 [Getting Started](docs/contributing/getting-started.md). Then build a release
-and flash it over USB (replace `2.0.0-echo.2` with the release you want):
+and flash it over USB (replace `2.2.0-echo.1` with the release you want):
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.0.0-echo.2
+git checkout 2.2.0-echo.1
 git submodule update --init --recursive
 pio run -e metalio_eink4-audiobook-gh_release -t upload
 ```
@@ -213,8 +215,10 @@ version.
 How a release is made:
 
 1. Set the version in `platformio.ini`, section `[crosspoint]`. The format is
-   `<upstream version>-echo.<n>`, for example `2.0.0-echo.1` (CrossPoint
-   2.0.0, EchoPoint build 1).
+   `<version>-echo.<n>`, for example `2.1.0-echo.1`. Up to 2.0.0-echo.2 the
+   version was the CrossPoint release EchoPoint builds on; from 2.1.0-echo.1
+   EchoPoint raises it for its own feature releases. `<n>` counts the builds
+   of one version.
 2. Publish a GitHub release whose tag is exactly that version, without a `v`.
    Mark untested builds as pre-releases.
 3. The [release workflow](.github/workflows/release.yml) builds the firmware

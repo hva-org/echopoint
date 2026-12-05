@@ -50,6 +50,7 @@ STR_KEY_RE = re.compile(r"\bSTR_\w+\b", flags=re.ASCII)
 # the flag drop these keys instead of shipping them unused.
 GATED_KEY_PREFIXES = {
     "STR_AUDIOBOOK_": "CROSSPOINT_AUDIOBOOK",
+    "STR_GAMES_": "CROSSPOINT_GAMES",
     "STR_SD_LOG_": "CROSSPOINT_SD_LOG",
     "STR_TTS_": "CROSSPOINT_TTS",
 }

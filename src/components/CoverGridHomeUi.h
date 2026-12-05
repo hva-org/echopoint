@@ -63,5 +63,11 @@ class CoverGridHomeUi final : public UiAppHost {
   freeink::ui::CoverGridProps grid;
   freeink::ui::Rect gridBounds{};
   freeink::ui::TabBarProps tabs;
-  std::array<freeink::ui::TabItem, 5> tabItems;
+  // Files, Library, slot, [Games], Transfer, Settings: the Home menu order.
+#if CROSSPOINT_GAMES
+  static constexpr int TAB_COUNT = 6;
+#else
+  static constexpr int TAB_COUNT = 5;
+#endif
+  std::array<freeink::ui::TabItem, TAB_COUNT> tabItems;
 };

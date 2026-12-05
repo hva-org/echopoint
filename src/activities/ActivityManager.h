@@ -18,7 +18,18 @@
 class Activity;    // forward declaration
 class RenderLock;  // forward declaration
 
-enum class HomeMenuItem { NONE, FILE_BROWSER, LIBRARY, PLUGINS, OPDS_BROWSER, FILE_TRANSFER, SETTINGS_MENU };
+enum class HomeMenuItem {
+  NONE,
+  FILE_BROWSER,
+  LIBRARY,
+  PLUGINS,
+  OPDS_BROWSER,
+  FILE_TRANSFER,
+  SETTINGS_MENU,
+#if CROSSPOINT_GAMES
+  GAMES,
+#endif
+};
 
 /**
  * ActivityManager
@@ -93,6 +104,9 @@ class ActivityManager {
   void goToLibrary();
   void goToBrowser();
   void goToPlugins();
+#if CROSSPOINT_GAMES
+  void goToGames();
+#endif
   void goToReader(std::string path, bool allowFastInitialRefresh = false);
 #if CROSSPOINT_AUDIOBOOK
   // autoPlay starts a book that was not open; the open book keeps its state.
