@@ -36,8 +36,10 @@ inline constexpr uint32_t SPEAKER_MODE_SETTLE_MS = 500;
 inline constexpr uint32_t MODE_GAP_MS = 2000;
 // Before a scan: the longest wait for "SET MODE 2", which may never come.
 inline constexpr uint32_t SCAN_MODE_WAIT_MS = 1500;
-// How long a scan or connect may run without the module finishing it.
-inline constexpr uint32_t SCAN_TIMEOUT_MS = 20000;
+// How long a scan may run without the module finishing it. The Plus module's own search took 20.9 s from
+// AT+INQUIRING to INQ COMPLETE, with the device list just before it.
+inline constexpr uint32_t SCAN_TIMEOUT_MS = 25000;
+// How long a connect may run without an answer.
 inline constexpr uint32_t CONNECT_TIMEOUT_MS = 15000;
 
 inline constexpr size_t ADDRESS_LENGTH = 12;  // hex digits, no separators

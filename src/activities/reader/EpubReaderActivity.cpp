@@ -59,6 +59,7 @@
 #if CROSSPOINT_TTS
 #include "ReadAloudPageWords.h"
 #include "ReadAloudSettingsActivity.h"
+#include "audio/AudioOutput.h"
 #endif
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
@@ -92,6 +93,8 @@ constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
 // A resume says what it waits for only when that takes this long: each popup is a screen refresh.
 constexpr uint32_t RESUME_STEP_DELAY_MS = 1000;
+// The low-memory hold of the read-aloud tick is logged once it lasts this long; shorter dips are routine.
+constexpr uint32_t READ_ALOUD_HELD_LOG_MS = 1000;
 #endif
 
 #if CROSSPOINT_TTS
@@ -307,6 +310,9 @@ void EpubReaderActivity::onExit() {
   // for the speech tasks, which never use it.
   READ_ALOUD.setReaderOpen(false);
   readAloud.stop();
+  // A start that claimed the speaker but did not open a session gives it back.
+  if (readAloudStartPhase != StartPhase::None) READ_ALOUD.releaseSpeakerIfStopped();
+  readAloudStartPhase = StartPhase::None;
   ReaderActivity::onExit();
 }
 
@@ -1799,7 +1805,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // time of the page keeps running, so the session's render-complete step is skipped.
   if (highlightOnlyPending.exchange(false) && canPaintHighlightOnly()) {
     highlightOnlyPaint = true;
+    [[maybe_unused]] const unsigned long paintStartMs = millis();
     renderBook();
+    LOG_DBG("ERS", "Highlight paint %lu ms", millis() - paintStartMs);
     highlightOnlyPaint = false;
     return;
   }
@@ -2879,30 +2887,51 @@ void EpubReaderActivity::oweReadAloudClean() {
   forcedRefreshPending = true;
 }
 
-// Opens a session at the displayed page. Caller holds the render lock. Under another screen
-// (`stacked`) it never draws: a start that needs the word-list import, or a page that is not
-// loaded, waits until the page is shown again.
-void EpubReaderActivity::beginReadAloud(const bool mayImport, const bool stacked) {
+// A start's first half, at the displayed page: the voice files and the word list. Caller holds the
+// render lock. Under another screen (`stacked`) it never draws: a start that needs the word-list import,
+// or a page that is not loaded, waits until the page is shown again. True when the start goes on with
+// readAloud.takeSpeaker(), outside the lock, then finishReadAloudStart().
+bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool stacked) {
+  // Refused by the settings alone (Headphones chosen, none saved): said before anything is stopped.
+  const audiocore::OutputCause refusal = OUTPUT_LINK.refusalAtOnce();
+  if (refusal != audiocore::OutputCause::None) {
+    READ_ALOUD.noteRefusedStart(refusal);
+    showReadAloudError(readaloud::Error::OutputFailed, !stacked);
+    return false;
+  }
   if (!epub || !section || section->currentPage < 0 || section->currentPage >= section->pageCount) {
     pendingReadAloudStart = stacked;
-    return;
+    return false;
   }
-  const int page = section->currentPage;
   std::vector<readaloud::Word> firstPage;
-  if (const auto loaded = section->loadPage(page)) readaloud::collectPageWords(*loaded, firstPage);
+  if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
   readaloud::Error error = readAloud.prepare(*epub, firstPage);
   if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
     if (!mayImport) {
       pendingReadAloudStart = true;
-      return;
+      return false;
     }
     error = readAloud.importWordList(renderer);
   }
-  if (error == readaloud::Error::None) {
-    const uint32_t offset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page)).value_or(0);
-    error = readAloud.start(epub, renderer, readAloudView(stacked || overlay != Overlay::None),
-                            static_cast<uint16_t>(currentSpineIndex), offset, page);
+  if (error != readaloud::Error::None) {
+    showReadAloudError(error, !stacked);
+    return false;
   }
+  return true;
+}
+
+// A start's second half, after the speaker was claimed: the session opens at the page displayed now.
+// Caller holds the render lock.
+void EpubReaderActivity::finishReadAloudStart(const bool stacked) {
+  if (!epub || !section || section->currentPage < 0 || section->currentPage >= section->pageCount) {
+    pendingReadAloudStart = stacked;
+    READ_ALOUD.releaseSpeakerIfStopped();
+    return;
+  }
+  const int page = section->currentPage;
+  const uint32_t offset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page)).value_or(0);
+  const readaloud::Error error = readAloud.start(epub, renderer, readAloudView(stacked || overlay != Overlay::None),
+                                                 static_cast<uint16_t>(currentSpineIndex), offset, page);
   if (error != readaloud::Error::None) {
     showReadAloudError(error, !stacked);
     return;
@@ -2914,10 +2943,20 @@ void EpubReaderActivity::beginReadAloud(const bool mayImport, const bool stacked
 }
 
 void EpubReaderActivity::startReadAloud() {
+  // This start replaces one the control center asked for; a claim that one made is given back first.
+  if (readAloudStartPhase != StartPhase::None) READ_ALOUD.releaseSpeakerIfStopped();
+  readAloudStartPhase = StartPhase::None;
+  bool ready = false;
   {
     // The word list copy draws its progress straight onto the frame: the render task must wait.
     RenderLock lock;
-    beginReadAloud(/*mayImport=*/true, /*stacked=*/false);
+    ready = prepareReadAloudStart(/*mayImport=*/true, /*stacked=*/false);
+  }
+  if (ready) {
+    // Stopping an audiobook and opening the audio bus can take seconds: the page keeps painting.
+    readAloud.takeSpeaker();
+    RenderLock lock;
+    finishReadAloudStart(/*stacked=*/false);
   }
   requestUpdate();
 }
@@ -3086,18 +3125,53 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     highlightPaintDeferred = false;
   }
   using Request = readaloud::ReadAloudService::ReaderRequest;
-  if (!readAloud.active() && READ_ALOUD.pendingRequest() == Request::None) return;
+  if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
+    readAloudHeldSinceMs = 0;  // a hold ends with its session
+    readAloudHeldLogged = false;
+    return;
+  }
   float touchX = 0.0f;
   float touchY = 0.0f;
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 ||
       (gpio.hasTouch() && gpio.isTouchHeldAt(touchX, touchY))) {
     return;
   }
+  // A control-center start claims the speaker here, without the render lock: stopping an audiobook can
+  // take seconds.
+  if (readAloudStartPhase == StartPhase::Claim) {
+    readAloud.takeSpeaker();
+    readAloudStartPhase = StartPhase::Finish;
+    return;
+  }
   RenderLock lock(RenderLock::Mode::Try);
   if (!lock.ownsLock()) return;
   // Before the low-memory return: a start that waits, or an output that failed, is said even then.
   showReadAloudStatus(covered);
-  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) return;
+  // The session's own memory checks decide whether it starts.
+  if (readAloudStartPhase == StartPhase::Finish) {
+    readAloudStartPhase = StartPhase::None;
+    if (!readAloud.active()) finishReadAloudStart(stacked);
+    return;
+  }
+  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    // The audio tasks play on while held: the highlight and page turns stop, so say so once.
+    const uint32_t now = millis();
+    if (readAloudHeldSinceMs == 0) readAloudHeldSinceMs = now == 0 ? 1 : now;  // 0 means not held
+    if (!readAloudHeldLogged &&
+        static_cast<int32_t>(now - readAloudHeldSinceMs) >= static_cast<int32_t>(READ_ALOUD_HELD_LOG_MS)) {
+      readAloudHeldLogged = true;
+      LOG_INF("ERS", "Read aloud held: low memory, free %lu largest %lu B (needs over %u and %u)",
+              static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+              static_cast<unsigned>(RENDER_MIN_FREE_HEAP), static_cast<unsigned>(BACKGROUND_BUILD_MIN_MAX_ALLOC));
+    }
+    return;
+  }
+  if (readAloudHeldLogged) {
+    LOG_INF("ERS", "Read aloud resumed after %lu ms held for low memory",
+            static_cast<unsigned long>(millis() - readAloudHeldSinceMs));
+  }
+  readAloudHeldSinceMs = 0;
+  readAloudHeldLogged = false;
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
   if (readAloud.active() && !READ_ALOUD.isActive()) {
@@ -3105,7 +3179,9 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   const Request request = READ_ALOUD.takeRequest();
   if (request == Request::Start) {
-    if (!readAloud.active() && SETTINGS.readAloud.enabled) beginReadAloud(/*mayImport=*/!covered, stacked);
+    if (!readAloud.active() && SETTINGS.readAloud.enabled && prepareReadAloudStart(/*mayImport=*/!covered, stacked)) {
+      readAloudStartPhase = StartPhase::Claim;
+    }
   } else if (request != Request::None && readAloud.active()) {
     readAloud.skipParagraph(readAloudView(covered), request == Request::Forward);
   }
@@ -3129,10 +3205,12 @@ void EpubReaderActivity::showReadAloudStatus(const bool covered) {
   using Step = readaloud::ReadAloudService::Step;
   const bool outputFailed =
       READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::OutputFailed;
+  const audiocore::OutputCause cause = READ_ALOUD.outputCause();
   if (!outputFailed) {
-    readAloudOutputFailureShown = false;  // a resume cleared it; a new failure is said again
-  } else if (!readAloudOutputFailureShown && !covered && !readAloudPopup.isActive()) {
-    readAloudOutputFailureShown = true;
+    readAloudOutputFailureShown = audiocore::OutputCause::None;  // a resume cleared it
+  } else if (cause != readAloudOutputFailureShown && !covered && !readAloudPopup.isActive() && !OUTPUT_LINK.busy()) {
+    // After a running output change or search: the message says how it ended.
+    readAloudOutputFailureShown = cause;
     showReadAloudError(readaloud::Error::OutputFailed, true);
     return;
   }
@@ -3145,16 +3223,41 @@ void EpubReaderActivity::showReadAloudStatus(const bool covered) {
     readAloudStepSeen = step;
     readAloudStepSinceMs = now;
   }
-  if (step == readAloudStepShown) return;
   if (step == Step::None) {
+    if (readAloudStepShown == Step::None) return;
     readAloudStepShown = Step::None;
     if (!covered) requestUpdate();  // the page without the popup
     return;
   }
-  if (now - readAloudStepSinceMs < readAloudStepDelayMs || readAloudPopup.isActive()) return;
-  LOG_INF("TTS", "Showing the step: %s", readaloud::ReadAloudService::stepText(step));
+  // The output step's countdown moves with the output's revision; other steps keep their text.
+  const uint32_t revision = OUTPUT_LINK.revision();
+  if (step == readAloudStepShown && revision == readAloudStepRevision) return;
+  char text[64];
+  READ_ALOUD.stepText(step, text, sizeof(text));
+  if (text[0] == '\0') return;  // nothing to say yet; what is shown stays
+  uint32_t hash = 2166136261u;
+  for (const char* c = text; *c != '\0'; c++) hash = (hash ^ static_cast<uint8_t>(*c)) * 16777619u;
+  const auto& metrics = UITheme::getInstance().getMetrics();
+  const auto width = static_cast<int16_t>(
+      renderer.getTextWidth(UI_12_FONT_ID, text, metrics.popupTextBold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR));
+  if (step == readAloudStepShown) {
+    readAloudStepRevision = revision;
+    if (hash == readAloudStepHash || readAloudPopup.isActive()) return;
+    if (width < readAloudStepWidth) {
+      // Drawn over a wider popup, its edges would stay: the page is painted first, then the popup.
+      readAloudStepShown = Step::None;
+      requestUpdate();
+      return;
+    }
+  } else {
+    if (now - readAloudStepSinceMs < readAloudStepDelayMs || readAloudPopup.isActive()) return;
+    LOG_INF("TTS", "Showing the step: %s", text);
+  }
   readAloudStepShown = step;
-  GUI.drawPopup(renderer, readaloud::ReadAloudService::stepText(step));
+  readAloudStepHash = hash;
+  readAloudStepRevision = revision;
+  readAloudStepWidth = width;
+  GUI.drawPopup(renderer, text);
 }
 
 // Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for
@@ -3170,6 +3273,11 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
     return;
   }
 #endif
+  // The sentence before still waited for speech: it is never shaded, whether this one paints or waits.
+  if (waitForSpeech && highlightPaintDeferred) {
+    LOG_DBG("ERS", "Highlight skipped a sentence: under %lu ms of speech ready",
+            static_cast<unsigned long>(HIGHLIGHT_MIN_READY_MS));
+  }
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
     return;

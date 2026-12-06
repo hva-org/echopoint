@@ -128,6 +128,30 @@ void AudioControls::iconButton(Screen& screen, const fui::Rect rect, const Icon 
   screen.button(button_, rect);
 }
 
+void AudioControls::outputButton(Screen& screen, const fui::Rect rect, const audiocore::OutputBadge badge,
+                                 const fui::ActionId action, const int16_t value) {
+  using audiocore::OutputBadge;
+  prepareButton(screen);
+  if (badge == OutputBadge::SpeakerWorking || badge == OutputBadge::HeadphonesWorking) {
+    button_.styles.normal.background = fui::Paint::dither(fui::Color::LightGray);
+  }
+  const bool speaker = badge == OutputBadge::Speaker || badge == OutputBadge::SpeakerWorking;
+  button_.icon = icon(speaker ? Icon::Speaker : Icon::Headphones, iconSizeFor(std::min(rect.width, rect.height)));
+  button_.action = action;
+  button_.value = value;
+  button_.enabled = true;
+  screen.button(button_, rect);
+  if (badge != OutputBadge::HeadphonesLinked) return;
+  // The dot takes the button's current ink: white while the tap flash fills it black.
+  const fui::State state = screen.frame().stateFor(action, value, fui::StateNormal);
+  const bool inverted = fui::hasState(state, fui::StateActive) || fui::hasState(state, fui::StateSelected);
+  const auto dot = static_cast<int16_t>(std::max(6, std::min(rect.width, rect.height) / 6));
+  const fui::Rect mark{static_cast<int16_t>(rect.right() - dot - BORDER_WIDTH - 3),
+                       static_cast<int16_t>(rect.y + BORDER_WIDTH + 3), dot, dot};
+  screen.target().fill(mark, fui::Paint::solid(inverted ? fui::Color::White : fui::Color::Black),
+                       static_cast<uint8_t>(dot / 2));
+}
+
 void AudioControls::skipButton(Screen& screen, const fui::Rect rect, const Icon which, const fui::ActionId action,
                                const int16_t value) {
   prepareButton(screen);

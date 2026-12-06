@@ -12,8 +12,10 @@
 #if CROSSPOINT_AUDIOBOOK
 
 #include <AudioDecoder.h>
+#include <AudioOwnerCore.h>
 #include <BookModel.h>
 #include <HalMemory.h>
+#include <OutputCause.h>
 #include <PcmPipeline.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/message_buffer.h>
@@ -36,7 +38,7 @@ enum class PlaybackProblem : uint8_t { None, Track, Output };
 struct PlayerSnapshot {
   bool open = false;
   bool playing = false;
-  bool waitingForOutput = false;  // play pressed, headphones not connected yet
+  bool waitingForOutput = false;  // play pressed, the output not ready yet
   bool finished = false;
   PlaybackProblem problem = PlaybackProblem::None;
   size_t chapter = 0;
@@ -45,6 +47,7 @@ struct PlayerSnapshot {
   uint64_t chapterLengthMs = 0;  // 0 while unknown
   uint8_t speedIndex = DEFAULT_SPEED_INDEX;
   uint8_t volume = 0;
+  audiocore::OutputCause outputCause = audiocore::OutputCause::None;  // why the output stopped or refused
 };
 
 class AudiobookService {
@@ -58,8 +61,12 @@ class AudiobookService {
   // Saves the position, stops the tasks and frees every buffer. Also called
   // before sleep, restarts, USB Drive, OTA, and changes to the book's files.
   void close();
+  // close(), because `takenBy` claimed the speaker; stoppedBy() says so until
+  // the next open().
+  void closeFor(audiocore::AudioUser takenBy);
+  audiocore::AudioUser stoppedBy() const { return stoppedBy_; }
   bool isOpen() const { return open_; }
-  // Playing or waiting for the headphones; either keeps the device awake.
+  // Playing or waiting for the output; either keeps the device awake.
   bool isPlaying() const { return open_ && (playing_.load() || waitingForOutput_); }
   // True when `path` is the file the book was opened from or one of its tracks.
   bool owns(const std::string& path) const;
@@ -73,6 +80,9 @@ class AudiobookService {
 
   void play();
   void pause();
+  // Pauses for an output cause (pairing, an output change). A book already paused for an output reason
+  // takes the newer one; one the user paused is left alone.
+  void pauseFor(audiocore::OutputCause cause);
   void toggle();
   void seekBy(int32_t seconds);
   void jumpToChapter(size_t index);
@@ -85,11 +95,11 @@ class AudiobookService {
   void setVolume(uint8_t volume);
 
   PlayerSnapshot snapshot() const;
-  // Changes with play state, chapter, track, problems and the output (not every
-  // second, nor when a pick renames the saved headphones).
+  // Changes with play state, chapter, track, problems and the output cause (not
+  // every second). Output changes come from OUTPUT_LINK.revision().
   uint32_t revision() const { return revision_; }
 
-  // Main-loop housekeeping: headphone link, track changes, end of book,
+  // Main-loop housekeeping: the output request, track changes, end of book,
   // playback problems, periodic saves.
   void tick();
 
@@ -122,7 +132,8 @@ class AudiobookService {
   void forgetBook();
   void loadTrack(uint16_t track, uint64_t positionMs);
   bool startPlayback();
-  void waitForOutput();
+  // Asks OUTPUT_LINK for the output; Start for the first request after open().
+  void requestOutput();
   void stopPlayback();
   void saveSettingsIfChanged();
   void savePosition();
@@ -141,6 +152,7 @@ class AudiobookService {
 
   // --- main loop state ---
   bool open_ = false;
+  audiocore::AudioUser stoppedBy_ = audiocore::AudioUser::None;
   bool tasksStuck_ = false;
   std::string openedPath_;
   std::string bookRoot_;  // progressKey(): the folder or the single file
@@ -160,9 +172,8 @@ class AudiobookService {
   uint16_t track_ = 0;
   bool finished_ = false;
   bool waitingForOutput_ = false;
-  unsigned long waitStartedMs_ = 0;
-  bool waitHeadphones_ = false;   // the output waited for
-  bool shownHeadphones_ = false;  // the output when revision_ last moved
+  bool outputStarted_ = false;  // a request was made since open()
+  audiocore::OutputCause outputCause_ = audiocore::OutputCause::None;
   bool settingsUnsaved_ = false;
   size_t shownChapter_ = 0;
   PlaybackProblem shownProblem_ = PlaybackProblem::None;

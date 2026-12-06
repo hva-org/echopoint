@@ -17,10 +17,9 @@
 #include "RecentBooksStore.h"
 #include "activities/reader/ProgressFile.h"
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/HalFileSource.h"
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
-#endif
 
 namespace audiobook {
 namespace {
@@ -52,11 +51,6 @@ constexpr TickType_t IDLE_WAIT_TICKS = pdMS_TO_TICKS(200);
 constexpr TickType_t YIELD_EVERY_TICKS = pdMS_TO_TICKS(500);
 constexpr uint32_t PAUSE_WAIT_MS = 500;
 constexpr uint32_t STOP_WAIT_MS = 5000;
-// HalAudio::write gives up after 100 ms without a module clock.
-constexpr uint32_t WRITE_TIMEOUT_MS = 100;
-constexpr uint32_t OUTPUT_STALL_MS = 2000;
-// Covers a reconnect inside HalAudio::wakeOutput().
-constexpr unsigned long LINK_WAIT_MS = 45000;
 constexpr unsigned long SAVE_INTERVAL_MS = 30000;
 constexpr uint64_t RESTART_CHAPTER_MS = 3000;
 
@@ -252,15 +246,22 @@ void AudiobookService::releaseBuffers() {
 
 bool AudiobookService::open(const std::string& path) {
   if (open_ && owns(path)) return true;
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // the two never play together
-#endif
+  const unsigned long openStartMs = millis();
   close();
+  // Read Aloud or Read Along stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);
+  const unsigned long claimedMs = millis();
+  stoppedBy_ = audiocore::AudioUser::None;
+  // A book that does not open gives the speaker back.
+  const auto refuse = [] {
+    AUDIO_OWNER.release(audiocore::AudioUser::Audiobook);
+    return false;
+  };
   if (tasksStuck_) {
     // Tasks that would not stop still use the old buffers, names and bus.
     if (readerAlive_ || decoderAlive_) {
       LOG_ERR("ABK", "Earlier playback tasks are still running");
-      return false;
+      return refuse();
     }
     releaseBuffers();
     forgetBook();
@@ -270,21 +271,23 @@ bool AudiobookService::open(const std::string& path) {
   if (!loadBook(path) || !allocate()) {
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
-  if (!ensureOutput()) {
+  const unsigned long loadedMs = millis();
+  // Opens the bus only; the first play() asks for the output.
+  if (!OUTPUT_LINK.open()) {
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
-  // The speaker played when its commands went out again for each book.
-  halAudio.renewSpeakerMode();
 
   speedIndex_ = SETTINGS.audio.speedIndex;
   volume_ = SETTINGS.audio.volume;
   quit_ = false;
   playing_ = false;
   waitingForOutput_ = false;
+  outputStarted_ = false;
+  outputCause_ = audiocore::OutputCause::None;
   finished_ = false;
   generation_ = 0;
   endedGeneration_ = UINT32_MAX;
@@ -304,11 +307,11 @@ bool AudiobookService::open(const std::string& path) {
     LOG_ERR("ABK", "Could not start playback tasks");
     if (!stopTasks()) {
       tasksStuck_ = true;
-      return false;
+      return refuse();
     }
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
 
   // Resume where this book stopped; otherwise start at the opened track.
@@ -327,13 +330,19 @@ bool AudiobookService::open(const std::string& path) {
   open_ = true;
   loadTrack(track, position);
   shownChapter_ = currentChapter();
-  shownHeadphones_ = halAudio.output() == HalAudio::Output::Headphones;
   lastSaveMs_ = millis();
   // One Recents entry per book: a folder book is listed by its first track.
   RECENT_BOOKS.addBook(trackFolder_.empty() ? openedPath_ : trackPath(0), title_, "", "");
   RECENT_BOOKS.saveToFile();
-  LOG_INF("ABK", "Opened %s: %u track(s), %u chapter(s)", title_.c_str(), static_cast<unsigned>(trackCount()),
-          static_cast<unsigned>(marks_.size()));
+  // The parts: closing the previous book and stopping another feature; the file scan and the buffers; the bus,
+  // the tasks, the saved place and the Recents save. The first track is opened later, by the reader task. The
+  // title goes last: a long one cannot cut the figures.
+  const unsigned long openedMs = millis();
+  LOG_INF("ABK",
+          "Opened in %lu ms (close and claim %lu, files and buffers %lu, rest %lu): %u track(s), %u chapter(s): %s",
+          openedMs - openStartMs, claimedMs - openStartMs, loadedMs - claimedMs, openedMs - loadedMs,
+          static_cast<unsigned>(trackCount()), static_cast<unsigned>(marks_.size()), title_.c_str());
+  audiobook::sampleSessionNow();
   revision_++;
   return true;
 }
@@ -353,13 +362,14 @@ bool AudiobookService::stopTasks() {
 
 void AudiobookService::close() {
   if (!open_) return;
-  halAudio.cancelWake();  // also one still running after a timed-out wait
+  OUTPUT_LINK.cancel(audiocore::AudioUser::Audiobook);
   waitingForOutput_ = false;
   stopPlayback();
   savePosition();
   saveSettingsIfChanged();
   open_ = false;
   revision_++;
+  AUDIO_OWNER.release(audiocore::AudioUser::Audiobook);
   if (!stopTasks()) {
     // A task stuck in SD I/O still uses the buffers and the track names;
     // open() frees them once it has gone.
@@ -368,6 +378,12 @@ void AudiobookService::close() {
   }
   releaseBuffers();
   forgetBook();
+}
+
+void AudiobookService::closeFor(const audiocore::AudioUser takenBy) {
+  LOG_INF("ABK", "Closing: speaker claimed by feature %u", static_cast<unsigned>(takenBy));
+  close();
+  stoppedBy_ = takenBy;
 }
 
 // ---------------------------------------------------------------------------
@@ -396,9 +412,10 @@ void AudiobookService::loadTrack(const uint16_t track, const uint64_t positionMs
 }
 
 bool AudiobookService::startPlayback() {
-  if (!halAudio.startStream()) {
-    LOG_ERR("ABK", "Audio output did not start");
-    halAudio.note("playback: stream did not start");
+  const audiocore::OutputCause cause = OUTPUT_LINK.startStream(audiocore::AudioUser::Audiobook);
+  if (cause != audiocore::OutputCause::None) {
+    LOG_ERR("ABK", "Audio output did not start: cause %u", static_cast<unsigned>(cause));
+    outputCause_ = cause;
     reportProblem(PlaybackProblem::Output, generation_);
     revision_++;
     return false;
@@ -415,47 +432,54 @@ void AudiobookService::stopPlayback() {
   // The decoder finishes its current write first; the stream must not stop under it.
   const unsigned long start = millis();
   while (decoderBusy_ && millis() - start < PAUSE_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(5));
-  halAudio.stopStream();
+  OUTPUT_LINK.stopStream(audiocore::AudioUser::Audiobook);
 }
 
 void AudiobookService::play() {
   if (!open_ || playing_ || waitingForOutput_) return;
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // the two never play together
-#endif
-  halAudio.resetWake();  // a failed check may run again
+  AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);  // the two never play together
+  outputCause_ = audiocore::OutputCause::None;
   if (finished_) {
     loadTrack(0, 0);
   } else if (currentProblem() != PlaybackProblem::None) {
     loadTrack(track_, positionMs_.load());  // try the same place again
   }
   // Play once the output can be heard, so nothing is skipped.
-  if (!outputReady()) {
-    waitForOutput();
-    return;
-  }
-  startPlayback();
+  requestOutput();
 }
 
-void AudiobookService::waitForOutput() {
-  // Retry the saved headphones after a timeout or a lost link.
-  if (halAudio.output() == HalAudio::Output::Headphones && !halAudio.headsetConnected() && !halAudio.isBusy() &&
-      halAudio.link() != HalAudio::Link::Connecting && SETTINGS.audio.headsetAddress[0] != '\0') {
-    halAudio.connect(SETTINGS.audio.headsetAddress);
+void AudiobookService::requestOutput() {
+  const audiocore::OutputPoll result = OUTPUT_LINK.request(
+      audiocore::AudioUser::Audiobook, outputStarted_ ? audiocore::RequestKind::Play : audiocore::RequestKind::Start);
+  outputStarted_ = true;
+  if (result.verdict == audiocore::Verdict::Refused) {
+    outputCause_ = result.cause;
+    reportProblem(PlaybackProblem::Output, generation_);
+  } else {
+    waitingForOutput_ = true;
   }
-  waitingForOutput_ = true;
-  waitStartedMs_ = millis();
-  waitHeadphones_ = halAudio.output() == HalAudio::Output::Headphones;
   revision_++;
 }
 
 void AudiobookService::pause() {
   if (!open_ || (!playing_ && !waitingForOutput_)) return;
-  if (waitingForOutput_) halAudio.cancelWake();  // its checks would go on behind other screens
+  OUTPUT_LINK.cancel(audiocore::AudioUser::Audiobook);
   waitingForOutput_ = false;
   stopPlayback();
   savePosition();
   saveSettingsIfChanged();
+  revision_++;
+}
+
+void AudiobookService::pauseFor(const audiocore::OutputCause cause) {
+  if (!open_) return;
+  if (playing_ || waitingForOutput_) {
+    pause();
+  } else if (outputCause_ == audiocore::OutputCause::None) {
+    return;  // paused by the user: no output reason to replace
+  }
+  // A book already paused for an output reason shows the newer one.
+  outputCause_ = cause;
   revision_++;
 }
 
@@ -544,6 +568,7 @@ PlayerSnapshot AudiobookService::snapshot() const {
   s.waitingForOutput = waitingForOutput_;
   s.finished = finished_;
   s.problem = currentProblem();
+  s.outputCause = outputCause_;
   s.speedIndex = speedIndex_;
   s.volume = volume_;
   s.chapterCount = marks_.size();
@@ -577,40 +602,33 @@ void AudiobookService::savePosition() {
 
 void AudiobookService::tick() {
   if (!open_) return;
-  // A scan takes the module away from either output; waiting through it would
-  // end in an output error.
-  if ((playing_ || waitingForOutput_) && halAudio.link() == HalAudio::Link::Scanning) pause();
-  const bool headphones = halAudio.output() == HalAudio::Output::Headphones;
-  if (headphones != shownHeadphones_) {
-    shownHeadphones_ = headphones;
-    revision_++;  // screens show the output, even of a paused book
-  }
-  if (waitingForOutput_ && headphones != waitHeadphones_) {
-    // A switch made while waiting gets the full wait for the new output.
-    waitHeadphones_ = headphones;
-    waitStartedMs_ = millis();
-  }
   if (waitingForOutput_) {
-    const bool linkGone = headphones && !halAudio.waking() &&
-                          (halAudio.link() == HalAudio::Link::Failed || halAudio.link() == HalAudio::Link::None);
-    if (outputReady()) {
+    const audiocore::OutputPoll result = OUTPUT_LINK.poll(audiocore::AudioUser::Audiobook);
+    if (result.verdict == audiocore::Verdict::Ready) {
       waitingForOutput_ = false;
       revision_++;
       startPlayback();
-    } else if (halAudio.wakeFailed() || linkGone || millis() - waitStartedMs_ > LINK_WAIT_MS) {
-      // No clock after every step, failed, or nothing to connect to.
-      halAudio.cancelWake();
+    } else if (result.verdict != audiocore::Verdict::Working) {
+      if (result.verdict == audiocore::Verdict::None) LOG_ERR("ABK", "Output request dropped");
       waitingForOutput_ = false;
-      revision_++;
+      outputCause_ = result.verdict == audiocore::Verdict::Refused ? result.cause : audiocore::OutputCause::ModuleBusy;
       reportProblem(PlaybackProblem::Output, generation_);
-    } else if (outputSetUp()) {
-      halAudio.wakeOutput();  // checks the clock first; no-op while it runs
+      revision_++;
     }
-  } else if (playing_ && outputLost()) {
-    // The output changed while playing, or the headset link went away: hold
-    // here until it is ready rather than play into nothing.
-    stopPlayback();
-    waitForOutput();
+  } else if (playing_) {
+    // The lease ended: the output stopped, changed or was lost. Nothing resumes until Play.
+    const audiocore::OutputPoll result = OUTPUT_LINK.poll(audiocore::AudioUser::Audiobook);
+    if (result.verdict == audiocore::Verdict::Refused || result.verdict == audiocore::Verdict::None) {
+      const audiocore::OutputCause cause =
+          result.verdict == audiocore::Verdict::Refused ? result.cause : audiocore::OutputCause::ModuleBusy;
+      LOG_ERR("ABK", "Paused: %s, cause %u",
+              result.verdict == audiocore::Verdict::None ? "output lease dropped" : "output ended",
+              static_cast<unsigned>(cause));
+      pause();
+      outputCause_ = cause;
+      reportProblem(PlaybackProblem::Output, generation_);
+      revision_++;
+    }
   }
 
   const PlaybackProblem problem = currentProblem();
@@ -620,9 +638,10 @@ void AudiobookService::tick() {
   }
   // Checked every pass, not only on change: a retry can fail the same way.
   if (problem != PlaybackProblem::None && (playing_ || waitingForOutput_)) {
-    LOG_ERR("ABK", "Paused: %s", problem == PlaybackProblem::Track ? "track unreadable" : "no audio output");
-    if (problem == PlaybackProblem::Output) {
-      halAudio.note(playing_ ? "playback: no audio clock" : "playback: output not ready");
+    if (problem == PlaybackProblem::Track) {
+      LOG_ERR("ABK", "Paused: track unreadable");
+    } else {
+      LOG_ERR("ABK", "Paused: no audio output, cause %u", static_cast<unsigned>(outputCause_));
     }
     pause();
   }
@@ -755,8 +774,8 @@ bool AudiobookService::drainPipeline(PcmPipeline& pipeline, const uint32_t gener
   while (!quit_ && playing_ && generation == generation_.load()) {
     const size_t n = pipeline.read(mono_.get(), MONO_CHUNK);
     if (n == 0) return true;
-    // A short write means the module stopped clocking: stop here and let the
-    // caller count the stall instead of blocking on every chunk.
+    // A short write means the module stopped clocking: stop here instead of
+    // blocking on every chunk. HalAudio counts the stall.
     if (halAudio.write(mono_.get(), n, volume_.load()) < n) return false;
   }
   return false;
@@ -772,7 +791,6 @@ void AudiobookService::decoderLoop() {
     Codec activeCodec = Codec::Mp3;
     uint16_t activeTrack = UINT16_MAX;
     uint8_t appliedSpeed = speedIndex_.load();
-    uint32_t stalledMs = 0;
     MessageHeader header{};
     size_t payloadLen = 0;
     const uint8_t* payload = decoderPacket_.get() + sizeof(MessageHeader);
@@ -821,7 +839,6 @@ void AudiobookService::decoderLoop() {
             reportProblem(PlaybackProblem::Track, header.generation);
           }
           pipeline.reset();
-          stalledMs = 0;
           positionMs_ = static_cast<uint32_t>(header.startMs);
           break;
 
@@ -846,14 +863,8 @@ void AudiobookService::decoderLoop() {
             appliedSpeed = speed;
           }
           pipeline.write(pcm_.get(), static_cast<size_t>(frames), format.channels);
-          if (drainPipeline(pipeline, header.generation)) {
-            // The position moves only once the audio has gone out.
-            positionMs_ = static_cast<uint32_t>(header.startMs);
-            stalledMs = 0;
-          } else if (playing_ && header.generation == generation_.load()) {
-            stalledMs += WRITE_TIMEOUT_MS;
-            if (stalledMs >= OUTPUT_STALL_MS) reportProblem(PlaybackProblem::Output, header.generation);
-          }
+          // The position moves only once the audio has gone out.
+          if (drainPipeline(pipeline, header.generation)) positionMs_ = static_cast<uint32_t>(header.startMs);
           break;
         }
 

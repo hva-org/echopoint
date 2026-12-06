@@ -65,7 +65,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // Written on the main loop under the render lock, read by buildAudioSection.
   audiobook::PlayerSnapshot shown;
   bool audioBookOpen = false;
-  bool headphonesOut = false;
+  audiocore::OutputBadge outputBadge = audiocore::OutputBadge::Speaker;
   std::string cardTitle;
   char cardLine[96] = {};
   AudioControls::ChapterBar chapterBar;
@@ -94,6 +94,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // sheet fits. Set in render().
   bool compactAudio = false;
   uint32_t shownReadAloudRevision = 0;
+  // OUTPUT_LINK.revision() the Read Aloud card shows; the audiobook card keeps its own.
+  uint32_t shownReadAloudOutputRevision = 0;
   // Written on the main loop under the render lock, read by the section build.
   AudioControls::PlayState readAloudPlay = AudioControls::PlayState::Paused;
   bool readAloudActive = false;  // a session is open: the skips and the close button work

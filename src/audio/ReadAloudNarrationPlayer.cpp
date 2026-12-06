@@ -30,6 +30,8 @@
 #include <cstring>
 
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/AudiobookService.h"
 #include "audio/HalFileSource.h"
 #include "audio/ReadAloudSessionConfig.h"
@@ -313,18 +315,29 @@ void ReadAloudService::freeNarration() {
 }
 
 Error ReadAloudService::startNarration(const NarrationConfig& requested) {
+  const Error error = startNarrationSession(requested);
+  // A session that did not open gives the speaker back.
+  if (error != Error::None) releaseSpeakerIfStopped();
+  return error;
+}
+
+Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
   if (state_.load() != State::Idle) stop();
   if (tasksStuck_) {
     if (!joinTasks()) return Error::EngineInitFailed;
     releaseEngine();
   }
   setError(Error::None);
+  outputCause_ = audiocore::OutputCause::None;
   if (requested.tracks.empty() || requested.bookPath.empty()) return Error::NarrationUnreadable;
+  // A start that cannot work leaves the audiobook playing.
+  const Error refused = checkOutput();
+  if (refused != Error::None) return refused;
 
-  // The two never play together.
-  AUDIOBOOK.close();
+  // The audiobook stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   mode_ = Mode::Narration;
-  const Error output = openOutput();
+  const Error output = holdOutput();
   if (output != Error::None) {
     releaseEngine();
     return output;
@@ -354,6 +367,7 @@ Error ReadAloudService::startNarration(const NarrationConfig& requested) {
           static_cast<unsigned>(narr_->config.tracks.size()), audiobook::playbackSpeed(narr_->config.speedIndex),
           static_cast<unsigned>(batteryAtStart_), static_cast<unsigned>(psram.freeBytes),
           static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes));
+  audiobook::sampleSessionNow();
   return Error::None;
 }
 

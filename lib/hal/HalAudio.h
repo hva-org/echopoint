@@ -25,12 +25,14 @@
 //   channel in one step, which could fail only if another task took the
 //   freed memory in between.
 // - Before a stream starts, a short write of silence checks that the module
-//   clocks the bus; if not, wakeOutput() tries the commands that may restart
-//   it, checking after each one.
+//   clocks the bus (probeClock()).
 //
-// Threads: control calls (begin, output, scan, connect, poll, start/stop
-// stream, wake) belong to the main loop. write() belongs to one audio task,
-// and stopStream() must not run while that task is inside write().
+// The commands and streams are private: OutputLink (src/audio/AudioOutput.h) is
+// their only caller and decides when each is sent. Features read the queries and
+// call write() from their audio task.
+//
+// Threads: everything except write() belongs to the main loop. write() belongs
+// to one audio task, and stopStream() must not run while that task is inside it.
 
 #include <BoardConfig.h>
 
@@ -42,6 +44,10 @@
 #include <cstddef>
 #include <cstdint>
 
+namespace audiobook {
+class OutputLink;
+}
+
 class HalAudio {
  public:
   static constexpr uint32_t SAMPLE_RATE = 16000;
@@ -51,6 +57,13 @@ class HalAudio {
   enum class Output : uint8_t { Speaker, Headphones };
   enum class Link : uint8_t { None, Scanning, Connecting, Connected, Failed };
   enum class Clock : uint8_t { Unchecked, Running, Missing };
+  // Why the last link attempt failed: the module's CONNECT TIMEOUT, or no reply in time.
+  enum class LinkEnd : uint8_t { None, Timeout, NoReply };
+  // A command's result: queued in full, nothing needed, or not queued at all.
+  enum class Cmd : uint8_t { Queued, NotNeeded, Refused };
+  enum class Probe : uint8_t { Ok, NoClock, NoChannel, WriterBusy };
+  enum class StreamStart : uint8_t { Ok, NoDmaMemory, AmpFailed, WriterBusy };
+  enum class Tone : uint8_t { Played, NoClock, NoDmaMemory, AmpFailed, WriterBusy };
 
   struct Device {
     char address[metalio_bt::ADDRESS_LENGTH + 1] = {};
@@ -66,30 +79,9 @@ class HalAudio {
   };
   static constexpr size_t LOG_SIZE = 12;
 
-  // Opens the UART and takes the audio bus, without blocking or sending a
-  // command. Later calls return at once.
-  bool begin();
   bool isOpen() const { return open_; }
-
-  // Puts the module in the mode for `output`, if it is not already. For
-  // headphones with an address, also connects to that headset unless it is
-  // linked or a connect is running. Choosing the current output again sends
-  // nothing, so it never breaks a working link.
-  void selectOutput(Output output, const char* headsetAddress);
   Output output() const { return output_; }
-  // Sends the speaker commands again (speaker output only), unless a switch
-  // to the speaker is already queued.
-  void renewSpeakerMode();
-  // Headset mode, then a scan. Found devices are listed in device().
-  void startScan();
-  // Headset mode if needed, then a connect to `address`. Nothing is sent
-  // while that headset is linked or connecting: a second AT+CONNECT drops the
-  // link, and its reply would send a second AT+PP=1, which pauses.
-  void connect(const char* address);
 
-  // Sends queued commands, parses module replies and runs wakeOutput().
-  // Main loop only.
-  void poll();
   // Changes when the output, mode, link, device list, clock check or stream
   // changes; not for log lines.
   uint32_t revision() const { return revision_; }
@@ -105,24 +97,25 @@ class HalAudio {
   // A scan, or a connect this driver started, is running; another one would
   // overlap it. Links the module retries by itself do not count.
   bool isBusy() const { return link_ == Link::Scanning || connectPending_; }
-  // The module was put in the selected output's mode and had time to switch.
+  // A switch to the speaker cut short a connect that had gone out: its answer may still come, and poll()
+  // then sends the speaker commands once more. False once that happened, or after the module's timeout.
+  bool awaitsLateConnect() const;
+  // The module is in the selected output's mode and no queued command changes it.
+  bool modeKnown() const;
+  // modeKnown(), and the switch had time to settle.
   bool modeSettled() const;
+  LinkEnd linkEnd() const { return linkEnd_; }
+  // The last search ended by its time guard (SCAN_TIMEOUT_MS), without the module's INQ COMPLETE.
+  bool scanTimedOut() const { return scanTimedOut_; }
+  bool commandsQueued() const { return stepCount_ > 0; }
+  // Commands sent since boot.
+  uint32_t commandsSent() const { return commandsSent_; }
+  // Headset links lost since boot, by any cause.
+  uint32_t linkDrops() const { return linkDrops_; }
+  // Grows by WRITE_TIMEOUT_MS for each short write() while streaming; 0 after a full one.
+  uint32_t stallMs() const { return stallMs_.load(); }
 
-  // Makes sure the module clocks the bus for the selected output before a
-  // stream: a write of silence checks, and while it fails the next step is
-  // taken, with a check after each. Headphones: wait, then a full headset
-  // switch and reconnect (never a lone AT+PP=1, which toggles play/pause).
-  // Speaker: the speaker commands again. Each step goes to the Module Log.
-  // No-op while running or confirmed.
-  void wakeOutput();
-  // Lets a failed wake run again.
-  void resetWake();
-  // Stops a running wake. Whoever started one cancels it when it no longer
-  // waits, or its checks and reconnect would run behind other screens.
-  void cancelWake();
   bool clockConfirmed() const { return clockConfirmed_; }
-  bool wakeFailed() const { return wake_ == Wake::Failed; }
-  bool waking() const { return wake_ == Wake::Trying; }
   // The last check's result, for the Module Log; kept after its stream ends.
   Clock lastClock() const { return lastClock_; }
 
@@ -140,28 +133,52 @@ class HalAudio {
   const char* connectedAddress() const { return connected_.address; }
   const char* connectedName() const { return connected_.name; }
 
+  // Writes 16 kHz mono samples at `volume` (0-100), blocking until the DMA
+  // takes them. Returns the count written; less on a 100 ms clock timeout.
+  // The stream holder's audio task only.
+  size_t write(const int16_t* samples, size_t count, uint8_t volume);
+
+ private:
+  friend class audiobook::OutputLink;
+
+  // Opens the UART and takes the audio bus, without blocking or sending a
+  // command. Later calls return at once.
+  bool begin();
+  // Puts the module in the mode for `output`, if it is not already. Choosing
+  // the current output again sends nothing, so it never breaks a working link.
+  Cmd selectOutput(Output output);
+  // Sends the speaker commands again (speaker output only), unless a switch
+  // to the speaker is already queued.
+  Cmd renewSpeakerMode();
+  // Headset mode, then a scan. Found devices are listed in device().
+  Cmd startScan();
+  // Headset mode if needed, then a connect to `address`. Nothing is sent
+  // while that headset is linked or connecting: a second AT+CONNECT drops the
+  // link, and its reply would send a second AT+PP=1, which pauses.
+  Cmd connect(const char* address);
+  // Headset mode as at boot, then a connect to `address`: the sequence after
+  // which the module once clocked again.
+  Cmd relink(const char* address);
+  // Sends queued commands and parses module replies.
+  void poll();
+  // A short write of silence: Ok when the module clocked it all out.
+  Probe probeClock();
+
   // Creates the I2S channel now and keeps it, with its DMA buffers, until
   // releaseChannel(): streams and clock checks still get a fresh channel, made
   // in the same step as the old one is deleted. False when it cannot be
-  // created (not enough DMA-capable RAM). Requires begin(). One holder at a
-  // time: read aloud.
+  // created (not enough DMA-capable RAM). Requires begin().
   bool holdChannel();
   // Deletes a held channel, unless a stream still uses it (stopStream() does then).
   void releaseChannel();
-
   // Creates the I2S channel and starts it. The amplifier is enabled only
   // for speaker output in speaker mode.
-  bool startStream();
+  StreamStart startStream();
   // Stops the I2S channel, and deletes it unless it is held.
   void stopStream();
-  // Writes 16 kHz mono samples at `volume` (0-100), blocking until the DMA
-  // takes them. Returns the count written; less on a 100 ms clock timeout.
-  size_t write(const int16_t* samples, size_t count, uint8_t volume);
-
   // Plays a short tone from the calling task, for checking the output path.
-  bool playTestTone(uint32_t durationMs, uint8_t volume);
+  Tone playTestTone(uint32_t durationMs, uint8_t volume);
 
- private:
   enum class ModuleMode : uint8_t { Unknown, Speaker, Headset };
   // What sending a queued command means for the state above.
   enum class Action : uint8_t {
@@ -175,7 +192,6 @@ class HalAudio {
     MusicProfile,
     MusicStart,
   };
-  enum class Wake : uint8_t { Idle, Trying, Failed };
   struct Step {
     char text[32] = {};
     uint16_t delayAfterMs = 0;
@@ -185,9 +201,6 @@ class HalAudio {
   // A reply without a line end is taken as complete after this much quiet.
   static constexpr uint32_t PARTIAL_LINE_MS = 200;
   static constexpr uint32_t MUSIC_SETTLE_MS = 300;
-  static constexpr uint32_t WAKE_CHECK_MS = 1500;       // after each wake command
-  static constexpr uint32_t WAKE_READY_MS = 10000;      // for the link or mode a step needs
-  static constexpr uint32_t WAKE_RECONNECT_MS = 25000;  // the reconnect step
   // More than the I2S DMA ring holds (6 x 240 frames): success means the
   // module clocked the silence out.
   static constexpr size_t PROBE_FRAMES = 2048;
@@ -199,10 +212,10 @@ class HalAudio {
   // The end of a stream or a check: a held channel is only stopped, any other deleted.
   void closeI2s();
   void deleteI2s();
-  bool probeClock();
-  void pollWake(uint32_t now);
   void forgetClock() { clockConfirmed_ = false; }
-  void queue(const char* text, uint16_t delayAfterMs, Action action = Action::None);
+  bool hasRoom(size_t steps) const { return stepCount_ + steps <= MAX_STEPS; }
+  // False when the queue is full; callers check hasRoom() first for all their steps.
+  bool queue(const char* text, uint16_t delayAfterMs, Action action = Action::None);
   void clearQueue();
   void queueSpeakerMode();
   void queueHeadsetMode(bool forScan);
@@ -211,6 +224,8 @@ class HalAudio {
   void handle(const metalio_bt::Event& event);
   void setLink(Link link);
   void dropHeadsetLink();
+  // Every loss of the headset link goes through here, so linkDrops_ counts it.
+  void loseHeadset();
   void sendNow(const char* text);
   void receiveLine(const char* line);
   void addLog(char direction, const char* text);
@@ -238,10 +253,10 @@ class HalAudio {
 
   bool clockConfirmed_ = false;  // a check passed and nothing changed since
   Clock lastClock_ = Clock::Unchecked;
-  Wake wake_ = Wake::Idle;
-  uint8_t wakeStep_ = 0;
-  uint32_t wakeCheckAtMs_ = 0;
-  uint32_t wakeDeadlineMs_ = 0;
+  LinkEnd linkEnd_ = LinkEnd::None;
+  bool scanTimedOut_ = false;
+  uint32_t linkDrops_ = 0;
+  uint32_t commandsSent_ = 0;
 
   Step steps_[MAX_STEPS];
   size_t stepHead_ = 0;
@@ -263,6 +278,7 @@ class HalAudio {
 
   std::atomic<bool> streaming_{false};
   std::atomic<bool> writing_{false};  // the audio task is inside write()
+  std::atomic<uint32_t> stallMs_{0};
   // Stereo 32-bit I2S slots for one write() block; only the single writer uses it.
   int32_t slots_[WRITE_FRAMES * 2] = {};
 };

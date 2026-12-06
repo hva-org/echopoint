@@ -56,7 +56,9 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #if CROSSPOINT_AUDIOBOOK
+#include "activities/audio/AudioRestartActivity.h"
 #include "audio/AudioOutput.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/AudiobookService.h"
 #endif
 #if CROSSPOINT_TTS
@@ -362,7 +364,13 @@ bool deliver(const bleturner::Action action) {
 
 bool yieldForRadio() { return true; }        // the reader keeps no parser alive between pages
 bool fileTransferActive() { return false; }  // file transfer is a screen of its own: the radio is off there
-void restartIntoBook() { silentRestartToReader(); }
+void restartIntoBook() {
+#if CROSSPOINT_AUDIOBOOK
+  // A running audio session would end without a word: the page turner stays off instead.
+  if (audiobook::declineRestartForSession()) return;
+#endif
+  silentRestartToReader();
+}
 
 // The radio needs a steady clock while it is up or changing state.
 void holdFullSpeed(const bool hold) {
@@ -668,6 +676,13 @@ void enterDeepSleep(bool fromTimeout = false) {
 #if CROSSPOINT_TTS
   READ_ALOUD.stop();
 #endif
+#if CROSSPOINT_AUDIOBOOK
+  // The card shuts down below and no loop pass follows: write the session's end now.
+  audiobook::sessionBeforeSleep();
+  // The audio module can stay powered through the sleep (E-Ink 4 on USB, a failed power-off): it then must hold
+  // no headset link. The features are closed, so nothing streams.
+  OUTPUT_LINK.parkForSleep(audiobook::SLEEP_PARK_MS);
+#endif
 
   if (isQuickResumeSleep) {
     saveSleepFrameBuffer();
@@ -784,6 +799,10 @@ void setup() {
 #endif
 #endif
 
+#if CROSSPOINT_AUDIOBOOK
+  // Before HalSystem::begin(), which clears the last log lines after a reset that was not a panic.
+  audiobook::captureSessionAtReset();
+#endif
   HalSystem::begin();
   // checkPanic() clears the watchdog capture marker after a successful SD
   // dump, so retain the boot classification for the later activity route.
@@ -969,6 +988,14 @@ void setup() {
       break;
   }
 
+#if CROSSPOINT_AUDIOBOOK
+  audiobook::reportSessionAtBoot(rebootedFromPanic);
+  // A powered audio module keeps headset mode and its link across a restart: with the speaker chosen, and
+  // headphones switched On or saved, it is set to the speaker once. The bus opens here, before the first screen
+  // and the page turner take memory; the commands go out from the main loop.
+  OUTPUT_LINK.restoreChosen();
+#endif
+
   // Restore the light only after accepting the wake, so rejected wakes stay dark.
   // Brightness and warmth are always restored. A normal wake starts with the
   // light off unless Restore Light on Wake is enabled; silent maintenance
@@ -1041,6 +1068,11 @@ void setup() {
     // Skip normal home/reader routing: jump straight into the SD firmware picker.
     activityManager.replaceActivity(
         std::make_unique<SdFirmwareUpdateActivity>(renderer, mappedInputManager, /*recoveryMode=*/true));
+#if CROSSPOINT_AUDIOBOOK
+  } else if (audiobook::sessionReportPending()) {
+    // A reset cut off a running audio session: say which feature stopped and why, a panic's reason included.
+    activityManager.replaceActivity(std::make_unique<AudioRestartActivity>(renderer, mappedInputManager));
+#endif
   } else if (rebootedFromPanic) {
     // If we rebooted from a panic, go to crash report screen to show the panic info
     activityManager.goToCrashReport();
@@ -1123,6 +1155,8 @@ void loop() {
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   bool remoteActed = bleturner::tick(scene);
 #if CROSSPOINT_AUDIOBOOK
+  // The session record first: a Play reaches RTC memory before the output step can start the amplifier.
+  audiobook::tickSessionRecord(!scene.storageBusy);
   audiobook::tickOutput(!scene.storageBusy);
   AUDIOBOOK.tick();
 #endif
@@ -1258,6 +1292,26 @@ void loop() {
         } else {
           logSerial.print("TAP_ERR\n");
         }
+#if CROSSPOINT_AUDIOBOOK
+      } else if (cmd.startsWith("AUDIO_FAULT ")) {
+        // CMD:AUDIO_FAULT panic|wdt|restart|poweroff|turner: ends the device the way a fault would, with the
+        // audio session left open, or asks for the page turner's restart.
+        String kind = cmd.substring(12);
+        kind.trim();
+        if (kind == "turner") {
+          logSerial.print("AUDIO_FAULT_OK\n");
+          pageturner::restartIntoBook();
+        } else if (audiobook::isSessionFault(kind.c_str())) {
+          logSerial.print("AUDIO_FAULT_OK\n");
+          logSerial.flush();
+#if CROSSPOINT_SD_LOG
+          sdlog::flush();
+#endif
+          audiobook::injectSessionFault(kind.c_str());
+        } else {
+          logSerial.print("AUDIO_FAULT_ERR\n");
+        }
+#endif
 #endif
       }
 #if CROSSPOINT_GRAY16_TUNING

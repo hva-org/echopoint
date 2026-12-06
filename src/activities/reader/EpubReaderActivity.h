@@ -271,10 +271,19 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudService::Step readAloudStepShown = readaloud::ReadAloudService::Step::None;
   readaloud::ReadAloudService::Step readAloudStepSeen = readaloud::ReadAloudService::Step::None;
   unsigned long readAloudStepSinceMs = 0;
+  // The shown step's text, as an FNV-1a hash and a pixel width, and the output revision it was read
+  // at: its countdown is drawn again when the output moves on, and a narrower text first repaints the page.
+  uint32_t readAloudStepHash = 0;
+  uint32_t readAloudStepRevision = 0;
+  int16_t readAloudStepWidth = 0;
+  // A control-center start: the next tick claims the speaker without the render lock, the one after
+  // starts the session under it.
+  enum class StartPhase : uint8_t { None, Claim, Finish };
+  StartPhase readAloudStartPhase = StartPhase::None;
   // A start shows its steps at once; a resume only once one takes this long.
   uint32_t readAloudStepDelayMs = 0;
-  // The pause for an output that did not come up has been reported.
-  bool readAloudOutputFailureShown = false;
+  // The output reason a message last reported for the paused session; a newer reason is reported too.
+  audiocore::OutputCause readAloudOutputFailureShown = audiocore::OutputCause::None;
   // The play row's label the toolbar's More panel drew last (render writes, loop compares): the
   // panel is drawn again when reading changes under it.
   mutable std::atomic<StrId> morePlayShown{StrId::STR_TTS_START};
@@ -285,6 +294,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
   // the next page paint clears).
   std::atomic<bool> highlightPaintDeferred{false};
+  // When the low-memory return began holding the read-aloud tick (0: not held), and whether that was logged.
+  uint32_t readAloudHeldSinceMs = 0;
+  bool readAloudHeldLogged = false;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
     int spine = -1;
@@ -300,7 +312,8 @@ class EpubReaderActivity final : public ReaderActivity {
   void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);
-  void beginReadAloud(bool mayImport, bool stacked);
+  bool prepareReadAloudStart(bool mayImport, bool stacked);
+  void finishReadAloudStart(bool stacked);
   void startReadAloud();
   void toggleReadAloud();
   void restartReadAloud();

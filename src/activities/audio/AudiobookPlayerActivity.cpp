@@ -3,12 +3,12 @@
 #if CROSSPOINT_AUDIOBOOK
 
 #include <GfxRenderer.h>
-#include <HalAudio.h>
 #include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 
 #include <cstdio>
+#include <cstring>
 #include <utility>
 
 #include "I18nKeys.h"
@@ -33,6 +33,14 @@ constexpr int16_t TALL_BUTTON = 56;
 constexpr int16_t WIDE_BUTTON = 48;
 constexpr int16_t VOLUME_LABEL_WIDTH = 56;
 constexpr int16_t SPEED_LABEL_WIDTH = 80;
+
+// Playing and paused show in the play button; the line has text only for what it cannot say.
+void buildStatus(const audiobook::PlayerSnapshot& s, char* out, const size_t cap) {
+  out[0] = '\0';
+  const bool noteworthy = s.problem != audiobook::PlaybackProblem::None ||
+                          s.outputCause != audiocore::OutputCause::None || s.waitingForOutput || s.finished;
+  if (noteworthy) audiobook::playbackStateText(s, out, cap);
+}
 }  // namespace
 
 void AudiobookPlayerActivity::onEnter() {
@@ -41,7 +49,7 @@ void AudiobookPlayerActivity::onEnter() {
   app.on(ACTION_CONTROL, &AudiobookPlayerActivity::onControl, this);
   app.setScreen(&AudiobookPlayerActivity::screenFn, this);
 
-  // Opening scans the folder, parses chapters and starts the audio module
+  // Opening scans the folder, parses chapters and opens the audio bus
   // (about a second); show the loading line first. The open book needs none
   // of that, so it goes straight to the player.
   const bool alreadyOpen = AUDIOBOOK.owns(path);
@@ -71,6 +79,8 @@ void AudiobookPlayerActivity::refresh(const bool endDrag) {
   }
   shown = AUDIOBOOK.snapshot();
   shownRevision = AUDIOBOOK.revision();
+  shownOutputRevision = OUTPUT_LINK.revision();
+  shownBadge = OUTPUT_LINK.badge();
   chapterBar.show(shown);
   if (openFailed || !shown.open) {
     snprintf(statusLine, sizeof(statusLine), "%s", tr(STR_AUDIOBOOK_OPEN_FAILED));
@@ -82,11 +92,19 @@ void AudiobookPlayerActivity::refresh(const bool endDrag) {
   snprintf(chapterLine, sizeof(chapterLine), tr(STR_AUDIOBOOK_CHAPTER_POSITION),
            static_cast<unsigned>(shown.chapter + 1), static_cast<unsigned>(shown.chapterCount));
 
-  // Playing and paused show in the play button; text only for what it cannot say.
-  const bool noteworthy = shown.problem != audiobook::PlaybackProblem::None || shown.waitingForOutput || shown.finished;
-  snprintf(statusLine, sizeof(statusLine), "%s", noteworthy ? audiobook::playbackStateText(shown) : "");
+  buildStatus(shown, statusLine, sizeof(statusLine));
   snprintf(speedLabel, sizeof(speedLabel), "%gx", static_cast<double>(audiobook::playbackSpeed(shown.speedIndex)));
   snprintf(volumeLabel, sizeof(volumeLabel), "%u%%", static_cast<unsigned>(shown.volume));
+}
+
+// Most module events change neither the status line nor the output icon: each repaint is a screen refresh.
+bool AudiobookPlayerActivity::outputLineChanged() {
+  shownOutputRevision = OUTPUT_LINK.revision();
+  if (OUTPUT_LINK.badge() != shownBadge) return true;
+  if (openFailed || !shown.open) return false;
+  char line[sizeof(statusLine)];
+  buildStatus(AUDIOBOOK.snapshot(), line, sizeof(line));
+  return strcmp(line, statusLine) != 0;
 }
 
 void AudiobookPlayerActivity::changeVolume(const int delta) {
@@ -210,6 +228,9 @@ void AudiobookPlayerActivity::loop() {
   if (AUDIOBOOK.revision() != shownRevision || chapterBar.stale(AUDIOBOOK.snapshot())) {
     refresh();
     requestUpdate();
+  } else if (OUTPUT_LINK.revision() != shownOutputRevision && outputLineChanged()) {
+    refresh();
+    requestUpdate();
   }
 }
 
@@ -230,7 +251,6 @@ void AudiobookPlayerActivity::drawChapterBar(UiScreen& screen, const fui::Rect s
 void AudiobookPlayerActivity::extrasRow(UiScreen& screen, const fui::Rect band) {
   // [-] 1.25x [+]   [chapters]   [output]
   const int16_t size = band.height;
-  const bool headphones = halAudio.output() == HalAudio::Output::Headphones;
   const fui::Rect minus{band.x, band.y, size, size};
   const fui::Rect label{static_cast<int16_t>(minus.right()), band.y, SPEED_LABEL_WIDTH, size};
   const fui::Rect plus{static_cast<int16_t>(label.right()), band.y, size, size};
@@ -251,8 +271,7 @@ void AudiobookPlayerActivity::extrasRow(UiScreen& screen, const fui::Rect band) 
                       shown.speedIndex + 1 < audiobook::PLAYBACK_SPEED_COUNT);
   controls.iconButton(screen, chapters, AudioControls::Icon::Chapters, ACTION_CONTROL,
                       static_cast<int16_t>(Control::Chapters));
-  controls.iconButton(screen, output, headphones ? AudioControls::Icon::Headphones : AudioControls::Icon::Speaker,
-                      ACTION_CONTROL, static_cast<int16_t>(Control::Output));
+  controls.outputButton(screen, output, shownBadge, ACTION_CONTROL, static_cast<int16_t>(Control::Output));
 }
 
 void AudiobookPlayerActivity::volumeRow(UiScreen& screen, const fui::Rect band) {

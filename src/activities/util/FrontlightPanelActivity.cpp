@@ -22,7 +22,6 @@
 
 #if CROSSPOINT_AUDIOBOOK
 #include <BookModel.h>
-#include <HalAudio.h>
 #include <Logging.h>
 #include <Memory.h>
 
@@ -306,27 +305,18 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
       setVolume(volume + audiobook::AudioSettings::VOLUME_STEP);
       requestUpdate();
       return;
-    case AudioControl::Output:
-      // As on the headphones screen: a scan holds the output until it ends.
-      if (halAudio.link() == HalAudio::Link::Scanning) return;
-      if (audiobook::currentOutput() == HalAudio::Output::Headphones) {
-        audiobook::chooseOutput(HalAudio::Output::Speaker);
-      } else if (SETTINGS.audio.headsetAddress[0] != '\0') {
-        // A playing book pauses and resumes on the new output by itself.
-        audiobook::chooseOutput(HalAudio::Output::Headphones);
-      } else {
-        // Nothing to connect to: pair first. The panel closes on the way back
-        // so the screen under it repaints whole.
-        app.clearTapFlash();
-        auto next = makeUniqueNoThrow<BtHeadphonesActivity>(renderer, mappedInput);
-        if (!next) {
-          LOG_ERR("PANEL", "OOM: BtHeadphonesActivity");
-          return;
-        }
-        startActivityForResult(std::move(next), [](const ActivityResult&) { finish(); });
+    case AudioControl::Output: {
+      // Only the Audio Output screen changes the output. The panel closes on the
+      // way back so the screen under it repaints whole.
+      app.clearTapFlash();
+      auto next = makeUniqueNoThrow<BtHeadphonesActivity>(renderer, mappedInput);
+      if (!next) {
+        LOG_ERR("PANEL", "OOM: BtHeadphonesActivity");
         return;
       }
-      break;
+      startActivityForResult(std::move(next), [](const ActivityResult&) { finish(); });
+      return;
+    }
 #if CROSSPOINT_TTS
     case AudioControl::ReadAloudBack:
       if (READ_ALOUD.isActive()) READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Back);
@@ -364,36 +354,55 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
   }
   const audiobook::PlayerSnapshot next = AUDIOBOOK.snapshot();
   const bool bookOpen = AUDIOBOOK.isOpen() && next.open;
-  const bool headphones = audiobook::currentOutput() == HalAudio::Output::Headphones;
+  const audiocore::OutputBadge badge = OUTPUT_LINK.badge();
   char line[sizeof(cardLine)];
   std::string title;
   if (bookOpen) {
     title = AUDIOBOOK.title();
-    char chapter[32];
-    snprintf(chapter, sizeof(chapter), tr(STR_AUDIOBOOK_CHAPTER_POSITION), static_cast<unsigned>(next.chapter + 1),
-             static_cast<unsigned>(next.chapterCount));
-    snprintf(line, sizeof(line), "%s - %s", chapter, audiobook::playbackStateText(next));
+    char state[64];
+    audiobook::playbackStateText(next, state, sizeof(state));
+    if (next.waitingForOutput || next.outputCause != audiocore::OutputCause::None) {
+      // The output's countdown or reason takes the whole line.
+      snprintf(line, sizeof(line), "%s", state);
+    } else {
+      char chapter[32];
+      snprintf(chapter, sizeof(chapter), tr(STR_AUDIOBOOK_CHAPTER_POSITION), static_cast<unsigned>(next.chapter + 1),
+               static_cast<unsigned>(next.chapterCount));
+      snprintf(line, sizeof(line), "%s - %s", chapter, state);
+    }
   } else {
-    // While nothing plays, the second line is free for the headphones' state.
-    const char* output = audiobook::outputStatus();
+    // While nothing plays, the second line shows the output's state, or why the book stopped.
+    char output[64];
+    audiobook::outputStatus(output, sizeof(output));
     if (recentPath.empty()) {
       title = tr(STR_AUDIOBOOK_NO_AUDIOBOOK);
       snprintf(line, sizeof(line), "%s", output[0] != '\0' ? output : tr(STR_BROWSE_FILES));
     } else {
       title = recentTitle;
-      snprintf(line, sizeof(line), "%s", output[0] != '\0' ? output : tr(STR_AUDIOBOOK_NOT_PLAYING));
+      const char* text = output[0] != '\0' ? output : tr(STR_AUDIOBOOK_NOT_PLAYING);
+#if CROSSPOINT_TTS
+      // Why the book closed, when another feature took the audio output. A search, a connect that runs
+      // or a connect that failed says more and keeps the line.
+      const bool linkNews = OUTPUT_LINK.hasNews();
+      if (!linkNews && AUDIOBOOK.stoppedBy() == audiocore::AudioUser::ReadAloud) {
+        text = tr(STR_TTS_AUDIOBOOK_STOPPED_FOR_READ_ALOUD);
+      } else if (!linkNews && AUDIOBOOK.stoppedBy() == audiocore::AudioUser::ReadAlong) {
+        text = tr(STR_TTS_AUDIOBOOK_STOPPED_FOR_NARRATION);
+      }
+#endif
+      snprintf(line, sizeof(line), "%s", text);
     }
   }
   shownBookRevision = AUDIOBOOK.revision();
-  shownOutputRevision = halAudio.revision();
-  const bool changed = bookOpen != audioBookOpen || headphones != headphonesOut || title != cardTitle ||
+  shownOutputRevision = OUTPUT_LINK.revision();
+  const bool changed = bookOpen != audioBookOpen || badge != outputBadge || title != cardTitle ||
                        strcmp(line, cardLine) != 0 || chapterBar.stale(next) ||
                        AudioControls::playState(next) != AudioControls::playState(shown) ||
                        next.chapterLengthMs != shown.chapterLengthMs;
   shown = next;
   chapterBar.show(next);
   audioBookOpen = bookOpen;
-  headphonesOut = headphones;
+  outputBadge = badge;
   if (title != cardTitle) cardTitle = std::move(title);
   memcpy(cardLine, line, sizeof(cardLine));
   return changed;
@@ -410,27 +419,33 @@ bool FrontlightPanelActivity::showAudioRows() const {
 #if CROSSPOINT_TTS
 bool FrontlightPanelActivity::refreshReadAloud() {
   shownReadAloudRevision = READ_ALOUD.revision();
+  shownReadAloudOutputRevision = OUTPUT_LINK.revision();
   AudioControls::PlayState play = AudioControls::PlayState::Paused;
   const char* stateText = tr(STR_AUDIOBOOK_NOT_PLAYING);
   const readaloud::State state = READ_ALOUD.state();
   const readaloud::ReadAloudService::Step step = READ_ALOUD.step();
+  const bool paused = state != readaloud::State::Idle && READ_ALOUD.isPaused();
   if (step != readaloud::ReadAloudService::Step::None) {
     play = AudioControls::PlayState::Waiting;
-    stateText = readaloud::ReadAloudService::stepText(step);
   } else if (state != readaloud::State::Idle) {
-    const bool paused = READ_ALOUD.isPaused();
     play = paused ? AudioControls::PlayState::Paused : AudioControls::PlayState::Playing;
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
-    // A pause because the output did not come up says so.
-    if (paused && READ_ALOUD.lastError() == readaloud::Error::OutputFailed) {
-      stateText = audiobook::currentOutput() == HalAudio::Output::Headphones ? tr(STR_TTS_NO_HEADPHONES)
-                                                                             : tr(STR_TTS_NO_SPEAKER);
-    }
   }
-  // As the audiobook card: "Playing - 1.25x".
   char line[sizeof(readAloudLine)];
-  snprintf(line, sizeof(line), "%s - %gx", stateText,
-           static_cast<double>(audiobook::playbackSpeed(SETTINGS.readAloud.speedIndex)));
+  line[0] = '\0';
+  // A step, or the reason a session paused or a start was refused, fills the line without the speed.
+  const audiocore::OutputCause cause = READ_ALOUD.outputCause();
+  if (step != readaloud::ReadAloudService::Step::None) {
+    readaloud::ReadAloudService::stepText(step, line, sizeof(line));
+  } else if ((state == readaloud::State::Idle || paused) && READ_ALOUD.lastError() == readaloud::Error::OutputFailed &&
+             cause != audiocore::OutputCause::None) {
+    OUTPUT_LINK.causeText(cause, audiobook::TextForm::Short, line, sizeof(line));
+  }
+  if (line[0] == '\0') {
+    // As the audiobook card: "Playing - 1.25x".
+    snprintf(line, sizeof(line), "%s - %gx", stateText,
+             static_cast<double>(audiobook::playbackSpeed(SETTINGS.readAloud.speedIndex)));
+  }
   const bool active = READ_ALOUD.isActive();
   if (play == readAloudPlay && active == readAloudActive && strcmp(line, readAloudLine) == 0) return false;
   RenderLock lock(*this);
@@ -611,14 +626,16 @@ void FrontlightPanelActivity::loop() {
 #endif
   // Repaint for a changed play state, output or shown minute, not for every
   // module reply.
-  if ((AUDIOBOOK.revision() != shownBookRevision || halAudio.revision() != shownOutputRevision ||
+  if ((AUDIOBOOK.revision() != shownBookRevision || OUTPUT_LINK.revision() != shownOutputRevision ||
        chapterBar.stale(AUDIOBOOK.snapshot())) &&
       refreshAudio()) {
     requestUpdate();
   }
 #if CROSSPOINT_TTS
   // Every model-load chunk bumps the revision; only a changed look repaints.
-  if (readAloudShown && READ_ALOUD.revision() != shownReadAloudRevision && refreshReadAloud()) {
+  if (readAloudShown &&
+      (READ_ALOUD.revision() != shownReadAloudRevision || OUTPUT_LINK.revision() != shownReadAloudOutputRevision) &&
+      refreshReadAloud()) {
     requestUpdate();
   }
 #endif
@@ -991,9 +1008,7 @@ void FrontlightPanelActivity::buildAudioSection(UiScreen& screen) {
   audioControls.iconButton(screen, down, AudioControls::Icon::VolumeLow, ACTION_AUDIO, value(AudioControl::VolumeDown));
   AudioControls::slimSlider(screen, slider, volume, 100, ACTION_AUDIO, value(AudioControl::VolumeSet));
   audioControls.iconButton(screen, up, AudioControls::Icon::VolumeHigh, ACTION_AUDIO, value(AudioControl::VolumeUp));
-  audioControls.iconButton(screen, output,
-                           headphonesOut ? AudioControls::Icon::Headphones : AudioControls::Icon::Speaker, ACTION_AUDIO,
-                           value(AudioControl::Output));
+  audioControls.outputButton(screen, output, outputBadge, ACTION_AUDIO, value(AudioControl::Output));
 }
 #endif
 

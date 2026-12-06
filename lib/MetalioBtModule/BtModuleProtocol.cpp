@@ -80,10 +80,12 @@ Event parseLine(const char* line) {
       event.type = EventType::ModeSet;
       event.mode = static_cast<uint8_t>(digit - '0');
     }
-  } else if (std::strstr(line, "SLC CONNECT SUCCESS")) {
-    // The hands-free service link that follows the audio link's
-    // "CONNECT SUCCESS". Taking it as a second connect sent a second AT+PP=1,
-    // which paused the stream (seen on the device).
+  } else if (std::strstr(line, "SLC CONNECT")) {
+    // The hands-free service link, not the audio link. Taking "SLC CONNECT
+    // SUCCESS" as a second connect sent a second AT+PP=1, which paused the
+    // stream. "SLC CONNECT TIMEOUT" came next to a REMOTE DISCON, before or
+    // after it; REMOTE DISCON is what ends the audio link (both seen on the
+    // device).
   } else if (std::strstr(line, "CONNECT SUCCESS")) {
     event.type = EventType::Connected;
   } else if (std::strstr(line, "REMOTE DISCON")) {
