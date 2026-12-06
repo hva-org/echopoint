@@ -179,3 +179,20 @@ gtest_discover_tests(AudioSettingsJsonTest)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME output_writers_guard
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_writers_guard.py)
+
+add_executable(AudioSessionCoreTest AudioSessionCoreTest.cpp)
+target_include_directories(AudioSessionCoreTest PRIVATE
+  ${REPO_ROOT}/lib/AudioCore
+  ${REPO_ROOT}/lib/Serialization
+)
+target_link_libraries(AudioSessionCoreTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(AudioSessionCoreTest)
+
+# The audio session record's call sites in main.cpp, the speaker owner and the three start points, and the
+# order of its RTC writes.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME session_record_wiring
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_session_record_wiring.py)

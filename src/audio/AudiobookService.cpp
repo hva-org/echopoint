@@ -18,6 +18,7 @@
 #include "activities/reader/ProgressFile.h"
 #include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/HalFileSource.h"
 
 namespace audiobook {
@@ -332,6 +333,7 @@ bool AudiobookService::open(const std::string& path) {
   RECENT_BOOKS.saveToFile();
   LOG_INF("ABK", "Opened %s: %u track(s), %u chapter(s)", title_.c_str(), static_cast<unsigned>(trackCount()),
           static_cast<unsigned>(marks_.size()));
+  audiobook::sampleSessionNow();
   revision_++;
   return true;
 }

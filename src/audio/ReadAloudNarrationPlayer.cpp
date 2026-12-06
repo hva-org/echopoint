@@ -31,6 +31,7 @@
 
 #include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/AudiobookService.h"
 #include "audio/HalFileSource.h"
 #include "audio/ReadAloudSessionConfig.h"
@@ -366,6 +367,7 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
           static_cast<unsigned>(narr_->config.tracks.size()), audiobook::playbackSpeed(narr_->config.speedIndex),
           static_cast<unsigned>(batteryAtStart_), static_cast<unsigned>(psram.freeBytes),
           static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes));
+  audiobook::sampleSessionNow();
   return Error::None;
 }
 

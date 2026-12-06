@@ -23,27 +23,35 @@ class AudioOwnerCore {
   using StopFn = void (*)(AudioUser takenBy);
   // Pauses the holder's playback for `cause`. The holder keeps the speaker.
   using PauseFn = void (*)(OutputCause cause);
+  // Told the new holder after every change: a claim that changes it, and a release that clears it.
+  using HolderFn = void (*)(AudioUser holder);
 
   constexpr AudioOwnerCore(StopFn audiobook, StopFn readAloud, StopFn readAlong, PauseFn pauseAudiobook = nullptr,
-                           PauseFn pauseReadAloud = nullptr, PauseFn pauseReadAlong = nullptr)
+                           PauseFn pauseReadAloud = nullptr, PauseFn pauseReadAlong = nullptr,
+                           HolderFn holderChanged = nullptr)
       : stops_{nullptr, audiobook, readAloud, readAlong},
-        pauses_{nullptr, pauseAudiobook, pauseReadAloud, pauseReadAlong} {}
+        pauses_{nullptr, pauseAudiobook, pauseReadAloud, pauseReadAlong},
+        holderChanged_(holderChanged) {}
 
   // `user` is about to play. A different holder is stopped first. Returns the feature that was
   // stopped, or None.
   AudioUser claim(const AudioUser user) {
     if (user == AudioUser::None) return AudioUser::None;
     const AudioUser previous = holder_.exchange(user);
-    if (previous == AudioUser::None || previous == user) return AudioUser::None;
+    if (previous == user) return AudioUser::None;
     // The stopped feature's release() finds the new holder and leaves it.
-    if (const StopFn stop = stops_[static_cast<uint8_t>(previous)]) stop(user);
+    if (previous != AudioUser::None) {
+      if (const StopFn stop = stops_[static_cast<uint8_t>(previous)]) stop(user);
+    }
+    if (holderChanged_) holderChanged_(user);
     return previous;
   }
 
   // `user` stopped playing. A claim by another feature since then is kept.
   void release(const AudioUser user) {
+    if (user == AudioUser::None) return;
     AudioUser expected = user;
-    holder_.compare_exchange_strong(expected, AudioUser::None);
+    if (holder_.compare_exchange_strong(expected, AudioUser::None) && holderChanged_) holderChanged_(AudioUser::None);
   }
 
   // Calls only the current holder's pause hook and leaves it the holder. Returns the paused feature,
@@ -63,6 +71,7 @@ class AudioOwnerCore {
   std::atomic<AudioUser> holder_{AudioUser::None};
   StopFn stops_[4];
   PauseFn pauses_[4];
+  HolderFn holderChanged_;
 };
 
 }  // namespace audiocore

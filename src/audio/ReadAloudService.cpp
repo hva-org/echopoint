@@ -30,6 +30,7 @@
 #include "CrossPointSettings.h"
 #include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
+#include "audio/AudioSessionRecord.h"
 #include "audio/AudiobookService.h"
 #include "audio/ReadAloudSessionConfig.h"
 #include "util/TaskWatchdog.h"
@@ -691,6 +692,7 @@ void ReadAloudService::finishLoading() {
   LOG_INF("TTS", "Memory after: PSRAM free %u largest %u; internal free %u largest %u",
           static_cast<unsigned>(psram.freeBytes), static_cast<unsigned>(psram.largestBlockBytes),
           static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes));
+  audiobook::sampleSessionNow();
 }
 
 bool ReadAloudService::startTasks() {

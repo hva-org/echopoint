@@ -4,6 +4,7 @@
 
 #include <Logging.h>
 
+#include "AudioSessionRecord.h"
 #include "AudiobookService.h"
 #if CROSSPOINT_TTS
 #include "ReadAloudService.h"
@@ -37,9 +38,10 @@ void pauseReadAloud(const audiocore::OutputCause cause) { READ_ALOUD.pauseFor(ca
 audiocore::AudioOwnerCore& audioOwner() {
 #if CROSSPOINT_TTS
   static audiocore::AudioOwnerCore owner(stopAudiobook, stopReadAloud, stopReadAloud, pauseAudiobook, pauseReadAloud,
-                                         pauseReadAloud);
+                                         pauseReadAloud, sessionHolderChanged);
 #else
-  static audiocore::AudioOwnerCore owner(stopAudiobook, nullptr, nullptr, pauseAudiobook, nullptr, nullptr);
+  static audiocore::AudioOwnerCore owner(stopAudiobook, nullptr, nullptr, pauseAudiobook, nullptr, nullptr,
+                                         sessionHolderChanged);
 #endif
   return owner;
 }

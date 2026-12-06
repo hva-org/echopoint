@@ -152,4 +152,66 @@ TEST_F(AudioOwnerCorePauseTest, PauseKeepsHolder) {
   EXPECT_TRUE(stops.empty());
 }
 
+struct Seen {
+  AudioUser holder;
+  size_t stopsBefore;  // stops made before the observer was told
+};
+
+std::vector<Seen> seen;
+
+void holderSeen(const AudioUser holder) { seen.push_back({holder, stops.size()}); }
+
+class AudioOwnerCoreObserverTest : public AudioOwnerCoreTest {
+ protected:
+  AudioOwnerCore observed{stopAudiobook, stopReadAloud, stopReadAloud, nullptr, nullptr, nullptr, holderSeen};
+  void SetUp() override {
+    AudioOwnerCoreTest::SetUp();
+    seen.clear();
+    owner = &observed;
+  }
+};
+
+TEST_F(AudioOwnerCoreObserverTest, ObserverSeesClaimAndSwitch) {
+  observed.claim(AudioUser::ReadAloud);
+  ASSERT_EQ(seen.size(), 1u);
+  EXPECT_EQ(seen[0].holder, AudioUser::ReadAloud);
+
+  // Once, after Read Aloud was stopped; its own releases find the new holder and report nothing.
+  EXPECT_EQ(observed.claim(AudioUser::Audiobook), AudioUser::ReadAloud);
+  ASSERT_EQ(seen.size(), 2u);
+  EXPECT_EQ(seen[1].holder, AudioUser::Audiobook);
+  EXPECT_EQ(seen[1].stopsBefore, 1u);
+}
+
+TEST_F(AudioOwnerCoreObserverTest, ObserverSeesReleaseOnlyWhenItClears) {
+  observed.claim(AudioUser::ReadAlong);
+  seen.clear();
+  observed.release(AudioUser::Audiobook);
+  EXPECT_TRUE(seen.empty());
+  observed.release(AudioUser::ReadAlong);
+  ASSERT_EQ(seen.size(), 1u);
+  EXPECT_EQ(seen[0].holder, AudioUser::None);
+  observed.release(AudioUser::ReadAlong);
+  EXPECT_EQ(seen.size(), 1u);
+}
+
+TEST_F(AudioOwnerCoreObserverTest, ObserverSilentWithoutChange) {
+  observed.claim(AudioUser::Audiobook);
+  seen.clear();
+  observed.claim(AudioUser::Audiobook);
+  observed.release(AudioUser::ReadAloud);
+  observed.claim(AudioUser::None);
+  observed.release(AudioUser::None);
+  EXPECT_TRUE(seen.empty());
+  EXPECT_EQ(observed.holder(), AudioUser::Audiobook);
+
+  observed.release(AudioUser::Audiobook);
+  seen.clear();
+  // With no holder, release(None) would succeed without its guard.
+  observed.release(AudioUser::None);
+  observed.claim(AudioUser::None);
+  EXPECT_TRUE(seen.empty());
+  EXPECT_EQ(observed.holder(), AudioUser::None);
+}
+
 }  // namespace
