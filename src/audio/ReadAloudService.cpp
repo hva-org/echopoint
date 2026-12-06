@@ -24,6 +24,7 @@
 #include <vtts_text.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include "CrossPointSettings.h"
@@ -120,11 +121,6 @@ constexpr UBaseType_t SYNTH_PRIORITY = 5;
 constexpr uint32_t DRAIN_STOP_MS = 2000;
 constexpr uint32_t STOP_WAIT_MS = 3000;
 constexpr uint32_t PAUSE_WAIT_MS = 500;
-// HalAudio::write gives up after 100 ms without a module clock.
-constexpr uint32_t WRITE_TIMEOUT_MS = 100;
-constexpr uint32_t OUTPUT_STALL_MS = 2000;
-// Covers a reconnect inside HalAudio::wakeOutput().
-constexpr unsigned long LINK_WAIT_MS = 45000;
 constexpr size_t LOAD_CHUNK_BYTES = 64 * 1024;
 constexpr size_t LOAD_IO_BYTES = 8 * 1024;
 
@@ -444,21 +440,30 @@ void ReadAloudService::freeSession() {
   if (modelFile_) modelFile_.close();
   if (loadBuffer_) heap_caps_free(loadBuffer_);
   loadBuffer_ = nullptr;
-  halAudio.releaseChannel();  // also after a failed start; the session's tasks have stopped
+  OUTPUT_LINK.releaseChannel(user());  // also after a failed start; the session's tasks have stopped
 }
 
-Error ReadAloudService::openOutput() {
-  if (!audiobook::ensureOutput()) {
-    LOG_ERR("TTS", "Audio output did not open");
+audiocore::AudioUser ReadAloudService::user() const {
+  return mode_ == Mode::Narration ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
+}
+
+Error ReadAloudService::checkOutput() {
+  const audiocore::OutputCause cause = OUTPUT_LINK.open() ? OUTPUT_LINK.refusalAtOnce() : audiocore::OutputCause::NoBus;
+  if (cause == audiocore::OutputCause::None) return Error::None;
+  LOG_ERR("TTS", "Start refused: output cause %u", static_cast<unsigned>(cause));
+  noteRefusedStart(cause);
+  return Error::OutputFailed;
+}
+
+Error ReadAloudService::holdOutput() {
+  // Before the session's own buffers: the channel's DMA buffers need internal RAM that those take.
+  const audiocore::OutputCause cause = OUTPUT_LINK.holdChannel(user());
+  if (cause != audiocore::OutputCause::None) {
+    LOG_ERR("TTS", "Audio channel not held: output cause %u", static_cast<unsigned>(cause));
+    noteRefusedStart(cause);  // still Idle: the card says why
     return Error::OutputFailed;
   }
-  // Before the session's own buffers: the channel's DMA buffers need internal RAM that those take.
-  if (!halAudio.holdChannel()) {
-    LOG_ERR("TTS", "No memory for the audio channel");
-    return Error::OutputNoMemory;
-  }
-  // The speaker played when its commands went out again for each session.
-  halAudio.renewSpeakerMode();
+  nextKind_ = audiocore::RequestKind::Start;
   return Error::None;
 }
 
@@ -482,10 +487,14 @@ Error ReadAloudService::startTts(const Config& requested) {
   if (config.cores != 1) config.cores = 2;
 
   setError(Error::None);
+  outputCause_ = audiocore::OutputCause::None;
   silentFailures_ = 0;  // no synth task runs yet
   Error error = prepare(config);
   if (error != Error::None) return error;
   if (needsImport_) return Error::LexiconImportFailed;
+  // A start that cannot work leaves the audiobook playing.
+  error = checkOutput();
+  if (error != Error::None) return error;
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
@@ -502,7 +511,7 @@ Error ReadAloudService::startTts(const Config& requested) {
   config_ = config;
   batteryAtStart_ = static_cast<uint8_t>(powerManager.getBatteryPercentage());
 
-  const Error output = openOutput();
+  const Error output = holdOutput();
   if (output != Error::None) {
     freeSession();
     return output;
@@ -559,7 +568,6 @@ void ReadAloudService::resetSessionCounters() {
   underruns_ = 0;
   loggedUnderruns_ = 0;
   sentEnds_ = 0;
-  stalledMs_ = 0;
   totalUtterances_ = 0;
   totalEngineMs_ = 0;
   totalSynthMs_ = 0;
@@ -722,6 +730,9 @@ bool ReadAloudService::joinTasks() {
 }
 
 void ReadAloudService::stop() {
+  // A stopped session keeps no output reason: a paused one ends with no error.
+  outputCause_ = audiocore::OutputCause::None;
+  if (lastError() == Error::OutputFailed) lastError_ = static_cast<uint8_t>(Error::None);
   if (state_.load() == State::Idle && !tasksStuck_) {
     releaseSpeakerIfStopped();
     return;
@@ -729,7 +740,7 @@ void ReadAloudService::stop() {
   const bool wasActive = state_.load() == State::Active;
   quit_ = true;
   userPaused_ = true;  // nothing else starts while stopping
-  if (waiting_) halAudio.cancelWake();
+  OUTPUT_LINK.cancel(user());
   waiting_ = false;
   stopStream();
   const bool joined = joinTasks();
@@ -784,7 +795,7 @@ void ReadAloudService::logSessionEnd() {
 void ReadAloudService::pause() {
   if (state_.load() == State::Idle) return;
   userPaused_ = true;
-  if (waiting_) halAudio.cancelWake();  // its checks would go on behind other screens
+  OUTPUT_LINK.cancel(user());  // a request would go on behind other screens
   waiting_ = false;
   stopStream();
   revision_++;
@@ -793,11 +804,35 @@ void ReadAloudService::pause() {
 void ReadAloudService::resume() {
   if (state_.load() == State::Idle) return;
   userPaused_ = false;
-  stalledMs_ = 0;
   if (lastError() == Error::OutputFailed) lastError_ = static_cast<uint8_t>(Error::None);
-  halAudio.resetWake();  // a failed check may run again
+  outputCause_ = audiocore::OutputCause::None;
+  // A press may connect and re-link; before the output first came up, the speaker is set up again.
+  nextKind_ = outputUp_.load() ? audiocore::RequestKind::Play : audiocore::RequestKind::Start;
   awaitingAudio_ = true;
   revision_++;
+}
+
+void ReadAloudService::pauseFor(const audiocore::OutputCause cause) {
+  if (state_.load() == State::Idle) return;
+  if (userPaused_.load()) {
+    // Already paused for an output reason: the newer one replaces it. A user's own pause stays as it is.
+    if (outputCause_.load() != audiocore::OutputCause::None) {
+      outputCause_ = cause;
+      revision_++;
+    }
+    return;
+  }
+  // A session in a drain gap is still paused.
+  LOG_INF("TTS", "Paused for output cause %u", static_cast<unsigned>(cause));
+  pause();
+  outputCause_ = cause;
+  setError(Error::OutputFailed);
+}
+
+void ReadAloudService::noteRefusedStart(const audiocore::OutputCause cause) {
+  if (state_.load() != State::Idle) return;
+  outputCause_ = cause;
+  setError(Error::OutputFailed);
 }
 
 void ReadAloudService::toggle() {
@@ -810,28 +845,31 @@ void ReadAloudService::toggle() {
 
 ReadAloudService::Step ReadAloudService::step() const {
   if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_) return Step::None;
-  if (!outputUp_.load() || waiting_) {
-    return halAudio.output() == HalAudio::Output::Headphones ? Step::Headphones : Step::Speaker;
-  }
+  if (!outputUp_.load() || waiting_) return Step::Output;
   if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
   // The model loads once; later the voice waits only for its next sentence.
   return state_.load() == State::Loading ? Step::Voice : Step::None;
 }
 
-const char* ReadAloudService::stepText(const Step step) {
+size_t ReadAloudService::stepText(const Step step, char* out, const size_t cap) {
+  if (!out || cap == 0) return 0;
+  out[0] = '\0';
+  const char* text = "";
   switch (step) {
     case Step::None:
-      return "";
-    case Step::Speaker:
-      return tr(STR_TTS_STEP_SPEAKER);
-    case Step::Headphones:
-      return tr(STR_AUDIOBOOK_CONNECTING_HEADPHONES);
+      break;
+    case Step::Output:
+      return OUTPUT_LINK.progressText(out, cap);
     case Step::Voice:
-      return tr(STR_TTS_LOADING);
+      text = tr(STR_TTS_LOADING);
+      break;
     case Step::Narration:
-      return tr(STR_TTS_STEP_NARRATION);
+      text = tr(STR_TTS_STEP_NARRATION);
+      break;
   }
-  return "";
+  const int written = snprintf(out, cap, "%s", text);
+  if (written <= 0) return 0;
+  return std::min(static_cast<size_t>(written), cap - 1);
 }
 
 void ReadAloudService::setReaderOpen(const bool open) {
@@ -951,7 +989,7 @@ void ReadAloudService::stopStream() {
   streamOn_ = false;
   const unsigned long start = millis();
   while (outBusy_.load() && millis() - start < PAUSE_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(5));
-  halAudio.stopStream();
+  OUTPUT_LINK.stopStream(user());
   endsAtStreamOff_ = sentEnds_.load();
   revision_++;
 }
@@ -986,15 +1024,14 @@ void ReadAloudService::tick() {
     stop();  // the engine failed in a task
     return;
   }
-  // A scan takes the module away from either output.
-  if (!userPaused_.load() && halAudio.link() == HalAudio::Link::Scanning) pause();
   tickOutput();
 }
 
 void ReadAloudService::tickOutput() {
+  using audiocore::Verdict;
   const unsigned long now = millis();
   if (isPaused()) {
-    if (waiting_) halAudio.cancelWake();
+    OUTPUT_LINK.cancel(user());
     waiting_ = false;
     stopStream();
     drainedSinceMs_ = 0;
@@ -1002,19 +1039,20 @@ void ReadAloudService::tickOutput() {
   }
 
   if (streamOn_.load()) {
-    if (audiobook::outputLost()) {
-      // The output changed, or the headset link went away: hold until it is ready again.
-      stopStream();
-    } else if (stalledMs_.load() >= OUTPUT_STALL_MS) {
-      halAudio.note("read-aloud: no audio clock");
-      LOG_ERR("TTS", "Paused: no audio output");
-      userPaused_ = true;
-      setError(Error::OutputFailed);
-      stopStream();
+    const audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
+    if (p.verdict == Verdict::Refused) {
+      pauseForOutput(p.cause);
+    } else if (p.verdict == Verdict::None) {
+      LOG_ERR("TTS", "Output lease dropped while streaming");
+      pauseForOutput(audiocore::OutputCause::ModuleBusy);
     } else if (pending_.load() <= 0 && bufferedSamples_.load() <= 0) {
-      // Nothing left to say: close the stream after a while so the amplifier turns off.
+      // Nothing left to say: close the stream after a while so the amplifier turns off. The next
+      // stream asks to continue on the same link.
       if (drainedSinceMs_ == 0) drainedSinceMs_ = now;
-      if (now - drainedSinceMs_ > DRAIN_STOP_MS) stopStream();
+      if (now - drainedSinceMs_ > DRAIN_STOP_MS) {
+        stopStream();
+        nextKind_ = audiocore::RequestKind::Continue;
+      }
     } else {
       drainedSinceMs_ = 0;
     }
@@ -1022,48 +1060,39 @@ void ReadAloudService::tickOutput() {
   }
 
   drainedSinceMs_ = 0;
-  // A session brings its output up first, before anything is queued.
+  // A session brings its output up first, before anything is queued. With nothing to say it holds
+  // no request; a request that failed meanwhile still pauses it.
   if (outputUp_.load() && pending_.load() <= 0 && bufferedSamples_.load() <= 0) {
-    if (waiting_) halAudio.cancelWake();
+    const audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
+    if (p.verdict == Verdict::Refused) {
+      pauseForOutput(p.cause);
+      return;
+    }
+    OUTPUT_LINK.cancel(user());
     waiting_ = false;
     return;
   }
 
-  const bool headphones = halAudio.output() == HalAudio::Output::Headphones;
-  if (!audiobook::outputReady()) {
-    if (!waiting_) {
-      awaitingAudio_ = true;  // the reader says what it waits for, also after the output dropped
-      halAudio.resetWake();
-      // Retry the saved headphones after a timeout or a lost link.
-      if (headphones && !halAudio.headsetConnected() && !halAudio.isBusy() &&
-          halAudio.link() != HalAudio::Link::Connecting && SETTINGS.audio.headsetAddress[0] != '\0') {
-        halAudio.connect(SETTINGS.audio.headsetAddress);
-      }
-      waiting_ = true;
-      waitStartedMs_ = now;
-      waitHeadphones_ = headphones;
-      revision_++;
+  audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
+  if (p.verdict == Verdict::None) {
+    p = OUTPUT_LINK.request(user(), nextKind_);
+    if (p.verdict == Verdict::Refused) {
+      pauseForOutput(p.cause);
+      return;
     }
-    if (headphones != waitHeadphones_) {
-      // A switch made while waiting gets the full wait for the new output.
-      waitHeadphones_ = headphones;
-      waitStartedMs_ = now;
-    }
-    const bool linkGone = headphones && !halAudio.waking() &&
-                          (halAudio.link() == HalAudio::Link::Failed || halAudio.link() == HalAudio::Link::None);
-    if (halAudio.wakeFailed() || linkGone || now - waitStartedMs_ > LINK_WAIT_MS) {
-      // No clock after every step, failed, or nothing to connect to.
-      halAudio.cancelWake();
-      halAudio.note("read-aloud: output not ready");
-      LOG_ERR("TTS", "Paused: audio output not ready");
-      waiting_ = false;
-      userPaused_ = true;
-      setError(Error::OutputFailed);
-    } else if (audiobook::outputSetUp()) {
-      halAudio.wakeOutput();  // checks the clock first; no-op while it runs
-    }
+    waiting_ = true;
+    awaitingAudio_ = true;  // the reader says what it waits for, also after the output dropped
+    revision_++;
     return;
   }
+  if (p.verdict == Verdict::Working) return;
+  if (p.verdict == Verdict::Refused) {
+    // Before the output first came up, the session stays open and paused; resume() asks again.
+    pauseForOutput(p.cause);
+    return;
+  }
+
+  // Ready: this session holds the output.
   if (waiting_) revision_++;  // the step shown moves on
   waiting_ = false;
   if (!outputUp_.exchange(true)) {
@@ -1071,6 +1100,7 @@ void ReadAloudService::tickOutput() {
     revision_++;
     if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
   }
+  nextKind_ = audiocore::RequestKind::Continue;
 
   // Start with about a second buffered, or when the first utterance is complete, or when nothing
   // more is coming.
@@ -1078,16 +1108,25 @@ void ReadAloudService::tickOutput() {
   const bool prebuffered = bufferedSamples_.load() >= static_cast<int32_t>(PREBUFFER_SAMPLES) ||
                            sentEnds_.load() != endsAtStreamOff_ || !moreComing;
   if (!prebuffered || bufferedSamples_.load() <= 0) return;
-  if (!halAudio.startStream()) {
-    LOG_ERR("TTS", "Audio output did not start");
-    halAudio.note("read-aloud: stream did not start");
-    userPaused_ = true;
-    setError(Error::OutputFailed);
+  const audiocore::OutputCause cause = OUTPUT_LINK.startStream(user());
+  if (cause != audiocore::OutputCause::None) {
+    pauseForOutput(cause);
     return;
   }
-  stalledMs_ = 0;
   streamOn_ = true;
   awaitingAudio_ = false;
+  revision_++;
+}
+
+// The reason shows until resume(), which asks for the output again; nothing resumes by itself.
+void ReadAloudService::pauseForOutput(const audiocore::OutputCause cause) {
+  userPaused_ = true;
+  outputCause_ = cause;
+  setError(Error::OutputFailed);
+  waiting_ = false;
+  OUTPUT_LINK.cancel(user());
+  stopStream();
+  LOG_ERR("TTS", "Paused: output cause %u", static_cast<unsigned>(cause));
   revision_++;
 }
 
@@ -1486,13 +1525,9 @@ void ReadAloudService::outputLoop() {
     lastWriteUs = nowUs();
     offset += wrote;
     bufferedSamples_ -= static_cast<int32_t>(wrote);
-    if (offset >= header.samples) {
-      havePending = false;
-      stalledMs_ = 0;
-    } else {
-      // A short write means the module stopped clocking: retry, and let tick() count the stall.
-      stalledMs_ += WRITE_TIMEOUT_MS;
-    }
+    // A short write means the module stopped clocking: the rest is retried, and the output counts
+    // the stall.
+    if (offset >= header.samples) havePending = false;
   }
   outBusy_ = false;
   outStackFree_ = uxTaskGetStackHighWaterMark(nullptr);

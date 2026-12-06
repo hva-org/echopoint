@@ -3152,9 +3152,11 @@ void EpubReaderActivity::showReadAloudStatus(const bool covered) {
     return;
   }
   if (now - readAloudStepSinceMs < readAloudStepDelayMs || readAloudPopup.isActive()) return;
-  LOG_INF("TTS", "Showing the step: %s", readaloud::ReadAloudService::stepText(step));
+  char text[64];
+  READ_ALOUD.stepText(step, text, sizeof(text));
+  LOG_INF("TTS", "Showing the step: %s", text);
   readAloudStepShown = step;
-  GUI.drawPopup(renderer, readaloud::ReadAloudService::stepText(step));
+  GUI.drawPopup(renderer, text);
 }
 
 // Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for

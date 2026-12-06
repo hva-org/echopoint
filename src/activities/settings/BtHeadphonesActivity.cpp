@@ -13,9 +13,6 @@
 #include "MappedInputManager.h"
 #include "audio/AudioOutput.h"
 #include "components/UITheme.h"
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
-#endif
 
 namespace fui = freeink::ui;
 
@@ -23,13 +20,10 @@ namespace {
 enum class MenuRow : int16_t { Output, Saved, Forget, Scan, TestSound, ModuleLog };
 constexpr int16_t SCAN_AGAIN = -1;
 constexpr int16_t INFO_ROW = -2;
-constexpr uint32_t TEST_TONE_MS = 1000;
 // The Module Log changes with every byte the module sends.
 constexpr unsigned long LOG_REFRESH_MS = 1000;
-// A headset reconnect inside the clock check can take this long.
-constexpr unsigned long TONE_WAIT_MS = 45000;
 
-bool headphonesSelected() { return halAudio.output() == HalAudio::Output::Headphones; }
+bool headphonesSelected() { return OUTPUT_LINK.chosen() == audiocore::OutputKind::Bluetooth; }
 
 // FNV-1a over what the rows show, so the screen repaints only on a change.
 uint32_t rowSignature(const std::vector<fui::ListItem>& rows) {
@@ -52,43 +46,22 @@ uint32_t rowSignature(const std::vector<fui::ListItem>& rows) {
 
 void BtHeadphonesActivity::onEnter() {
   UiListActivity::onEnter();
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // scans and picks take the audio module
-#endif
-  audioOpen = audiobook::ensureOutput();
+  audioOpen = OUTPUT_LINK.open();
   refresh();
   requestUpdate();
 }
 
 void BtHeadphonesActivity::onExit() {
-  if (toneWaiting) halAudio.cancelWake();
-  toneWaiting = false;
-  // After a scan or a pick that did not connect; any way out of the screen.
-  audiobook::applySavedOutput();
+  // Any way out of the screen ends a search or pick; with Speaker chosen the module returns to it.
+  OUTPUT_LINK.leaveScreen(audiobook::UserChoice{});
   UiListActivity::onExit();
 }
 
 void BtHeadphonesActivity::loop() {
   UiListActivity::loop();
-  if (toneWaiting) {
-    bool done = true;
-    if (halAudio.clockConfirmed()) {
-      // Blocks input for about a second; the render task keeps running.
-      halAudio.playTestTone(TEST_TONE_MS, SETTINGS.audio.volume);
-    } else if (halAudio.waking() && millis() - toneSinceMs <= TONE_WAIT_MS) {
-      done = false;
-    }
-    // Otherwise it failed or was cancelled (output switched); the Module Log says which.
-    if (done) {
-      if (halAudio.waking()) halAudio.cancelWake();  // timed out
-      toneWaiting = false;
-      if (refresh()) requestUpdate();  // the row's enabled state changed
-      return;
-    }
-  }
   const bool logDue =
       view == View::Log && halAudio.logRevision() != shownLogRevision && millis() - lastLogRefreshMs >= LOG_REFRESH_MS;
-  if (halAudio.revision() == shownRevision && !logDue) return;
+  if (OUTPUT_LINK.revision() == shownRevision && !logDue) return;
   if (refresh()) requestUpdate();
 }
 
@@ -106,8 +79,7 @@ const char* BtHeadphonesActivity::headerTitle() const {
 
 void BtHeadphonesActivity::onBackButton() {
   if (view != View::Menu) {
-    // Leaving the scan without a pick: back to the saved output once it ends.
-    if (view == View::Scan) audiobook::applySavedOutput();
+    if (view == View::Scan) OUTPUT_LINK.endPairing(audiobook::UserChoice{});
     showView(View::Menu);
     return;
   }
@@ -125,21 +97,30 @@ void BtHeadphonesActivity::showView(const View target) {
 }
 
 void BtHeadphonesActivity::startScan() {
-  audiobook::scanForHeadphones();
+  // The rows can be older than the module's state.
+  if (!OUTPUT_LINK.canPair()) return;
+  OUTPUT_LINK.scan(audiobook::UserChoice{});
   showView(View::Scan);
 }
 
 bool BtHeadphonesActivity::refresh() {
   RenderLock lock(*this);
-  shownRevision = halAudio.revision();
+  const auto& link = OUTPUT_LINK;
+  shownRevision = link.revision();
   shownLogRevision = halAudio.logRevision();
   lastLogRefreshMs = millis();
   const auto& saved = SETTINGS.audio;
-  const bool haveSaved = saved.headsetAddress[0] != '\0';
+  const bool haveSaved = link.haveHeadset();
   const bool onSaved =
       haveSaved && headphonesSelected() && strcmp(halAudio.connectedAddress(), saved.headsetAddress) == 0;
 
-  status = audioOpen ? audiobook::outputStatus() : tr(STR_AUDIOBOOK_START_FAILED);
+  if (audioOpen) {
+    char text[64];
+    audiobook::outputStatus(text, sizeof(text));
+    status = text;
+  } else {
+    status = tr(STR_AUDIOBOOK_START_FAILED);
+  }
 
   // Labels first: the rows point into them.
   labels.clear();
@@ -182,36 +163,35 @@ bool BtHeadphonesActivity::refresh() {
     rows.push_back(row);
     return rows.back();
   };
-  const bool scanning = halAudio.link() == HalAudio::Link::Scanning;
-  // While a scan or connect runs, rows that send module commands wait.
-  const bool busy = halAudio.isBusy();
-  // Test Sound first checks the clock, which waits for the link or mode.
-  const bool outputSetUp = headphonesSelected() ? halAudio.headsetConnected() : halAudio.modeSettled();
+  // Each row that sends a command is enabled exactly when its action would act.
   switch (view) {
     case View::Menu: {
-      // Output and Forget cancel a connect, so only a running scan holds them.
-      auto& output = add(tr(STR_AUDIOBOOK_OUTPUT), static_cast<int16_t>(MenuRow::Output), audioOpen && !scanning);
+      auto& output =
+          add(tr(STR_AUDIOBOOK_OUTPUT), static_cast<int16_t>(MenuRow::Output), audioOpen && link.canChoose());
       output.value = headphonesSelected() ? tr(STR_AUDIOBOOK_HEADPHONES) : tr(STR_AUDIOBOOK_SPEAKER);
       output.subtitle = status.empty() ? nullptr : status.c_str();
-      // Tapping the saved headphones connects them; Forget has its own row.
+      // Connects the saved headphones while Headphones is chosen; it never chooses them.
       auto& savedRow = add(haveSaved ? labels.back().c_str() : tr(STR_AUDIOBOOK_SAVED_HEADPHONES),
-                           static_cast<int16_t>(MenuRow::Saved), audioOpen && haveSaved && !busy);
+                           static_cast<int16_t>(MenuRow::Saved), audioOpen && link.canConnectNow());
       if (!haveSaved) {
         savedRow.value = tr(STR_NOT_SET);
+      } else if (!headphonesSelected()) {
+        savedRow.value = tr(STR_AUDIOBOOK_NOT_IN_USE);
       } else if (onSaved && halAudio.headsetConnected()) {
         savedRow.value = tr(STR_AUDIOBOOK_CONNECTED);
-      } else if (onSaved && halAudio.link() == HalAudio::Link::Connecting) {
+      } else if (link.state() == audiocore::LinkState::Connecting ||
+                 (onSaved && halAudio.link() == HalAudio::Link::Connecting)) {
         savedRow.value = tr(STR_CONNECTING);
       } else {
         savedRow.value = tr(STR_CONNECT);
       }
       if (haveSaved) {
-        add(tr(STR_AUDIOBOOK_FORGET_HEADPHONES), static_cast<int16_t>(MenuRow::Forget), audioOpen && !scanning);
+        auto& forget = add(tr(STR_AUDIOBOOK_FORGET_HEADPHONES), static_cast<int16_t>(MenuRow::Forget),
+                           audioOpen && link.canForget());
+        if (headphonesSelected()) forget.value = tr(STR_AUDIOBOOK_FORGET_NEEDS_SPEAKER);
       }
-      add(tr(STR_AUDIOBOOK_SCAN), static_cast<int16_t>(MenuRow::Scan), audioOpen && !busy);
-      // A playing book owns the stream; the tone would not start.
-      add(tr(STR_AUDIOBOOK_TEST_SOUND), static_cast<int16_t>(MenuRow::TestSound),
-          audioOpen && outputSetUp && !toneWaiting && !halAudio.isStreaming());
+      add(tr(STR_AUDIOBOOK_SCAN), static_cast<int16_t>(MenuRow::Scan), audioOpen && link.canPair());
+      add(tr(STR_AUDIOBOOK_TEST_SOUND), static_cast<int16_t>(MenuRow::TestSound), audioOpen && link.canTestTone());
       add(tr(STR_AUDIOBOOK_MODULE_LOG), static_cast<int16_t>(MenuRow::ModuleLog), audioOpen);
       break;
     }
@@ -223,9 +203,12 @@ bool BtHeadphonesActivity::refresh() {
       }
       break;
     case View::Scan: {
-      add(tr(STR_AUDIOBOOK_SCAN), SCAN_AGAIN, audioOpen && !busy);
-      for (size_t i = 0; i < found; i++) add(labels[i].c_str(), static_cast<int16_t>(i), !busy);
-      if (found == 0) add(scanning ? tr(STR_SCANNING) : tr(STR_AUDIOBOOK_NO_HEADPHONES), INFO_ROW, false);
+      add(tr(STR_AUDIOBOOK_SCAN), SCAN_AGAIN, audioOpen && link.canPair());
+      for (size_t i = 0; i < found; i++) add(labels[i].c_str(), static_cast<int16_t>(i), link.canPick());
+      if (found == 0) {
+        const bool scanning = link.pairPhase() == audiocore::PairPhase::Scanning;
+        add(scanning ? tr(STR_SCANNING) : tr(STR_AUDIOBOOK_NO_HEADPHONES), INFO_ROW, false);
+      }
       break;
     }
   }
@@ -237,37 +220,31 @@ bool BtHeadphonesActivity::refresh() {
 }
 
 void BtHeadphonesActivity::activateMenu(const int code) {
-  // Rows are drawn before a scan or connect began; these checks are current.
-  const bool scanning = halAudio.link() == HalAudio::Link::Scanning;
+  // Each action checks its own predicate: the rows can be older than the module's state.
+  auto& link = OUTPUT_LINK;
   switch (static_cast<MenuRow>(code)) {
     case MenuRow::Output:
-      if (scanning) break;
       if (headphonesSelected()) {
-        audiobook::chooseOutput(HalAudio::Output::Speaker);
-      } else if (SETTINGS.audio.headsetAddress[0] == '\0') {
+        link.chooseOutput(audiobook::UserChoice{}, audiocore::OutputKind::Speaker);
+      } else if (!link.haveHeadset()) {
         startScan();  // nothing to connect to yet
         return;
       } else {
-        audiobook::chooseOutput(HalAudio::Output::Headphones);
+        link.chooseOutput(audiobook::UserChoice{}, audiocore::OutputKind::Bluetooth);
       }
       break;
     case MenuRow::Saved:
-      // Connects unless that headset is already linked or connecting.
-      if (!halAudio.isBusy()) audiobook::chooseOutput(HalAudio::Output::Headphones);
+      link.connectNow(audiobook::UserChoice{});
       break;
     case MenuRow::Forget:
-      if (!scanning) audiobook::forgetHeadphones();
+      link.forget(audiobook::UserChoice{});
       break;
     case MenuRow::Scan:
-      if (halAudio.isBusy()) break;
       startScan();
       return;
     case MenuRow::TestSound:
-      // loop() plays it once a check finds the module clocking the bus.
-      halAudio.resetWake();
-      halAudio.wakeOutput();
-      toneWaiting = true;
-      toneSinceMs = millis();
+      // OUTPUT_LINK's tick sets up the output, checks it and plays the tone.
+      link.testTone(audiobook::UserChoice{});
       break;
     case MenuRow::ModuleLog:
       showView(View::Log);
@@ -288,10 +265,10 @@ void BtHeadphonesActivity::activateIndex(const int index) {
   }
   if (view == View::Log) return;
   if (code == SCAN_AGAIN) {
-    audiobook::scanForHeadphones();
-  } else if (code >= 0 && static_cast<size_t>(code) < halAudio.deviceCount()) {
-    // Saved with the output set to headphones once it connects.
-    audiobook::pairWith(halAudio.device(code).address);
+    OUTPUT_LINK.scan(audiobook::UserChoice{});
+  } else if (code >= 0 && static_cast<size_t>(code) < halAudio.deviceCount() && OUTPUT_LINK.canPick()) {
+    // Saved once it connects; Audio Output then uses it.
+    OUTPUT_LINK.pick(audiobook::UserChoice{}, halAudio.device(code).address);
     showView(View::Menu);
     return;
   }

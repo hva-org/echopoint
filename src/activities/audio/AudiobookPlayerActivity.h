@@ -58,11 +58,16 @@ class AudiobookPlayerActivity final : public Activity, private UiAppHost {
   // endDrag also ends a chapter drag and asks for a cleaning refresh, in the
   // same locked step that takes the position.
   void refresh(bool endDrag = false);
+  bool outputLineChanged();
 
   std::string path;
   bool autoPlay = true;
   bool openFailed = false;
   uint32_t shownRevision = 0;
+  // OUTPUT_LINK.revision() at the last refresh: the output's progress and causes.
+  uint32_t shownOutputRevision = 0;
+  // The output icon drawn last: the output revision also moves for module events that change nothing here.
+  bool shownBluetooth = false;
   // A slider was dragged or tapped: one cleaning refresh once the finger lifts.
   bool sliderTouched = false;
   bool cleanRefreshPending = false;

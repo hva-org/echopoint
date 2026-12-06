@@ -327,12 +327,16 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
     releaseEngine();
   }
   setError(Error::None);
+  outputCause_ = audiocore::OutputCause::None;
   if (requested.tracks.empty() || requested.bookPath.empty()) return Error::NarrationUnreadable;
+  // A start that cannot work leaves the audiobook playing.
+  const Error refused = checkOutput();
+  if (refused != Error::None) return refused;
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   mode_ = Mode::Narration;
-  const Error output = openOutput();
+  const Error output = holdOutput();
   if (output != Error::None) {
     releaseEngine();
     return output;

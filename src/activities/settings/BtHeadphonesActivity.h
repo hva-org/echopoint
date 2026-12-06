@@ -11,10 +11,11 @@
 
 class MappedInputManager;
 
-// Audiobook output: speaker or Bluetooth headphones, connecting the saved
+// Audio output: speaker or Bluetooth headphones, connecting the saved
 // headphones, scanning, picking and forgetting headphones, a test sound and a
-// log of the module's replies. The choice and picks go through AudioOutput,
-// which keeps them when this screen closes.
+// log of the module's replies. The only screen that changes the output or the
+// saved headphones: every module command goes through OUTPUT_LINK with a
+// UserChoice.
 class BtHeadphonesActivity final : public UiListActivity {
  public:
   explicit BtHeadphonesActivity(GfxRenderer& renderer, MappedInputManager& mappedInput)
@@ -44,9 +45,6 @@ class BtHeadphonesActivity final : public UiListActivity {
   uint32_t shownLogRevision = 0;
   uint32_t shownSignature = 0;
   unsigned long lastLogRefreshMs = 0;
-  // Test Sound waits for HalAudio::wakeOutput() to find the module's clock.
-  bool toneWaiting = false;
-  unsigned long toneSinceMs = 0;
 
   // Written on the main loop under the render lock, read by buildScreen.
   std::vector<freeink::ui::ListItem> rows;

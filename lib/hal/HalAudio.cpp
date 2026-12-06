@@ -5,7 +5,6 @@
 #include <Logging.h>
 
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
@@ -47,6 +46,13 @@ int i2sBclk() { return BoardConfig::ACTIVE.audio.bclk; }
 int i2sWs() { return BoardConfig::ACTIVE.audio.lrclk; }
 int i2sDout() { return BoardConfig::ACTIVE.audio.dout; }
 #endif
+
+// The amplifier is switched by an I2C write, which can fail.
+bool switchAmplifier(const bool on) {
+  if (metalio::setAmplifier(on)) return true;
+  LOG_ERR("AUD", "Amplifier %s failed", on ? "on" : "off");
+  return false;
+}
 }  // namespace
 
 // The I2S part of the SDK's metalio::acquireAudio() (freeink-sdk
@@ -138,15 +144,16 @@ bool HalAudio::begin() {
   clearQueue();
   deviceCount_ = 0;
   forgetClock();
-  wake_ = Wake::Idle;
   revision_++;
   return true;
 }
 
-bool HalAudio::modeSettled() const {
+bool HalAudio::modeKnown() const {
   const ModuleMode wanted = output_ == Output::Headphones ? ModuleMode::Headset : ModuleMode::Speaker;
-  return moduleMode_ == wanted && queuedMode_ == wanted && static_cast<int32_t>(millis() - settledAtMs_) >= 0;
+  return moduleMode_ == wanted && queuedMode_ == wanted;
 }
+
+bool HalAudio::modeSettled() const { return modeKnown() && static_cast<int32_t>(millis() - settledAtMs_) >= 0; }
 
 bool HalAudio::headsetReady() const {
   return headsetConnected_ && musicSentMs_ != 0 && stepCount_ == 0 &&
@@ -157,6 +164,7 @@ void HalAudio::sendNow(const char* text) {
   auto& uart = metalio::audioBus().uart;
   uart.print(text);
   uart.flush();  // delays count from when the command has left
+  commandsSent_++;
   LOG_DBG("AUD", "-> %.*s", static_cast<int>(strcspn(text, "\r\n")), text);
   addLog('>', text);
 }
@@ -185,10 +193,10 @@ void HalAudio::receiveLine(const char* line) {
   handle(btmod::parseLine(line));
 }
 
-void HalAudio::queue(const char* text, const uint16_t delayAfterMs, const Action action) {
-  if (stepCount_ >= MAX_STEPS) {
+bool HalAudio::queue(const char* text, const uint16_t delayAfterMs, const Action action) {
+  if (!hasRoom(1)) {
     LOG_ERR("AUD", "Module command queue full");
-    return;
+    return false;
   }
   Step& step = steps_[(stepHead_ + stepCount_) % MAX_STEPS];
   strncpy(step.text, text, sizeof(step.text) - 1);
@@ -196,6 +204,7 @@ void HalAudio::queue(const char* text, const uint16_t delayAfterMs, const Action
   step.delayAfterMs = delayAfterMs;
   step.action = action;
   stepCount_++;
+  return true;
 }
 
 void HalAudio::clearQueue() {
@@ -205,7 +214,7 @@ void HalAudio::clearQueue() {
     const Action head = steps_[stepHead_].action;
     if (head == Action::SpeakerMode || head == Action::HeadsetMode || head == Action::HeadsetModeForScan) {
       moduleMode_ = ModuleMode::Unknown;
-      headsetConnected_ = false;
+      loseHeadset();
     }
   }
   stepCount_ = 0;
@@ -235,75 +244,81 @@ void HalAudio::queueHeadsetMode(const bool forScan) {
   queuedMode_ = ModuleMode::Headset;
 }
 
-void HalAudio::selectOutput(const Output output, const char* headsetAddress) {
-  if (!open_) return;
+HalAudio::Cmd HalAudio::selectOutput(const Output output) {
+  if (!open_) return Cmd::Refused;
   if (output == output_) {
     // Clearing the queue here could drop a queued AT+PP=1 or a mode switch.
-    if (output == Output::Speaker && queuedMode_ == ModuleMode::Speaker) return;
+    if (output == Output::Speaker && queuedMode_ == ModuleMode::Speaker) return Cmd::NotNeeded;
     // Linked, connecting (ours or the module's own retry), or scanning.
-    if (output == Output::Headphones && (headsetConnected_ || isBusy() || link_ == Link::Connecting)) return;
+    if (output == Output::Headphones && (headsetConnected_ || isBusy() || link_ == Link::Connecting)) {
+      return Cmd::NotNeeded;
+    }
   }
   // A connect still running may answer after the switch to the speaker.
   const bool connectRunning = connectPending_ || link_ == Link::Connecting;
   clearQueue();
+  // Headset mode is queued by the connect or scan that follows.
+  const bool speakerMode = output == Output::Speaker && moduleMode_ != ModuleMode::Speaker;
+  if (speakerMode && !hasRoom(2)) return Cmd::Refused;
   output_ = output;
-  wake_ = Wake::Idle;
   forgetClock();
   lateConnectWatch_ = output == Output::Speaker && connectRunning;
   lateConnectUntilMs_ = millis() + btmod::CONNECT_TIMEOUT_MS;
   if (output == Output::Speaker) {
     setLink(Link::None);
-    if (moduleMode_ != ModuleMode::Speaker) {
+    if (speakerMode) {
       queueSpeakerMode();
     } else if (streaming_.load()) {
-      metalio::setAmplifier(true);
+      switchAmplifier(true);
     }
   } else {
-    if (streaming_.load()) metalio::setAmplifier(false);
-    if (moduleMode_ == ModuleMode::Headset && headsetConnected_) {
-      setLink(Link::Connected);
-    } else {
-      setLink(Link::None);
-      // Without a saved headset the mode changes on the first scan.
-      if (headsetAddress && btmod::isValidAddress(headsetAddress)) connect(headsetAddress);
-    }
+    if (streaming_.load()) switchAmplifier(false);
+    setLink(moduleMode_ == ModuleMode::Headset && headsetConnected_ ? Link::Connected : Link::None);
   }
   revision_++;
+  return speakerMode ? Cmd::Queued : Cmd::NotNeeded;
 }
 
-void HalAudio::renewSpeakerMode() {
-  if (!open_ || output_ != Output::Speaker) return;
+HalAudio::Cmd HalAudio::renewSpeakerMode() {
+  if (!open_ || output_ != Output::Speaker) return Cmd::Refused;
   // A switch to the speaker still queued sends these commands anyway.
-  if (queuedMode_ == ModuleMode::Speaker && moduleMode_ != ModuleMode::Speaker) return;
+  if (queuedMode_ == ModuleMode::Speaker && moduleMode_ != ModuleMode::Speaker) return Cmd::NotNeeded;
   clearQueue();
+  if (!hasRoom(2)) return Cmd::Refused;
   moduleMode_ = ModuleMode::Unknown;
   queuedMode_ = ModuleMode::Unknown;
   forgetClock();
   queueSpeakerMode();
   revision_++;
+  return Cmd::Queued;
 }
 
-void HalAudio::startScan() {
+HalAudio::Cmd HalAudio::startScan() {
   // One scan or connect at a time, as in the reference firmware.
-  if (!open_ || output_ != Output::Headphones || isBusy()) return;
+  if (!open_ || output_ != Output::Headphones || isBusy()) return Cmd::Refused;
   clearQueue();
-  wake_ = Wake::Idle;
+  if (!hasRoom(3)) return Cmd::Refused;
   deviceCount_ = 0;
   // Every scan re-enters headset mode first, as the reference firmware does.
   queueHeadsetMode(true);
   queue(btmod::CMD_SCAN, 0, Action::Scan);
   setLink(Link::Scanning);
   revision_++;
+  return Cmd::Queued;
 }
 
-void HalAudio::connect(const char* address) {
+HalAudio::Cmd HalAudio::connect(const char* address) {
   char command[32];
   if (!open_ || output_ != Output::Headphones || isBusy() ||
       btmod::formatConnect(address, command, sizeof(command)) == 0)
-    return;
-  if ((headsetConnected_ || link_ == Link::Connecting) && strcmp(connected_.address, address) == 0) return;
-  if (queuedMode_ != ModuleMode::Headset) queueHeadsetMode(false);
-  headsetConnected_ = false;
+    return Cmd::Refused;
+  if ((headsetConnected_ || link_ == Link::Connecting) && strcmp(connected_.address, address) == 0) {
+    return Cmd::NotNeeded;
+  }
+  const bool headsetMode = queuedMode_ != ModuleMode::Headset;
+  if (!hasRoom(headsetMode ? 3 : 1)) return Cmd::Refused;
+  if (headsetMode) queueHeadsetMode(false);
+  loseHeadset();
   musicSentMs_ = 0;
   forgetClock();
   connected_ = Device{};
@@ -315,19 +330,42 @@ void HalAudio::connect(const char* address) {
   connectPending_ = true;
   setLink(Link::Connecting);
   revision_++;
+  return Cmd::Queued;
+}
+
+HalAudio::Cmd HalAudio::relink(const char* address) {
+  // connect() would refuse these too, but only after the link was dropped below.
+  if (!open_ || output_ != Output::Headphones || link_ == Link::Scanning || !btmod::isValidAddress(address)) {
+    return Cmd::Refused;
+  }
+  // The caller may pass connected_.address, which connect() clears before copying.
+  char copy[sizeof(connected_.address)];
+  strncpy(copy, address, sizeof(copy) - 1);
+  copy[sizeof(copy) - 1] = '\0';
+  clearQueue();
+  moduleMode_ = ModuleMode::Unknown;
+  queuedMode_ = ModuleMode::Unknown;
+  dropHeadsetLink();
+  return connect(copy);
 }
 
 void HalAudio::dropHeadsetLink() {
-  headsetConnected_ = false;
+  loseHeadset();
   musicSentMs_ = 0;
   forgetClock();
   if (link_ == Link::Connected) setLink(Link::None);
   revision_++;
 }
 
+void HalAudio::loseHeadset() {
+  if (headsetConnected_) linkDrops_++;
+  headsetConnected_ = false;
+}
+
 void HalAudio::setLink(const Link link) {
   link_ = link;
   linkSinceMs_ = millis();
+  if (link != Link::Failed) linkEnd_ = LinkEnd::None;
 }
 
 void HalAudio::sendStep() {
@@ -341,18 +379,18 @@ void HalAudio::sendStep() {
     case Action::SpeakerMode:
       lastModeSentMs_ = now;
       moduleMode_ = ModuleMode::Speaker;
-      headsetConnected_ = false;
+      loseHeadset();
       settledAtMs_ = now + btmod::SPEAKER_MODE_SETTLE_MS;
       settleShown_ = false;
       forgetClock();
-      if (output_ == Output::Speaker && streaming_.load()) metalio::setAmplifier(true);
+      if (output_ == Output::Speaker && streaming_.load()) switchAmplifier(true);
       break;
     case Action::HeadsetMode:
     case Action::HeadsetModeForScan:
       // A mode switch drops any headset link.
       lastModeSentMs_ = now;
       moduleMode_ = ModuleMode::Headset;
-      headsetConnected_ = false;
+      loseHeadset();
       musicSentMs_ = 0;
       settledAtMs_ = nextStepMs_;
       forgetClock();
@@ -406,7 +444,7 @@ void HalAudio::handle(const btmod::Event& event) {
     case btmod::EventType::Reconnect:
       // Also seen when the module retries a link it lost: nothing is heard
       // until it succeeds. Repeats do not restart the deadline.
-      headsetConnected_ = false;
+      loseHeadset();
       musicSentMs_ = 0;
       forgetClock();
       if (link_ != Link::Scanning && link_ != Link::Connecting) setLink(Link::Connecting);
@@ -434,18 +472,26 @@ void HalAudio::handle(const btmod::Event& event) {
       headsetConnected_ = true;
       musicSentMs_ = 0;
       forgetClock();
-      queue(btmod::CMD_MUSIC_PROFILE, btmod::MUSIC_STEP_DELAY_MS, Action::MusicProfile);
-      queue(btmod::CMD_MUSIC_START, 0, Action::MusicStart);
+      if (hasRoom(2)) {
+        queue(btmod::CMD_MUSIC_PROFILE, btmod::MUSIC_STEP_DELAY_MS, Action::MusicProfile);
+        queue(btmod::CMD_MUSIC_START, 0, Action::MusicStart);
+      } else {
+        addLog('!', "music start dropped: queue full");
+        LOG_ERR("AUD", "Music start dropped: command queue full");
+      }
       break;
     case btmod::EventType::Disconnected:
-      headsetConnected_ = false;
+      loseHeadset();
       musicSentMs_ = 0;
       forgetClock();
       if (link_ == Link::Connected) setLink(Link::None);
       break;
     case btmod::EventType::ConnectTimeout:
-      if (link_ != Link::Scanning) setLink(Link::Failed);
-      headsetConnected_ = false;
+      if (link_ != Link::Scanning) {
+        setLink(Link::Failed);
+        linkEnd_ = LinkEnd::Timeout;
+      }
+      loseHeadset();
       connectPending_ = false;
       forgetClock();
       break;
@@ -473,7 +519,6 @@ void HalAudio::poll() {
     settleShown_ = true;
     revision_++;  // screens showing "Switching" redraw
   }
-  pollWake(now);
 
   // Signed: setLink() during this poll may have read a later millis() than `now`.
   const int32_t linkAgeMs = static_cast<int32_t>(now - linkSinceMs_);
@@ -484,36 +529,20 @@ void HalAudio::poll() {
   } else if (link_ == Link::Connecting && linkAgeMs > static_cast<int32_t>(btmod::CONNECT_TIMEOUT_MS)) {
     LOG_ERR("AUD", "Connect got no reply");
     setLink(Link::Failed);
-    headsetConnected_ = false;
+    linkEnd_ = LinkEnd::NoReply;
+    loseHeadset();
     connectPending_ = false;
     revision_++;
   }
 }
 
-void HalAudio::wakeOutput() {
-  if (!open_ || streaming_.load() || clockConfirmed() || wake_ == Wake::Trying) return;
-  wake_ = Wake::Trying;
-  wakeStep_ = 0;  // step 0 only checks
-  wakeCheckAtMs_ = millis();
-  wakeDeadlineMs_ = wakeCheckAtMs_ + WAKE_READY_MS;
-  revision_++;
-}
-
-void HalAudio::resetWake() {
-  if (wake_ == Wake::Failed) wake_ = Wake::Idle;
-}
-
-void HalAudio::cancelWake() {
-  if (wake_ == Wake::Idle) return;
-  wake_ = Wake::Idle;
-  revision_++;
-}
-
-bool HalAudio::probeClock() {
-  if (!open_ || streaming_.load()) return false;
+HalAudio::Probe HalAudio::probeClock() {
+  if (!open_ || streaming_.load()) return Probe::NoClock;
+  // A writer still inside write() holds the channel, which renewI2s() would then reuse.
+  if (writing_.load()) return Probe::WriterBusy;
   if (!renewI2s() || !metalio::startAudio(this, false)) {
     closeI2s();
-    return false;
+    return Probe::NoChannel;
   }
   static const int32_t silence[WRITE_FRAMES * 2] = {};
   auto tx = metalio::audioBus().tx;
@@ -528,100 +557,40 @@ bool HalAudio::probeClock() {
   clockConfirmed_ = frames >= PROBE_FRAMES;
   lastClock_ = clockConfirmed_ ? Clock::Running : Clock::Missing;
   revision_++;
-  return clockConfirmed_;
+  return clockConfirmed_ ? Probe::Ok : Probe::NoClock;
 }
 
-void HalAudio::pollWake(const uint32_t now) {
-  if (wake_ != Wake::Trying) return;
-  if (stepCount_ > 0) {
-    wakeCheckAtMs_ = now + WAKE_CHECK_MS;  // check only after the last command went out
-    return;
+HalAudio::StreamStart HalAudio::startStream() {
+  if (!open_) {
+    LOG_ERR("AUD", "Stream start without the audio bus");
+    return StreamStart::NoDmaMemory;
   }
-  if (static_cast<int32_t>(now - wakeCheckAtMs_) < 0) return;
-  const bool headphones = output_ == Output::Headphones;
-  // Each step needs its mode, or a linked headset told to play, before a check.
-  if (!(headphones ? headsetReady() : modeSettled())) {
-    if (static_cast<int32_t>(now - wakeDeadlineMs_) >= 0 || (headphones && link_ == Link::Failed)) {
-      addLog('!', headphones ? "wake: headset not ready" : "wake: speaker mode not set");
-      wake_ = Wake::Failed;
-      revision_++;
-    }
-    return;
-  }
-  char text[32];
-  if (probeClock()) {
-    wake_ = Wake::Idle;
-    snprintf(text, sizeof(text), "clock ok (step %u)", static_cast<unsigned>(wakeStep_));
-    addLog('~', text);
-    return;
-  }
-  wakeStep_++;
-  wakeCheckAtMs_ = now + WAKE_CHECK_MS;
-  wakeDeadlineMs_ = now + WAKE_READY_MS;
-  if (!headphones) {
-    // Sending the speaker commands again is what restored the clock on the
-    // device; a later check waits once more before giving up.
-    if (wakeStep_ == 1) {
-      addLog('!', "no clock: speaker mode again");
-      renewSpeakerMode();
-    } else if (wakeStep_ == 2) {
-      addLog('!', "no clock: waiting");
-    } else {
-      addLog('!', "no clock after all steps");
-      wake_ = Wake::Failed;
-    }
-    revision_++;
-    return;
-  }
-  // No lone AT+PP=1 here: it toggles, and the module kept clocking a paused
-  // stream on the device, so a check cannot tell which way it went.
-  switch (wakeStep_) {
-    case 1:
-      addLog('!', "no clock: waiting");  // a stream just started may need a moment
-      break;
-    case 2: {
-      // Headset mode as at boot, then a connect: the sequence after which the
-      // device once played the test tone.
-      addLog('!', "no clock: reconnect");
-      char address[sizeof(connected_.address)];
-      memcpy(address, connected_.address, sizeof(address));
-      clearQueue();
-      moduleMode_ = ModuleMode::Unknown;
-      queuedMode_ = ModuleMode::Unknown;
-      dropHeadsetLink();
-      connect(address);
-      wakeDeadlineMs_ = now + WAKE_RECONNECT_MS;
-      break;
-    }
-    default:
-      addLog('!', "no clock after all steps");
-      wake_ = Wake::Failed;
-      break;
-  }
-  revision_++;
-}
-
-bool HalAudio::startStream() {
-  if (!open_) return false;
-  if (streaming_.load()) return true;
+  if (streaming_.load()) return StreamStart::Ok;
+  // A writer still inside write() holds the channel, which renewI2s() would then reuse.
+  if (writing_.load()) return StreamStart::WriterBusy;
   // A fresh channel for every stream, created while the module clocks in its
   // current mode.
   if (!renewI2s() || !metalio::startAudio(this, false)) {
     LOG_ERR("AUD", "I2S start failed");
     closeI2s();
-    return false;
+    return StreamStart::NoDmaMemory;
   }
   // Prime silence before the amplifier comes up: enabling it on an idle line pops.
   static const int32_t silence[WRITE_FRAMES * 2] = {};
   size_t written = 0;
   i2s_channel_write(metalio::audioBus().tx, silence, sizeof(silence), &written, WRITE_TIMEOUT_MS);
-  addLog('~', written == sizeof(silence) ? "stream start: clock ok" : "stream start: no clock");
+  addLog('~', written == sizeof(silence) ? "stream start: primed" : "stream start: no clock");
   // Before speaker mode is set, sendStep() turns it on.
   const bool speakerReady = output_ == Output::Speaker && moduleMode_ == ModuleMode::Speaker;
-  if (speakerReady && !metalio::setAmplifier(true)) LOG_ERR("AUD", "Amplifier control failed");
+  if (speakerReady && !switchAmplifier(true)) {
+    metalio::stopAudio(this, false);
+    closeI2s();
+    return StreamStart::AmpFailed;
+  }
+  stallMs_.store(0);
   streaming_.store(true);
   revision_++;
-  return true;
+  return StreamStart::Ok;
 }
 
 bool HalAudio::holdChannel() {
@@ -642,10 +611,11 @@ void HalAudio::releaseChannel() {
 
 void HalAudio::stopStream() {
   if (!streaming_.exchange(false)) return;
-  metalio::setAmplifier(false);
+  switchAmplifier(false);
   // A write ends within one 100 ms block once streaming_ is false.
   const uint32_t start = millis();
   while (writing_.load() && millis() - start < 3 * WRITE_TIMEOUT_MS) delay(1);
+  stallMs_.store(0);  // after the writer's last count
   metalio::stopAudio(this, false);
   if (writing_.load()) {
     LOG_ERR("AUD", "Writer still busy; I2S channels kept");  // deleted at the next stream start
@@ -681,12 +651,31 @@ size_t HalAudio::write(const int16_t* samples, const size_t count, const uint8_t
     done += written / (2 * sizeof(int32_t));
     if (err != ESP_OK || written < frames * 2 * sizeof(int32_t)) break;
   }
+  // A short write after stopStream() is not a stall.
+  if (done == count) {
+    stallMs_.store(0);
+  } else if (streaming_.load()) {
+    stallMs_.fetch_add(WRITE_TIMEOUT_MS);
+  }
   writing_.store(false);
   return done;
 }
 
-bool HalAudio::playTestTone(const uint32_t durationMs, const uint8_t volume) {
-  if (!open_ || streaming_.load() || !startStream()) return false;
+HalAudio::Tone HalAudio::playTestTone(const uint32_t durationMs, const uint8_t volume) {
+  if (!open_ || streaming_.load()) return Tone::WriterBusy;
+  switch (startStream()) {
+    case StreamStart::Ok:
+      break;
+    case StreamStart::NoDmaMemory:
+      addLog('!', "test tone: no channel");
+      return Tone::NoDmaMemory;
+    case StreamStart::AmpFailed:
+      addLog('!', "test tone: amplifier failed");
+      return Tone::AmpFailed;
+    case StreamStart::WriterBusy:
+      addLog('!', "test tone: writer busy");
+      return Tone::WriterBusy;
+  }
   constexpr float TONE_HZ = 1000.0f;
   int16_t block[WRITE_FRAMES];
   const uint32_t total = SAMPLE_RATE * durationMs / 1000;
@@ -700,7 +689,7 @@ bool HalAudio::playTestTone(const uint32_t durationMs, const uint8_t volume) {
   }
   stopStream();
   addLog('~', ok ? "test tone played" : "test tone: no clock");
-  return ok;
+  return ok ? Tone::Played : Tone::NoClock;
 }
 
 #endif  // CROSSPOINT_AUDIOBOOK

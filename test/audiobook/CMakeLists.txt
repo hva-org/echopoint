@@ -144,3 +144,9 @@ target_link_libraries(OutputPolicyTest PRIVATE
   GTest::gtest_main
 )
 gtest_discover_tests(OutputPolicyTest)
+
+# Only OutputLink and the settings loader write the output choice and the saved headphones.
+# test/CMakeLists.txt adds this directory before it finds Python.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME output_writers_guard
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_output_writers_guard.py)

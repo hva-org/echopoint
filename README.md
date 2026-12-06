@@ -83,14 +83,15 @@ The menus on the device still say "CrossPoint".
     while a book plays. After three hours without input, the book pauses so
     the device can sleep.
 - **Speaker output** through the board's audio module.
-- **Bluetooth headphones**: scan, pick and save a pair, then switch between the
-  speaker and the headphones from the control center or the Bluetooth
-  Headphones screen. The output button in the player opens that screen.
+- **Bluetooth headphones**: scan, pick and save a pair, then choose the speaker
+  or the headphones on the Bluetooth Headphones screen. Only that screen
+  changes the output; the output buttons in the player and the control center
+  open it. If the headphones drop out, playback pauses until you press Play.
 - **Control center**: swipe down from the top edge for the audiobook card and,
   while a book is open and read aloud is enabled, the read-aloud card above it.
   Each card shows what is playing and has its play, pause and skip buttons
-  below it. You can also move in the chapter, change the volume and switch the
-  output.
+  below it. You can also move in the chapter, change the volume and open the
+  output settings.
 - **Power button**: set a short click or a double click to play or pause the
   open book, or reading aloud, from any screen.
 - **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
@@ -184,9 +185,9 @@ see [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
    player; the book keeps playing.
 4. To use headphones, open **Settings → Connectivity → Bluetooth Headphones**
    and choose **Scan for Headphones**. Select your headphones; once they
-   connect, they are saved and become the output.
-5. To go back to the speaker, tap the output button in the control center, or
-   select **Audio Output** in the Bluetooth Headphones screen.
+   connect, they are saved. Then select **Audio Output** to play on them.
+5. To go back to the speaker, select **Audio Output** again on that screen. The
+   output button in the control center opens it.
 
 See [Audiobooks in the User Guide](USER_GUIDE.md#39-audiobooks-echopoint) for
 the details.

@@ -24,6 +24,7 @@
 #endif
 
 #include <HalStorage.h>
+#include <OutputPolicy.h>
 #include <ReadAloudSpeed.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/message_buffer.h>
@@ -62,8 +63,7 @@ enum class Error : uint8_t {
   LexiconImportFailed,
   NotEnoughMemory,
   EngineInitFailed,
-  OutputFailed,    // the output did not come up: a session pauses; a start opens none
-  OutputNoMemory,  // no DMA-capable RAM for the audio channel: the session does not start
+  OutputFailed,  // paused, or refused at start, for an output cause (outputCause())
   NarrationNoMemory,
   NarrationUnreadable,        // the narration's audio or clips could not be read
   NarrationAudioUnsupported,  // a codec the player has no decoder for
@@ -134,8 +134,9 @@ class ReadAloudService {
 
   // Opens a session: closes an open audiobook, takes the audio channel, allocates, and waits in
   // state Loading for the output; the model is read once it is up, in tick(). Returns None when the
-  // session opened. Later problems show in state() (back to Idle) and lastError(). Needs prepare() to
-  // have passed without needsImport().
+  // session opened. An output that cannot work (no bus, no headphones paired) refuses with
+  // OutputFailed before the audiobook is closed. Later problems show in state() (back to Idle) and
+  // lastError(). Needs prepare() to have passed without needsImport().
   Error start(const Config& config);
   // Stops the tasks and the stream and frees everything. Safe in any state. Blocks up to about 3 s.
   // Gives the speaker back once the tasks have stopped: a task that would not stop keeps it, so the
@@ -147,8 +148,9 @@ class ReadAloudService {
   // --- narration ---
   // For a narrated book instead of prepare(): no voice or word list is needed.
   void prepareNarration() { needsImport_ = false; }
-  // Opens a narration session (closes an open audiobook, takes the audio channel). It is Active at
-  // once; the reader task reads nothing before the output is up, and nothing plays before narrate().
+  // Opens a narration session (closes an open audiobook, takes the audio channel), with start()'s
+  // output refusal. It is Active at once; the reader task reads nothing before the output is up, and
+  // nothing plays before narrate().
   Error startNarration(const NarrationConfig& config);
   bool narrating() const { return mode_ == Mode::Narration; }
   // Plays from clip `clip` of `spine`, dropping what was playing; null stops. Returns the new
@@ -164,6 +166,15 @@ class ReadAloudService {
   void pause();
   void resume();
   void toggle();
+  // Pauses for `cause` (a search, an output change) with OutputFailed, so the reason shows until
+  // resume(). A session already paused for an output reason takes the newer one; an Idle session, or
+  // one the user paused, is left alone.
+  void pauseFor(audiocore::OutputCause cause);
+  // Idle only: keeps why a start was refused (OutputFailed with `cause`) for the control center.
+  void noteRefusedStart(audiocore::OutputCause cause);
+  // Gives the speaker back unless a session is open or a task that would not stop still holds its
+  // buffers and audio channel.
+  void releaseSpeakerIfStopped();
 
   // What other screens (the control center) ask of the open reader, which acts on it in its next
   // tick. The latest request wins.
@@ -193,10 +204,11 @@ class ReadAloudService {
   // What a start or a resume waits for until its first audio plays: the output, the voice's model
   // or the narration's track. None without a session, while paused, and once the audio plays. Main
   // loop.
-  enum class Step : uint8_t { None, Speaker, Headphones, Voice, Narration };
+  enum class Step : uint8_t { None, Output, Voice, Narration };
   Step step() const;
-  // The step as the status popup and the control center say it.
-  static const char* stepText(Step step);
+  // The step as the status popup and the control center say it; Output is the output's progress
+  // with its seconds left. Returns the length written.
+  static size_t stepText(Step step, char* out, size_t cap);
 
   // --- status, readable from any task ---
   State state() const { return state_.load(); }
@@ -220,15 +232,15 @@ class ReadAloudService {
   // False while synthesis waits for the reader to queue more (at its queue limit).
   bool speechBufferBelow(uint32_t ms) const;
   Error lastError() const { return static_cast<Error>(lastError_.load()); }
+  // Why the output failed or refused, for the text of an OutputFailed error. A
+  // start, resume() and stop() clear it.
+  audiocore::OutputCause outputCause() const { return outputCause_.load(); }
   // Percent of the model read while Loading.
   uint8_t loadPercent() const;
   // Changes on every observable change.
   uint32_t revision() const { return revision_.load(); }
 
  private:
-  // Gives the speaker back unless a session is open or a task that would not stop still holds its
-  // buffers and audio channel.
-  void releaseSpeakerIfStopped();
   Error startTts(const Config& config);
   Error startNarrationSession(const NarrationConfig& config);
   ReadAloudService() = default;
@@ -258,8 +270,14 @@ class ReadAloudService {
   bool joinTasks();
   void releaseEngine();
   void fail(Error error);
-  Error openOutput();
+  // The feature this session plays as: ReadAlong for a narration, else ReadAloud.
+  audiocore::AudioUser user() const;
+  // Before the speaker claim: opens the bus and checks the settings. OutputFailed with the cause.
+  Error checkOutput();
+  // After the claim, before the session's buffers: takes the audio channel.
+  Error holdOutput();
   void tickOutput();
+  void pauseForOutput(audiocore::OutputCause cause);
   void stopStream();
   void setError(Error error);
   void logSessionEnd();
@@ -304,8 +322,9 @@ class ReadAloudService {
   bool tasksStuck_ = false;
   bool waiting_ = false;        // bringing the output up
   bool awaitingAudio_ = false;  // a start or resume whose first audio has not played yet
-  unsigned long waitStartedMs_ = 0;
-  bool waitHeadphones_ = false;
+  // The next output request: Start for a new session, Play after a resume, Continue for the
+  // session's own stream restarts.
+  audiocore::RequestKind nextKind_ = audiocore::RequestKind::Start;
   unsigned long drainedSinceMs_ = 0;
   uint32_t endsAtStreamOff_ = 0;  // sentEnds_ when the stream last stopped
   unsigned long sessionStartedMs_ = 0;
@@ -341,6 +360,7 @@ class ReadAloudService {
   std::atomic<uint64_t> playing_{UINT64_MAX};  // generation << 32 | id
   std::atomic<uint32_t> finishedId_{0};
   std::atomic<uint8_t> lastError_{static_cast<uint8_t>(Error::None)};
+  std::atomic<audiocore::OutputCause> outputCause_{audiocore::OutputCause::None};
   std::atomic<uint32_t> revision_{0};
   std::atomic<bool> quit_{false};
   std::atomic<bool> streamOn_{false};
@@ -360,7 +380,6 @@ class ReadAloudService {
   std::atomic<int32_t> lowWaterSamples_{INT32_MAX};
   std::atomic<uint32_t> underruns_{0};
   std::atomic<uint32_t> sentEnds_{0};
-  std::atomic<uint32_t> stalledMs_{0};
   std::atomic<uint32_t> totalUtterances_{0};
   std::atomic<uint32_t> totalEngineMs_{0};
   std::atomic<uint32_t> totalSynthMs_{0};

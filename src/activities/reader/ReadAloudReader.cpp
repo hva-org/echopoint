@@ -218,8 +218,6 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
       return tr(STR_TTS_ERR_MEMORY);
     case Error::NarrationNoMemory:
       return tr(STR_TTS_ERR_NARRATION_MEMORY);
-    case Error::OutputNoMemory:
-      return tr(STR_TTS_ERR_OUTPUT_MEMORY);
     case Error::EngineInitFailed:
       return tr(STR_TTS_ERR_ENGINE);
     case Error::NarrationUnreadable:
@@ -231,8 +229,10 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
     case Error::OutputFailed:
       break;
   }
-  return audiobook::currentOutput() == HalAudio::Output::Headphones ? tr(STR_TTS_NO_HEADPHONES)
-                                                                    : tr(STR_TTS_NO_SPEAKER);
+  // The output's own reason, in full.
+  text[0] = '\0';
+  OUTPUT_LINK.causeText(READ_ALOUD.outputCause(), audiobook::TextForm::Long, text, sizeof(text));
+  return text;
 }
 
 uint16_t ReadAloudReader::takeHighlightRepaints() {
