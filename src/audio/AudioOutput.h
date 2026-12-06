@@ -3,13 +3,14 @@
 // The one owner of the Bluetooth audio module: HalAudio's commands and streams
 // are private to OutputLink. A feature asks for the user's chosen output with a
 // request tied to its AudioUser and gets Ready or a typed cause; it never
-// switches the output or connects by itself. Only the headphones screen changes
+// switches the output or connects by itself. Only the Audio Output screen changes
 // the choice, through a UserChoice. Main loop only.
 
 #if CROSSPOINT_AUDIOBOOK
 
 #include <HalAudio.h>
 #include <OutputPolicy.h>
+#include <OutputRules.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -19,8 +20,9 @@ class BtHeadphonesActivity;
 namespace audiobook {
 
 struct PlayerSnapshot;
+enum class ChoiceEdit : uint8_t;  // AudioSettings.h
 
-// Proof that the headphones screen asked; only that screen can make one.
+// Proof that the Audio Output screen asked; only that screen can make one.
 class UserChoice {
   UserChoice() = default;
   friend class ::BtHeadphonesActivity;
@@ -57,8 +59,10 @@ class OutputLink {
   audiocore::OutputCause holdChannel(audiocore::AudioUser user);
   void releaseChannel(audiocore::AudioUser user);
 
-  // The headphones screen. Each action does nothing when its can-predicate is false.
+  // The Audio Output screen. Each action does nothing when its can-predicate is false.
   void chooseOutput(UserChoice, audiocore::OutputKind output);
+  // The "Bluetooth Headphones" switch. Off with Bluetooth as the output also sets Speaker.
+  void setHeadphonesOn(UserChoice, bool on);
   void connectNow(UserChoice);
   void scan(UserChoice);
   void pick(UserChoice, const char* address);
@@ -74,6 +78,7 @@ class OutputLink {
   bool canPick() const;
   bool canForget() const;
   bool canTestTone() const;
+  bool canSetHeadphones() const;  // not while a search, pick or restore runs
 
   // Status, main loop.
   audiocore::OutputKind chosen() const;
@@ -91,6 +96,19 @@ class OutputLink {
   size_t causeText(audiocore::OutputCause cause, TextForm form, char* out, size_t cap) const;
   // "Speaker", the saved headphones' name, or "Headphones", by the user's choice.
   const char* outputName() const;
+  bool headphonesOn() const;
+  // The output's name, at most 12 bytes of a headphones name.
+  size_t outputShortName(char* out, size_t cap) const;
+  // The output icon in the player and the control center.
+  audiocore::OutputBadge badge() const;
+
+  // main.cpp only, without a UserChoice (output_writers_guard).
+  // Once per boot with the speaker chosen: opens the bus and sets speaker mode, since a powered module keeps
+  // headset mode and its link across a restart. tick() sends the commands. False when it did nothing.
+  bool restoreChosen();
+  // Before sleep: speaker mode when headset mode may be in play and the bus is open. Sends no I2C. Blocks
+  // until AT+MODE=1 has left the UART, or budgetMs. True when sent or not needed.
+  bool parkForSleep(uint32_t budgetMs);
 
  private:
   OutputLink() = default;
@@ -106,6 +124,9 @@ class OutputLink {
   void savePick();
   bool linkedTo(const char* address) const;
   const char* pickName() const;
+  // The only caller of applyChoiceEdit(): saves, then pauses the holder and switches the module when the
+  // output changed.
+  void applyChoice(UserChoice, ChoiceEdit edit);
 
   audiocore::OutputPolicy policy_;
   char pick_[metalio_bt::ADDRESS_LENGTH + 1] = {};
@@ -129,10 +150,11 @@ class OutputLink {
 
 namespace audiobook {
 
+// A 2 s mode gap, then 0.7 s from AT+RX=2 to AT+MODE=1, with margin.
+inline constexpr uint32_t SLEEP_PARK_MS = 3000;
+
 // OUTPUT_LINK.tick(); called once per main-loop pass.
 void tickOutput(bool storageFree);
-audiocore::OutputKind chosenOutput();
-const char* outputName();
 // OUTPUT_LINK.statusText().
 size_t outputStatus(char* out, size_t cap);
 // Playing, Paused, Finished, a problem, an output cause, or the output's progress.

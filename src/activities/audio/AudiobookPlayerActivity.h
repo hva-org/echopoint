@@ -67,7 +67,7 @@ class AudiobookPlayerActivity final : public Activity, private UiAppHost {
   // OUTPUT_LINK.revision() at the last refresh: the output's progress and causes.
   uint32_t shownOutputRevision = 0;
   // The output icon drawn last: the output revision also moves for module events that change nothing here.
-  bool shownBluetooth = false;
+  audiocore::OutputBadge shownBadge = audiocore::OutputBadge::Speaker;
   // A slider was dragged or tapped: one cleaning refresh once the finger lifts.
   bool sliderTouched = false;
   bool cleanRefreshPending = false;

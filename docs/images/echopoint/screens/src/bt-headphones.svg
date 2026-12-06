@@ -1,7 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="480" height="800" viewBox="0 0 480 800">
-  <!-- Illustration of Settings > Bluetooth Headphones (BtHeadphonesActivity, Menu view),
-       Lyra theme on the Metalio E-Ink 4 (touch: no button-hint footer). Headphones saved,
-       connected and chosen as the audio output; selection on row 0 as after onEnter(). -->
+  <!-- Illustration of Settings > Connectivity > Audio Output (BtHeadphonesActivity, Menu view),
+       Lyra theme on the Metalio E-Ink 4 (touch: no button-hint footer). Bluetooth Headphones on,
+       headphones saved, connected and chosen as the output, nothing playing; selection on row 0
+       as after onEnter(). The name is 10 bytes, so the short form (12 bytes) shows it whole. -->
   <rect x="0" y="0" width="480" height="800" fill="#ffffff"/>
 
   <g font-family="Noto Sans, DejaVu Sans, Arial, sans-serif" fill="#000000">
@@ -13,7 +14,7 @@
       <path d="M19 12H5"/>
     </g>
     <!-- Title: STR_AUDIOBOOK_HEADPHONES_SETTINGS, UI_12 bold, left-aligned -->
-    <text x="53" y="71" font-size="24" font-weight="bold">Bluetooth Headphones</text>
+    <text x="53" y="71" font-size="24" font-weight="bold">Audio Output</text>
 
     <!-- Battery: percent label (SMALL font) right-aligned before the 16x12 glyph -->
     <text x="433" y="26" font-size="16.5" text-anchor="end">82%</text>
@@ -25,26 +26,36 @@
     <rect x="0" y="91" width="480" height="3"/>
 
     <!-- List rows: x 23..457 (listInset 20), touch rows min 56px, 6px gap, text inset 8 -->
-    <!-- Row 0 (selected): light-pill selection = LightGray dither, radius 6 -->
-    <rect x="23" y="110" width="434" height="69" rx="6" ry="6" fill="#bfbfbf"/>
-    <text x="31" y="142" font-size="24">Audio Output</text>
-    <text x="449" y="140" font-size="20" text-anchor="end">Headphones</text>
-    <text x="31" y="167" font-size="20">My Headphones</text>
+    <!-- Row 0 (selected): light-pill selection = LightGray dither, radius 6.
+         STR_AUDIOBOOK_SOUND_ON, value = short output name; no subtitle: the status equals the value -->
+    <rect x="23" y="110" width="434" height="56" rx="6" ry="6" fill="#bfbfbf"/>
+    <text x="31" y="147" font-size="24">Sound Plays On</text>
+    <text x="449" y="146" font-size="20" text-anchor="end">My Headset</text>
 
-    <!-- Row 1: saved headphones, value STR_AUDIOBOOK_CONNECTED -->
-    <text x="31" y="222" font-size="24">My Headphones</text>
-    <text x="449" y="221" font-size="20" text-anchor="end">Connected</text>
+    <!-- Row 1: STR_AUDIOBOOK_BT_HEADPHONES, checked. UiListActivity draws toggles as checkboxes:
+         22px box, 2px stroke, radius 2, 3px inside the value edge; 12px inner fill (inset 5).
+         No subtitle: On with the headphones chosen -->
+    <text x="31" y="209" font-size="24">Bluetooth Headphones</text>
+    <rect x="425" y="190" width="20" height="20" rx="1.5" ry="1.5" fill="none" stroke="#000000" stroke-width="2"/>
+    <rect x="429" y="194" width="12" height="12" rx="2" ry="2"/>
 
-    <!-- Row 2: STR_AUDIOBOOK_FORGET_HEADPHONES -->
-    <text x="31" y="284" font-size="24">Forget Headphones</text>
+    <!-- Row 2: saved headphones (full name), value STR_AUDIOBOOK_CONNECTED; opens the Headset view -->
+    <text x="31" y="271" font-size="24">My Headset</text>
+    <text x="449" y="270" font-size="20" text-anchor="end">Connected</text>
 
-    <!-- Row 3: STR_AUDIOBOOK_SCAN -->
-    <text x="31" y="346" font-size="24">Scan for Headphones</text>
+    <!-- Row 3: STR_AUDIOBOOK_PAIR_NEW -->
+    <text x="31" y="333" font-size="24">Pair New Headphones</text>
 
-    <!-- Row 4: STR_AUDIOBOOK_TEST_SOUND (enabled: headset connected, nothing streaming) -->
-    <text x="31" y="408" font-size="24">Test Sound</text>
+    <!-- Row 4: STR_AUDIOBOOK_TEST_SOUND, value = short output name (enabled: nothing playing) -->
+    <text x="31" y="395" font-size="24">Test Sound</text>
+    <text x="449" y="394" font-size="20" text-anchor="end">My Headset</text>
 
     <!-- Row 5: STR_AUDIOBOOK_MODULE_LOG -->
-    <text x="31" y="470" font-size="24">Module Log</text>
+    <text x="31" y="457" font-size="24">Module Log</text>
+
+    <!-- Row 6 (disabled, info only): STR_BT_PAGE_TURNER, LightGray-dither ink; subtitle
+         STR_AUDIOBOOK_PAGE_TURNER_NOTE with STR_SETTINGS_NETWORK -->
+    <text x="31" y="514" font-size="24" fill="#bfbfbf">Bluetooth Page Turner</text>
+    <text x="31" y="539" font-size="20" fill="#bfbfbf">A separate switch, in Settings &gt; Connectivity</text>
   </g>
 </svg>

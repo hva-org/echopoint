@@ -1788,4 +1788,155 @@ TEST(OutputPolicyTest, PickQueriesFollowThePick) {
   EXPECT_EQ(r.policy.pickSecondsLeft(r.now + CAP_MS), 0u);
 }
 
+// At boot: the bus was just opened, the module's mode is unknown and the policy is still Closed.
+void bootOpened(Rig& r) {
+  r.facts.open = true;
+  r.facts.halOutput = OutputKind::Speaker;
+  r.facts.modeKnown = false;
+  r.facts.modeSettled = false;
+}
+
+TEST(OutputPolicyTest, BootRestoreFromClosedSendsSpeakerOnce) {
+  Rig r;
+  bootOpened(r);
+  ASSERT_EQ(r.policy.state(), LinkState::Closed);
+  r.policy.beginRestore(r.now);
+  EXPECT_EQ(r.policy.state(), LinkState::Restoring);
+  ASSERT_TRUE(r.runUntil(
+      [&r] {
+        if (!r.lastFacts.modeSettled) {
+          EXPECT_EQ(r.policy.state(), LinkState::Restoring) << "before the mode settled";
+        }
+        return r.policy.state() == LinkState::Idle;
+      },
+      r.drainMs + r.settleMs + 1000));  // well before the guard
+  r.run(3000);
+  EXPECT_EQ(r.actions(), (std::vector<Action>{Action::SpeakerMode}));
+  EXPECT_EQ(r.policy.state(), LinkState::Idle);
+
+  // The module never answers: the guard ends the restore, counted from the command.
+  Rig silent;
+  bootOpened(silent);
+  silent.sendCommands = false;
+  silent.policy.beginRestore(silent.now);
+  ASSERT_EQ(silent.step(), Action::SpeakerMode);
+  const uint32_t commandAt = silent.now;
+  ASSERT_TRUE(silent.runUntil(
+      [&silent, commandAt] {
+        if (earlier(silent.now - commandAt, SETTLE_GUARD_MS)) {
+          EXPECT_EQ(silent.policy.state(), LinkState::Restoring) << silent.now - commandAt << " ms";
+        }
+        return silent.policy.state() == LinkState::Idle;
+      },
+      SETTLE_GUARD_MS + 5000));
+  EXPECT_LE(silent.now - commandAt, SETTLE_GUARD_MS + 100);
+  silent.run(3000);
+  EXPECT_EQ(silent.actions(), (std::vector<Action>{Action::SpeakerMode}));
+}
+
+TEST(OutputPolicyTest, BootRestoreWithBluetoothChosenSendsNothing) {
+  Rig r;
+  bootOpened(r);
+  r.choice.output = OutputKind::Bluetooth;
+  r.choice.haveHeadset = true;
+  r.policy.beginRestore(r.now);
+  EXPECT_EQ(r.policy.state(), LinkState::Restoring);
+  EXPECT_EQ(r.step(), Action::None);
+  EXPECT_EQ(r.policy.state(), LinkState::Idle);
+  r.run(3000);
+  EXPECT_TRUE(r.done.empty());
+  EXPECT_EQ(r.policy.state(), LinkState::Idle);
+}
+
+TEST(OutputPolicyTest, StartDuringBootRestoreWaitsThenRenews) {
+  Rig r;
+  bootOpened(r);
+  r.settleMs = 3000;  // a slow settle keeps the restore running when the book starts
+  r.policy.beginRestore(r.now);
+  ASSERT_EQ(r.step(), Action::SpeakerMode);
+  r.run(2000);
+  ASSERT_EQ(r.policy.state(), LinkState::Restoring);
+  const uint32_t asked = r.now;
+  const size_t from = r.mark();
+  const OutputPoll first = r.request(AudioUser::Audiobook, RequestKind::Start);
+  EXPECT_TRUE(hasVerdict(first, Verdict::Working));
+  EXPECT_EQ(first.secondsLeft, 45);
+  EXPECT_EQ(r.policy.state(), LinkState::Restoring);
+  bool restored = false;
+  ASSERT_TRUE(r.runUntil(
+      [&r, &restored, asked, from] {
+        const OutputPoll p = r.poll(AudioUser::Audiobook);
+        if (r.policy.state() == LinkState::Restoring) {
+          EXPECT_TRUE(r.actions(from).empty()) << "an action while the restore runs";
+          EXPECT_TRUE(hasVerdict(p, Verdict::Working));
+        } else {
+          restored = true;
+        }
+        if (p.verdict == Verdict::Working) {
+          EXPECT_EQ(p.secondsLeft, secondsLeftAt(asked, r.now));
+        }
+        return p.verdict != Verdict::Working;
+      },
+      CAP_MS));
+  EXPECT_TRUE(restored);
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::Audiobook), Verdict::Ready));
+  EXPECT_EQ(r.actions(from), (std::vector<Action>{Action::RenewSpeaker, Action::Probe}));
+  EXPECT_EQ(r.count(Action::SpeakerMode), 1u);
+}
+
+TEST(OutputPolicyTest, BootRestoreLeavesALeaseAlone) {
+  Rig r;
+  r.speakerSettled();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  const size_t from = r.mark();
+  r.policy.beginRestore(r.now);
+  EXPECT_EQ(r.policy.state(), LinkState::Ready);
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::Audiobook), Verdict::Ready));
+  r.run(2000);
+  EXPECT_TRUE(r.policy.leaseHeld());
+  EXPECT_TRUE(r.actions(from).empty());
+}
+
+TEST(OutputPolicyTest, OffAtBluetoothRoutesToSpeaker) {
+  Rig r;
+  r.bluetoothLinked();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  const size_t from = r.mark();
+  // As the Off action does, with no tick in between: pause the holder, save {Speaker, Off}, then ask.
+  r.policy.cancel(AudioUser::Audiobook, r.now);
+  r.choice.output = OutputKind::Speaker;
+  r.choice.haveHeadset = true;
+  r.choice.headphonesOn = false;
+  EXPECT_FALSE(hasVerdict(r.request(AudioUser::None, RequestKind::Play), Verdict::Refused));
+  EXPECT_FALSE(r.policy.latched());
+  ASSERT_TRUE(r.runUntil(
+      [&r] {
+        EXPECT_FALSE(r.policy.latched()) << ::testing::PrintToString(r.policy.cause());
+        return r.poll(AudioUser::None).verdict != Verdict::Working;
+      },
+      CAP_MS));
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::None), Verdict::Ready));
+  EXPECT_TRUE(r.policy.readyShown());
+  const std::vector<Action> sent = r.actions(from);
+  ASSERT_FALSE(sent.empty());
+  EXPECT_EQ(sent[0], Action::SpeakerMode);
+  for (const Action a : sent) {
+    EXPECT_FALSE(isHeadsetCommand(a)) << ::testing::PrintToString(a);
+  }
+}
+
+TEST(OutputPolicyTest, OffDuringPickSavedRestoresSpeaker) {
+  Rig r;
+  r.speakerSettled();
+  ASSERT_TRUE(searchAndPick(r));
+  ASSERT_EQ(r.policy.state(), LinkState::Pairing);
+  const size_t from = r.mark();
+  r.choice.headphonesOn = false;
+  EXPECT_EQ(r.step(), Action::SpeakerMode);
+  EXPECT_EQ(r.policy.state(), LinkState::Restoring);
+  ASSERT_TRUE(r.runUntil([&r] { return r.policy.state() == LinkState::Idle; }, 30000));
+  r.run(3000);
+  EXPECT_EQ(r.actions(from), (std::vector<Action>{Action::SpeakerMode}));
+}
+
 }  // namespace

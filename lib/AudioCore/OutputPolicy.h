@@ -2,7 +2,7 @@
 // The audio module's link state machine: one request at a time, a 45 s budget per request, typed
 // refusals, and the search/pick flow. Pure: the host tests drive it with a fake clock and scripted
 // module facts. OutputLink performs the actions it returns.
-#include <AudioOwnerCore.h>  // AudioUser; AudioUser::None is a user action from the headphones screen
+#include <AudioOwnerCore.h>  // AudioUser; AudioUser::None is a user action from the Audio Output screen
 #include <OutputCause.h>
 
 #include <cstdint>
@@ -12,7 +12,7 @@ namespace audiocore {
 enum class OutputKind : uint8_t { Speaker, Bluetooth };
 enum class RequestKind : uint8_t {
   Start,     // a book or session starts: the speaker commands are re-sent once
-  Play,      // Play, Resume, Connect now, Test Sound or an output change: one connect, one re-link at most
+  Play,      // Play, Resume, Connect Now, Test Sound or an output change: one connect, one re-link at most
   Continue,  // the holder restarts its own stream: no connect, no re-link, and only on an unbroken link
 };
 enum class LinkState : uint8_t {

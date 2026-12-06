@@ -306,7 +306,7 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
       requestUpdate();
       return;
     case AudioControl::Output: {
-      // Only the headphones screen changes the output. The panel closes on the
+      // Only the Audio Output screen changes the output. The panel closes on the
       // way back so the screen under it repaints whole.
       app.clearTapFlash();
       auto next = makeUniqueNoThrow<BtHeadphonesActivity>(renderer, mappedInput);
@@ -354,7 +354,7 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
   }
   const audiobook::PlayerSnapshot next = AUDIOBOOK.snapshot();
   const bool bookOpen = AUDIOBOOK.isOpen() && next.open;
-  const bool headphones = audiobook::chosenOutput() == audiocore::OutputKind::Bluetooth;
+  const audiocore::OutputBadge badge = OUTPUT_LINK.badge();
   char line[sizeof(cardLine)];
   std::string title;
   if (bookOpen) {
@@ -395,14 +395,14 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
   }
   shownBookRevision = AUDIOBOOK.revision();
   shownOutputRevision = OUTPUT_LINK.revision();
-  const bool changed = bookOpen != audioBookOpen || headphones != headphonesOut || title != cardTitle ||
+  const bool changed = bookOpen != audioBookOpen || badge != outputBadge || title != cardTitle ||
                        strcmp(line, cardLine) != 0 || chapterBar.stale(next) ||
                        AudioControls::playState(next) != AudioControls::playState(shown) ||
                        next.chapterLengthMs != shown.chapterLengthMs;
   shown = next;
   chapterBar.show(next);
   audioBookOpen = bookOpen;
-  headphonesOut = headphones;
+  outputBadge = badge;
   if (title != cardTitle) cardTitle = std::move(title);
   memcpy(cardLine, line, sizeof(cardLine));
   return changed;
@@ -1008,9 +1008,7 @@ void FrontlightPanelActivity::buildAudioSection(UiScreen& screen) {
   audioControls.iconButton(screen, down, AudioControls::Icon::VolumeLow, ACTION_AUDIO, value(AudioControl::VolumeDown));
   AudioControls::slimSlider(screen, slider, volume, 100, ACTION_AUDIO, value(AudioControl::VolumeSet));
   audioControls.iconButton(screen, up, AudioControls::Icon::VolumeHigh, ACTION_AUDIO, value(AudioControl::VolumeUp));
-  audioControls.iconButton(screen, output,
-                           headphonesOut ? AudioControls::Icon::Headphones : AudioControls::Icon::Speaker, ACTION_AUDIO,
-                           value(AudioControl::Output));
+  audioControls.outputButton(screen, output, outputBadge, ACTION_AUDIO, value(AudioControl::Output));
 }
 #endif
 

@@ -102,6 +102,8 @@ class HalAudio {
   // modeKnown(), and the switch had time to settle.
   bool modeSettled() const;
   LinkEnd linkEnd() const { return linkEnd_; }
+  // The last search ended by its 20 s guard, without the module's INQ COMPLETE.
+  bool scanTimedOut() const { return scanTimedOut_; }
   bool commandsQueued() const { return stepCount_ > 0; }
   // Commands sent since boot.
   uint32_t commandsSent() const { return commandsSent_; }
@@ -249,6 +251,7 @@ class HalAudio {
   bool clockConfirmed_ = false;  // a check passed and nothing changed since
   Clock lastClock_ = Clock::Unchecked;
   LinkEnd linkEnd_ = LinkEnd::None;
+  bool scanTimedOut_ = false;
   uint32_t linkDrops_ = 0;
   uint32_t commandsSent_ = 0;
 

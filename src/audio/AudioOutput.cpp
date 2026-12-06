@@ -35,6 +35,8 @@ using audiocore::Verdict;
 
 static_assert(OutputPolicy::CONNECT_MS == metalio_bt::CONNECT_TIMEOUT_MS,
               "the policy's connect guard follows the module's own connect timeout");
+static_assert(SLEEP_PARK_MS >= metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS + 200,
+              "the park budget covers a mode gap and the speaker pair");
 
 namespace {
 
@@ -174,8 +176,10 @@ const char* headsetName() {
   return name[0] != '\0' ? name : tr(STR_AUDIOBOOK_HEADPHONES);
 }
 
-// After a search: with Speaker chosen the module returns to it; with Bluetooth chosen it only waits.
-const char* restoringText() {
+// At boot the module is set to the speaker. After a search it returns to the speaker (Speaker chosen) or
+// only waits (Bluetooth chosen).
+const char* restoringText(const PairPhase phase) {
+  if (phase == PairPhase::None) return tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE);
   return SETTINGS.audio.output == AudioSettings::OUTPUT_HEADPHONES ? tr(STR_AUDIOBOOK_OUT_WAIT_MODULE)
                                                                    : tr(STR_AUDIOBOOK_OUT_RETURNING);
 }
@@ -308,19 +312,14 @@ void OutputLink::releaseChannel(const AudioUser user) {
   channelUser_ = AudioUser::None;
 }
 
-void OutputLink::chooseOutput(UserChoice, const OutputKind output) {
+void OutputLink::chooseOutput(const UserChoice token, const OutputKind output) {
   if (!canChoose() || output == chosen()) return;
-  SETTINGS.audio.output =
-      output == OutputKind::Bluetooth ? AudioSettings::OUTPUT_HEADPHONES : AudioSettings::OUTPUT_SPEAKER;
-  SETTINGS.saveToFile();
-  revision_++;
-  LOG_INF("OUT", "Output chosen: %s", outputName());
-  // The holder's pause cancels its request and stops its stream before the switch starts.
-  AUDIO_OWNER.pauseHolder(OutputCause::OutputChanged);
-  const uint32_t now = millis();
-  cancelFeatureRequest(now);
-  requestPolicy(AudioUser::None, RequestKind::Play, now);
-  logChange(now);
+  applyChoice(token, output == OutputKind::Bluetooth ? ChoiceEdit::ChooseBluetooth : ChoiceEdit::ChooseSpeaker);
+}
+
+void OutputLink::setHeadphonesOn(const UserChoice token, const bool on) {
+  if (!canSetHeadphones()) return;
+  applyChoice(token, on ? ChoiceEdit::HeadphonesOn : ChoiceEdit::HeadphonesOff);
 }
 
 void OutputLink::connectNow(UserChoice) {
@@ -359,16 +358,9 @@ void OutputLink::leaveScreen(UserChoice) {
   policy_.dropTone();
 }
 
-void OutputLink::forget(UserChoice) {
+void OutputLink::forget(const UserChoice token) {
   if (!canForget()) return;
-  auto& audio = SETTINGS.audio;
-  audio.headsetAddress[0] = '\0';
-  audio.headsetName[0] = '\0';
-  SETTINGS.saveToFile();
-  revision_++;
-  LOG_INF("OUT", "Headphones forgotten");
-  // Restoring drops a pick's link.
-  endPairingAt(millis());
+  applyChoice(token, ChoiceEdit::Forget);
 }
 
 void OutputLink::testTone(UserChoice) {
@@ -386,17 +378,19 @@ bool OutputLink::canPair() const { return policy_.canPair(choice(), facts()); }
 
 bool OutputLink::canPick() const { return policy_.canPick(choice(), facts()); }
 
-bool OutputLink::canForget() const {
-  return haveHeadset() && chosen() == OutputKind::Speaker && !policy_.pairingBusy();
-}
+bool OutputLink::canForget() const { return haveHeadset() && !policy_.pairingBusy(); }
 
 bool OutputLink::canTestTone() const { return !busy() && (chosen() == OutputKind::Speaker || haveHeadset()); }
+
+bool OutputLink::canSetHeadphones() const { return !policy_.pairingBusy(); }
 
 OutputKind OutputLink::chosen() const {
   return SETTINGS.audio.output == AudioSettings::OUTPUT_HEADPHONES ? OutputKind::Bluetooth : OutputKind::Speaker;
 }
 
 bool OutputLink::haveHeadset() const { return SETTINGS.audio.headsetAddress[0] != '\0'; }
+
+bool OutputLink::headphonesOn() const { return SETTINGS.audio.headphonesOn; }
 
 bool OutputLink::busy() const {
   return policy_.working() || policy_.leaseHeld() || policy_.pairingBusy() || halAudio.isStreaming();
@@ -415,7 +409,7 @@ uint32_t OutputLink::revision() const { return policy_.revision() + halAudio.rev
 size_t OutputLink::statusText(char* out, const size_t cap) const {
   if (cap == 0) return 0;
   const LinkState state = policy_.state();
-  if (state == LinkState::Restoring) return copyText(out, cap, restoringText());
+  if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase()));
   if (state == LinkState::Pairing) {
     switch (policy_.pairPhase()) {
       case PairPhase::Scanning:
@@ -448,7 +442,7 @@ size_t OutputLink::statusText(char* out, const size_t cap) const {
     return copyText(out, cap, name);
   }
   if (halAudio.link() == HalAudio::Link::Connecting) return copyText(out, cap, tr(STR_CONNECTING));
-  return copyText(out, cap, haveHeadset() ? tr(STR_AUDIOBOOK_NOT_CONNECTED) : tr(STR_AUDIOBOOK_PICK_HEADPHONES));
+  return copyText(out, cap, haveHeadset() ? tr(STR_AUDIOBOOK_NOT_CONNECTED) : tr(STR_AUDIOBOOK_OUT_NO_HEADSET_SHORT));
 }
 
 size_t OutputLink::progressText(char* out, const size_t cap) const {
@@ -465,7 +459,7 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
     fitName(pickName(), TextForm::Short, name, sizeof(name));
     snprintf(phase, sizeof(phase), tr(STR_AUDIOBOOK_OUT_CONNECTING), name);
   } else if (!policy_.working()) {
-    if (state == LinkState::Restoring) return copyText(out, cap, restoringText());
+    if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase()));
     return 0;
   } else {
     // Read at the last progress step, so the text moves every 2 s and not with each module event.
@@ -476,11 +470,15 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
         copyText(phase, sizeof(phase), tr(STR_AUDIOBOOK_OUT_WAIT_MODULE));
         break;
       case LinkState::WaitGap:
-      case LinkState::Switching:
+      case LinkState::Switching: {
+        // A route sends SpeakerMode only from headset mode: the headphones are being let go.
+        const Action last = policy_.lastAction();
         copyText(phase, sizeof(phase),
-                 headsetSwitch(policy_.lastAction(), chosen()) ? tr(STR_AUDIOBOOK_OUT_HEADSET_MODE)
-                                                               : tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE));
+                 headsetSwitch(last, chosen()) ? tr(STR_AUDIOBOOK_OUT_HEADSET_MODE)
+                 : last == Action::SpeakerMode ? tr(STR_AUDIOBOOK_OUT_DISCONNECTING)
+                                               : tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE));
         break;
+      }
       case LinkState::Connecting:
         fitName(headsetName(), TextForm::Short, name, sizeof(name));
         snprintf(phase, sizeof(phase), tr(STR_AUDIOBOOK_OUT_CONNECTING), name);
@@ -580,10 +578,74 @@ const char* OutputLink::outputName() const {
   return chosen() == OutputKind::Bluetooth ? headsetName() : tr(STR_AUDIOBOOK_SPEAKER);
 }
 
-audiocore::Choice OutputLink::choice() const {
-  // No setting turns the headphones off.
-  return audiocore::Choice{chosen(), haveHeadset(), true};
+size_t OutputLink::outputShortName(char* out, const size_t cap) const {
+  if (cap == 0) return 0;
+  fitName(outputName(), TextForm::Short, out, cap);
+  return strlen(out);
 }
+
+audiocore::OutputBadge OutputLink::badge() const {
+  const bool userRequest = policy_.hasRequest() && policy_.requester() == AudioUser::None;
+  const bool working = audiocore::badgeWorking(policy_.state(), policy_.working(), userRequest, policy_.pairingBusy());
+  const bool linked = halAudio.output() == HalAudio::Output::Headphones && halAudio.headsetConnected() &&
+                      linkedTo(SETTINGS.audio.headsetAddress);
+  return audiocore::outputBadge(chosen(), working, linked);
+}
+
+bool OutputLink::restoreChosen() {
+  if (!audiocore::restoreAtBoot(chosen(), policy_.state())) return false;
+  [[maybe_unused]] const auto freeBefore = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+  [[maybe_unused]] const auto largestBefore =
+      static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+  [[maybe_unused]] const uint32_t start = millis();
+  if (!open()) {
+    LOG_ERR("OUT", "Boot: the audio bus did not open");
+    return false;
+  }
+  const uint32_t now = millis();
+  policy_.beginRestore(now);
+  requestAt_ = now;
+  LOG_INF("OUT", "Boot: speaker mode once; open %u ms, internal free %u -> %u B, largest %u -> %u B",
+          static_cast<unsigned>(now - start), freeBefore,
+          static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)), largestBefore,
+          static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)));
+  logChange(now);
+  return true;
+}
+
+bool OutputLink::parkForSleep(const uint32_t budgetMs) {
+  // No I2C on the way into sleep: opening the bus or a stream switches the amplifier.
+  if (!halAudio.isOpen()) return true;
+  if (halAudio.isStreaming()) {
+    LOG_ERR("OUT", "Sleep park skipped: a stream still runs");
+    return false;
+  }
+  const OutputKind driver =
+      halAudio.output() == HalAudio::Output::Headphones ? OutputKind::Bluetooth : OutputKind::Speaker;
+  if (!audiocore::parkBeforeSleep(driver, halAudio.modeKnown(), halAudio.headsetConnected(),
+                                  halAudio.link() == HalAudio::Link::Connecting)) {
+    return true;
+  }
+  const uint32_t start = millis();
+  const HalAudio::Cmd cmd = audiocore::parkStep(driver) == audiocore::ParkStep::SelectSpeaker
+                                ? halAudio.selectOutput(HalAudio::Output::Speaker)
+                                : halAudio.renewSpeakerMode();
+  if (cmd == HalAudio::Cmd::Refused) {
+    LOG_ERR("OUT", "Sleep park: speaker mode refused");
+    return false;
+  }
+  // poll() sends the queued steps; the last one, AT+MODE=1, has left the UART when the queue is empty.
+  while (halAudio.commandsQueued() && static_cast<int32_t>(millis() - start) < static_cast<int32_t>(budgetMs)) {
+    halAudio.poll();
+    delay(10);
+  }
+  const bool sent = !halAudio.commandsQueued();
+  LOG_INF("OUT", "Sleep park: speaker mode %s after %u ms", sent ? "sent" : "not sent",
+          static_cast<unsigned>(millis() - start));
+  return sent;
+}
+
+audiocore::Choice OutputLink::choice() const { return audiocore::Choice{chosen(), haveHeadset(), headphonesOn()}; }
 
 ModuleFacts OutputLink::facts() const {
   ModuleFacts f;
@@ -752,6 +814,25 @@ void OutputLink::noteProbe(const ProbeResult result, const uint8_t stepBefore) {
   halAudio.note(text);
 }
 
+void OutputLink::applyChoice(UserChoice, const ChoiceEdit edit) {
+  const ChoiceChange change = applyChoiceEdit(SETTINGS.audio, edit);
+  if (!change.saved) return;  // refused: Bluetooth while Off or with none saved
+  SETTINGS.saveToFile();
+  revision_++;
+  LOG_INF("OUT", "Choice: output %s, headphones %s, headset %s", outputName(), headphonesOn() ? "on" : "off",
+          haveHeadset() ? "saved" : "none");
+  if (change.outputChanged) {
+    // The holder's pause cancels its request and stops its stream before the switch starts.
+    AUDIO_OWNER.pauseHolder(OutputCause::OutputChanged);
+    const uint32_t now = millis();
+    cancelFeatureRequest(now);
+    requestPolicy(AudioUser::None, RequestKind::Play, now);
+    logChange(now);
+  } else if (edit == ChoiceEdit::Forget) {
+    endPairingAt(millis());  // a pick's link goes with the forgotten headphones
+  }
+}
+
 // The pick becomes the saved headset; the output choice is left as it is.
 void OutputLink::savePick() {
   auto& audio = SETTINGS.audio;
@@ -764,10 +845,6 @@ void OutputLink::savePick() {
 }
 
 void tickOutput(const bool storageFree) { OUTPUT_LINK.tick(storageFree); }
-
-OutputKind chosenOutput() { return OUTPUT_LINK.chosen(); }
-
-const char* outputName() { return OUTPUT_LINK.outputName(); }
 
 size_t outputStatus(char* out, const size_t cap) { return OUTPUT_LINK.statusText(out, cap); }
 

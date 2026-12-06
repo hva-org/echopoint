@@ -668,6 +668,11 @@ void enterDeepSleep(bool fromTimeout = false) {
 #if CROSSPOINT_TTS
   READ_ALOUD.stop();
 #endif
+#if CROSSPOINT_AUDIOBOOK
+  // The audio module can stay powered through the sleep (E-Ink 4 on USB, a failed power-off): it then must hold
+  // no headset link. The features are closed, so nothing streams.
+  OUTPUT_LINK.parkForSleep(audiobook::SLEEP_PARK_MS);
+#endif
 
   if (isQuickResumeSleep) {
     saveSleepFrameBuffer();
@@ -968,6 +973,13 @@ void setup() {
     default:
       break;
   }
+
+#if CROSSPOINT_AUDIOBOOK
+  // A powered audio module keeps headset mode and its link across a restart: with the speaker chosen it is set
+  // to the speaker once. The bus opens here, before the first screen and the page turner take memory; the
+  // commands go out from the main loop.
+  OUTPUT_LINK.restoreChosen();
+#endif
 
   // Restore the light only after accepting the wake, so rejected wakes stay dark.
   // Brightness and warmth are always restored. A normal wake starts with the

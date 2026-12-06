@@ -145,6 +145,35 @@ target_link_libraries(OutputPolicyTest PRIVATE
 )
 gtest_discover_tests(OutputPolicyTest)
 
+add_executable(OutputRulesTest OutputRulesTest.cpp)
+target_include_directories(OutputRulesTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(OutputRulesTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(OutputRulesTest)
+
+# ArduinoJson as test/plugin_event_budget declares it; that directory is added first, so its
+# declaration wins.
+FetchContent_Declare(arduinojson GIT_REPOSITORY https://github.com/bblanchon/ArduinoJson.git GIT_TAG v7.4.2
+                     SOURCE_SUBDIR no-build)
+FetchContent_MakeAvailable(arduinojson)
+add_executable(AudioSettingsJsonTest
+  AudioSettingsJsonTest.cpp
+  ${REPO_ROOT}/lib/MetalioBtModule/BtModuleProtocol.cpp
+)
+target_include_directories(AudioSettingsJsonTest PRIVATE
+  ${REPO_ROOT}/src/audio
+  ${REPO_ROOT}/lib/MetalioBtModule
+  ${REPO_ROOT}/lib/Audiobook
+)
+target_include_directories(AudioSettingsJsonTest SYSTEM PRIVATE ${arduinojson_SOURCE_DIR}/src)
+target_link_libraries(AudioSettingsJsonTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(AudioSettingsJsonTest)
+
 # Only OutputLink and the settings loader write the output choice and the saved headphones.
 # test/CMakeLists.txt adds this directory before it finds Python.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

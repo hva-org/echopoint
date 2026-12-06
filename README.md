@@ -5,7 +5,7 @@
     <td align="center" width="20%"><img src="docs/images/echopoint/screens/read-aloud.png" alt="Illustration of read aloud: the control center over a book page, with a Read Aloud card showing Playing - 1x and a close button, previous paragraph, pause and next paragraph buttons, then the audiobook card, the volume slider and the quick settings. Below the panel, the sentence being read is underlined." width="170"><br><sub><b>Read aloud</b></sub></td>
     <td align="center" width="20%"><img src="docs/images/echopoint/screens/player.png" alt="Illustration of the audiobook player: book title, chapter, chapter slider with elapsed and remaining minutes, previous chapter, back 30 seconds, play/pause, forward 30 seconds and next chapter buttons, then speed, chapter list, output and volume controls." width="170"><br><sub><b>Player</b></sub></td>
     <td align="center" width="20%"><img src="docs/images/echopoint/screens/control-center.png" alt="Illustration of the control center swiped down over a book page: a Read Aloud card that is not playing, with its paragraph buttons, then an audiobook card with the title and chapter, a chapter slider, transport buttons, a volume slider and an output button." width="170"><br><sub><b>Control center</b></sub></td>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Bluetooth Headphones screen: Audio Output set to Headphones, My Headphones connected, Forget Headphones, Scan for Headphones, Test Sound and Module Log." width="170"><br><sub><b>Bluetooth headphones</b></sub></td>
+    <td align="center" width="20%"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Audio Output screen: Sound Plays On set to My Headset, the Bluetooth Headphones switch on, My Headset connected, Pair New Headphones, Test Sound, Module Log and the Bluetooth Page Turner note." width="170"><br><sub><b>Audio output</b></sub></td>
     <td align="center" width="20%"><img src="docs/images/echopoint/screens/chapters.png" alt="Illustration of the chapter list with Chapter 3 selected." width="170"><br><sub><b>Chapter list</b></sub></td>
   </tr>
 </table>
@@ -83,10 +83,11 @@ The menus on the device still say "CrossPoint".
     while a book plays. After three hours without input, the book pauses so
     the device can sleep.
 - **Speaker output** through the board's audio module.
-- **Bluetooth headphones**: scan, pick and save a pair, then choose the speaker
-  or the headphones on the Bluetooth Headphones screen. Only that screen
-  changes the output; the output buttons in the player and the control center
-  open it. If the headphones drop out, playback pauses until you press Play.
+- **Bluetooth headphones**: turn on Bluetooth Headphones on the Audio Output
+  screen, pair a set, then choose where sound plays. Only that screen changes
+  the output; the output buttons in the player and the control center show its
+  state and open it. If the headphones drop out, playback pauses until you
+  press Play.
 - **Control center**: swipe down from the top edge for the audiobook card and,
   while a book is open and read aloud is enabled, the read-aloud card above it.
   Each card shows what is playing and has its play, pause and skip buttons
@@ -183,10 +184,11 @@ see [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
 3. In the player, the large round button plays or pauses. **Confirm** also
    plays or pauses, and **Up**/**Down** change the volume. **Back** leaves the
    player; the book keeps playing.
-4. To use headphones, open **Settings → Connectivity → Bluetooth Headphones**
-   and choose **Scan for Headphones**. Select your headphones; once they
-   connect, they are saved. Then select **Audio Output** to play on them.
-5. To go back to the speaker, select **Audio Output** again on that screen. The
+4. To use headphones, open **Settings → Connectivity → Audio Output**, turn on
+   **Bluetooth Headphones** and choose **Pair New Headphones**. Select your
+   headphones; once they connect, they are saved and the screen asks whether to
+   use them now.
+5. To go back to the speaker, choose **Sound Plays On** on that screen. The
    output button in the control center opens it.
 
 See [Audiobooks in the User Guide](USER_GUIDE.md#39-audiobooks-echopoint) for

@@ -65,7 +65,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   // Written on the main loop under the render lock, read by buildAudioSection.
   audiobook::PlayerSnapshot shown;
   bool audioBookOpen = false;
-  bool headphonesOut = false;
+  audiocore::OutputBadge outputBadge = audiocore::OutputBadge::Speaker;
   std::string cardTitle;
   char cardLine[96] = {};
   AudioControls::ChapterBar chapterBar;

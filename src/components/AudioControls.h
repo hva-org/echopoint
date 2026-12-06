@@ -2,6 +2,8 @@
 
 #if CROSSPOINT_AUDIOBOOK
 
+#include <OutputRules.h>
+
 #include <cstddef>
 #include <cstdint>
 
@@ -55,6 +57,10 @@ class AudioControls {
   // An outlined icon button. Disabled: no outline and no tap.
   void iconButton(Screen& screen, freeink::ui::Rect rect, Icon icon, freeink::ui::ActionId action, int16_t value,
                   bool enabled = true);
+  // The audio output button: the speaker or headphones icon with its state. Working: gray background, as the
+  // play disc while it waits. Linked: a dot in the top-right corner.
+  void outputButton(Screen& screen, freeink::ui::Rect rect, audiocore::OutputBadge badge, freeink::ui::ActionId action,
+                    int16_t value);
   // [|<] [<30] (play) [30>] [>|], centered in `band`. The play disc is black
   // while playing, gray while waiting for the output, outlined while paused.
   void transportRow(Screen& screen, freeink::ui::Rect band, const TransportSizes& sizes, freeink::ui::ActionId action,

@@ -80,7 +80,7 @@ void AudiobookPlayerActivity::refresh(const bool endDrag) {
   shown = AUDIOBOOK.snapshot();
   shownRevision = AUDIOBOOK.revision();
   shownOutputRevision = OUTPUT_LINK.revision();
-  shownBluetooth = audiobook::chosenOutput() == audiocore::OutputKind::Bluetooth;
+  shownBadge = OUTPUT_LINK.badge();
   chapterBar.show(shown);
   if (openFailed || !shown.open) {
     snprintf(statusLine, sizeof(statusLine), "%s", tr(STR_AUDIOBOOK_OPEN_FAILED));
@@ -100,7 +100,7 @@ void AudiobookPlayerActivity::refresh(const bool endDrag) {
 // Most module events change neither the status line nor the output icon: each repaint is a screen refresh.
 bool AudiobookPlayerActivity::outputLineChanged() {
   shownOutputRevision = OUTPUT_LINK.revision();
-  if ((audiobook::chosenOutput() == audiocore::OutputKind::Bluetooth) != shownBluetooth) return true;
+  if (OUTPUT_LINK.badge() != shownBadge) return true;
   if (openFailed || !shown.open) return false;
   char line[sizeof(statusLine)];
   buildStatus(AUDIOBOOK.snapshot(), line, sizeof(line));
@@ -251,7 +251,6 @@ void AudiobookPlayerActivity::drawChapterBar(UiScreen& screen, const fui::Rect s
 void AudiobookPlayerActivity::extrasRow(UiScreen& screen, const fui::Rect band) {
   // [-] 1.25x [+]   [chapters]   [output]
   const int16_t size = band.height;
-  const bool headphones = shownBluetooth;  // as refresh() saw it, so a change is noticed in loop()
   const fui::Rect minus{band.x, band.y, size, size};
   const fui::Rect label{static_cast<int16_t>(minus.right()), band.y, SPEED_LABEL_WIDTH, size};
   const fui::Rect plus{static_cast<int16_t>(label.right()), band.y, size, size};
@@ -272,8 +271,7 @@ void AudiobookPlayerActivity::extrasRow(UiScreen& screen, const fui::Rect band) 
                       shown.speedIndex + 1 < audiobook::PLAYBACK_SPEED_COUNT);
   controls.iconButton(screen, chapters, AudioControls::Icon::Chapters, ACTION_CONTROL,
                       static_cast<int16_t>(Control::Chapters));
-  controls.iconButton(screen, output, headphones ? AudioControls::Icon::Headphones : AudioControls::Icon::Speaker,
-                      ACTION_CONTROL, static_cast<int16_t>(Control::Output));
+  controls.outputButton(screen, output, shownBadge, ACTION_CONTROL, static_cast<int16_t>(Control::Output));
 }
 
 void AudiobookPlayerActivity::volumeRow(UiScreen& screen, const fui::Rect band) {

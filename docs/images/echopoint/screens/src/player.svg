@@ -88,11 +88,14 @@
     <path d="M8 12h13"/>
     <path d="M8 19h13"/>
   </g>
-  <!-- Output: headphones 32 (speaker icon when the output is the speaker) -->
+  <!-- Output: headphones 32 (speaker icon when the output is the speaker). Linked to the saved
+       headphones: a 9px dot (max(6, 56/6)) in the top-right corner, 2px border + 3px in.
+       While the output is set up or searched the button background is LightGray dither instead. -->
   <rect x="405" y="677" width="54" height="54" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
   <g transform="translate(416 688) scale(1.3333)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>
   </g>
+  <rect x="446" y="681" width="9" height="9" rx="4" fill="#000"/>
 
   <!-- ===== Volume row (44px): vol down, volume slider, vol up, 60% ===== -->
   <rect x="21" y="749" width="42" height="42" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>

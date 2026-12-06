@@ -294,6 +294,7 @@ HalAudio::Cmd HalAudio::renewSpeakerMode() {
 }
 
 HalAudio::Cmd HalAudio::startScan() {
+  scanTimedOut_ = false;
   // One scan or connect at a time, as in the reference firmware.
   if (!open_ || output_ != Output::Headphones || isBusy()) return Cmd::Refused;
   clearQueue();
@@ -524,6 +525,8 @@ void HalAudio::poll() {
   const int32_t linkAgeMs = static_cast<int32_t>(now - linkSinceMs_);
   if (link_ == Link::Scanning && linkAgeMs > static_cast<int32_t>(btmod::SCAN_TIMEOUT_MS)) {
     LOG_ERR("AUD", "Scan got no INQ COMPLETE");
+    scanTimedOut_ = true;
+    addLog('!', "search: no end after 20 s");
     setLink(headsetConnected_ ? Link::Connected : Link::None);
     revision_++;
   } else if (link_ == Link::Connecting && linkAgeMs > static_cast<int32_t>(btmod::CONNECT_TIMEOUT_MS)) {
