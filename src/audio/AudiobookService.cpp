@@ -246,9 +246,11 @@ void AudiobookService::releaseBuffers() {
 
 bool AudiobookService::open(const std::string& path) {
   if (open_ && owns(path)) return true;
+  const unsigned long openStartMs = millis();
   close();
   // Read Aloud or Read Along stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);
+  const unsigned long claimedMs = millis();
   stoppedBy_ = audiocore::AudioUser::None;
   // A book that does not open gives the speaker back.
   const auto refuse = [] {
@@ -271,6 +273,7 @@ bool AudiobookService::open(const std::string& path) {
     forgetBook();
     return refuse();
   }
+  const unsigned long loadedMs = millis();
   // Opens the bus only; the first play() asks for the output.
   if (!OUTPUT_LINK.open()) {
     releaseBuffers();
@@ -331,8 +334,14 @@ bool AudiobookService::open(const std::string& path) {
   // One Recents entry per book: a folder book is listed by its first track.
   RECENT_BOOKS.addBook(trackFolder_.empty() ? openedPath_ : trackPath(0), title_, "", "");
   RECENT_BOOKS.saveToFile();
-  LOG_INF("ABK", "Opened %s: %u track(s), %u chapter(s)", title_.c_str(), static_cast<unsigned>(trackCount()),
-          static_cast<unsigned>(marks_.size()));
+  // The parts: closing the previous book and stopping another feature; the file scan and the buffers; the bus,
+  // the tasks, the saved place and the Recents save. The first track is opened later, by the reader task. The
+  // title goes last: a long one cannot cut the figures.
+  const unsigned long openedMs = millis();
+  LOG_INF("ABK",
+          "Opened in %lu ms (close and claim %lu, files and buffers %lu, rest %lu): %u track(s), %u chapter(s): %s",
+          openedMs - openStartMs, claimedMs - openStartMs, loadedMs - claimedMs, openedMs - loadedMs,
+          static_cast<unsigned>(trackCount()), static_cast<unsigned>(marks_.size()), title_.c_str());
   audiobook::sampleSessionNow();
   revision_++;
   return true;

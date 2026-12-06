@@ -154,13 +154,15 @@ bool readCard(audiocore::SessionRecord& out) {
   return radio.connected ? "linked" : radio.running ? "up" : "down";
 }
 
+// Lowest free sizes since boot; called only inside LOG_DBG arguments, so release builds skip them.
+[[maybe_unused]] size_t dmaLow() { return heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL); }
+[[maybe_unused]] size_t psramLow() { return heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM); }
+
 // Debug builds: every sample, for memory budgeting. "boot low" is the lowest free size since boot, summed per
 // heap region, so it can include the book open. A light sample keeps the DMA and PSRAM largest blocks of the
 // last full one, so they are printed on full samples only.
 void logSample(const bool full) {
   [[maybe_unused]] const audiocore::MemorySample& m = recorder.record().last;
-  [[maybe_unused]] const auto dmaLow = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
-  [[maybe_unused]] const auto psramLow = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
   if (full) {
     LOG_DBG("ASR",
             "Mem %s full, radio %s: int free %lu largest %lu boot low %lu; DMA free %lu largest %lu boot low %u; "
@@ -168,8 +170,8 @@ void logSample(const bool full) {
             audiocore::featureName(recorder.record().user), radioWord(), static_cast<unsigned long>(m.internalFree),
             static_cast<unsigned long>(m.internalLargest), static_cast<unsigned long>(m.internalLowest),
             static_cast<unsigned long>(m.dmaFree), static_cast<unsigned long>(m.dmaLargest),
-            static_cast<unsigned>(dmaLow), static_cast<unsigned long>(m.psramFree),
-            static_cast<unsigned long>(m.psramLargest), static_cast<unsigned>(psramLow));
+            static_cast<unsigned>(dmaLow()), static_cast<unsigned long>(m.psramFree),
+            static_cast<unsigned long>(m.psramLargest), static_cast<unsigned>(psramLow()));
     return;
   }
   LOG_DBG("ASR",
@@ -177,8 +179,8 @@ void logSample(const bool full) {
           "boot low %u B",
           audiocore::featureName(recorder.record().user), radioWord(), static_cast<unsigned long>(m.internalFree),
           static_cast<unsigned long>(m.internalLargest), static_cast<unsigned long>(m.internalLowest),
-          static_cast<unsigned long>(m.dmaFree), static_cast<unsigned>(dmaLow), static_cast<unsigned long>(m.psramFree),
-          static_cast<unsigned>(psramLow));
+          static_cast<unsigned long>(m.dmaFree), static_cast<unsigned>(dmaLow()),
+          static_cast<unsigned long>(m.psramFree), static_cast<unsigned>(psramLow()));
 }
 
 void perform(SessionRecorder::Work work, const uint32_t nowMs) {

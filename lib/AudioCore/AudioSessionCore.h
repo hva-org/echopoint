@@ -150,8 +150,8 @@ inline void utcText(const uint32_t epoch, char (&out)[32]) {
   const time_t seconds = static_cast<time_t>(epoch);
   tm utc{};
   gmtime_r(&seconds, &utc);
-  // Not strftime: on the device it links newlib's integer printf, about 11 KB of flash. The modulos change no
-  // value (a 32-bit epoch ends in 2106); they bound each field's width for the truncation check.
+  // Not strftime: on the device it links newlib's integer printf, 11-13 KB of flash. The modulos change no
+  // value (a 32-bit epoch ends in 2106); they bound each field's width for GCC's -Wformat-truncation warning.
   const auto field = [](const int value, const unsigned limit) { return static_cast<unsigned>(value) % limit; };
   snprintf(out, sizeof(out), "%04u-%02u-%02u %02u:%02u:%02u UTC", field(utc.tm_year + 1900, 10000),
            field(utc.tm_mon + 1, 100), field(utc.tm_mday, 100), field(utc.tm_hour, 100), field(utc.tm_min, 100),

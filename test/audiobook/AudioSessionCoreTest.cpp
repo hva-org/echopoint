@@ -692,6 +692,17 @@ TEST(AudioSessionCoreBlock, BlockGoldenText) {
   EXPECT_EQ(std::string(out, length), GOLDEN_BLOCK);
 }
 
+TEST(AudioSessionCoreBlock, DateTextAtTheEndsOfTheEpochRange) {
+  // Pads month, day, hour, minute and second to two digits, and covers the last 32-bit second.
+  const std::pair<uint32_t, const char*> cases[] = {
+      {1, "1970-01-01 00:00:01 UTC"}, {1767230705, "2026-01-01 01:25:05 UTC"}, {UINT32_MAX, "2106-02-07 06:28:15 UTC"}};
+  for (const auto& [epoch, text] : cases) {
+    char out[32];
+    audiocore::session_detail::utcText(epoch, out);
+    EXPECT_STREQ(out, text) << "epoch " << epoch;
+  }
+}
+
 TEST(AudioSessionCoreBlock, BlockVariants) {
   {
     SCOPED_TRACE("clock not set");
