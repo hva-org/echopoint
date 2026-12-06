@@ -91,7 +91,7 @@ class OutputPolicy {
   static constexpr uint32_t CHECK_RETRY_MS = 1500;      // between clock checks
   static constexpr uint32_t STALL_MS = 2000;            // short writes while streaming before OutputStalled
   static constexpr uint32_t RELINK_WORST_MS = 21500;    // a re-link through to its clock check
-  static constexpr uint32_t RESTORE_FREE_MS = 25000;    // Restoring waits this long for a scan or pick to end
+  static constexpr uint32_t RESTORE_FREE_MS = 30000;    // Restoring waits this long for a scan or pick to end
   static constexpr uint32_t RESTORE_SETTLE_MS = 10000;  // from Restoring's speaker command to Idle at most
   static constexpr uint32_t PROGRESS_STEP_MS = 2000;    // revision() cadence while a request works
   static constexpr uint8_t MAX_REROUTES = 2;            // NotNeeded results in a row before Failed(ModuleBusy)
@@ -552,6 +552,7 @@ inline void OutputPolicy::record(const AudioUser who, const RequestKind kind, co
   lastAction_ = Action::None;
   probeOk_ = false;
   progressAt_ = now;
+  toneWanted_ = false;  // a tone belongs to the request it was asked with
 }
 
 inline void OutputPolicy::clearRequest(const LinkState next) {

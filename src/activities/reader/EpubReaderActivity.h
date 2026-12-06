@@ -294,6 +294,9 @@ class EpubReaderActivity final : public ReaderActivity {
   // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
   // the next page paint clears).
   std::atomic<bool> highlightPaintDeferred{false};
+  // When the low-memory return began holding the read-aloud tick (0: not held), and whether that was logged.
+  uint32_t readAloudHeldSinceMs = 0;
+  bool readAloudHeldLogged = false;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
     int spine = -1;

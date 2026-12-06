@@ -1437,6 +1437,28 @@ TEST(OutputPolicyTest, RestoringWaitsForTheModule) {
   EXPECT_TRUE(bt.actions(btFrom).empty());
 }
 
+TEST(OutputPolicyTest, RestoringOutwaitsASearchThatNeverEnds) {
+  // Back before AT+INQUIRING went out (mode gap 2 s, role delay 0.7 s, mode wait 1.5 s), then a search
+  // that ends only by the driver's 25 s guard: no speaker mode while it runs.
+  Rig r;
+  r.speakerSettled();
+  r.drainMs = 2000 + 700 + 1500;
+  r.scanMs = 25000;
+  ASSERT_TRUE(r.policy.startScan(r.choice, r.facts, r.now));
+  ASSERT_EQ(r.step(), Action::Scan);
+  r.policy.endPairing(r.now);
+  const size_t from = r.mark();
+  ASSERT_TRUE(r.runUntil(
+      [&r, from] {
+        if (r.count(Action::SpeakerMode, from) > 0) {
+          EXPECT_FALSE(r.facts.busy) << "speaker mode during the search";
+        }
+        return r.policy.state() == LinkState::Idle;
+      },
+      60000));
+  EXPECT_EQ(r.count(Action::SpeakerMode, from), 1u);
+}
+
 TEST(OutputPolicyTest, FeatureRequestWaitsBehindRestoring) {
   Rig r;
   r.speakerSettled();
@@ -1695,6 +1717,20 @@ TEST(OutputPolicyTest, ToneOnceForUser) {
   dropped.run(3000);
   EXPECT_EQ(dropped.actions(), (std::vector<Action>{Action::Probe}));
   EXPECT_TRUE(hasVerdict(dropped.poll(AudioUser::None), Verdict::Ready));
+}
+
+TEST(OutputPolicyTest, ReplacingRequestDropsTheTone) {
+  // Test Sound, then an output change before the tone played (seen on the device): no tone on the
+  // new output.
+  Rig r;
+  r.speakerSettled();
+  r.request(AudioUser::None, RequestKind::Play);
+  r.policy.wantTone();
+  r.request(AudioUser::None, RequestKind::Play);
+  ASSERT_TRUE(r.settle(AudioUser::None, 5000));
+  r.run(3000);
+  EXPECT_EQ(r.count(Action::PlayTone), 0u);
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::None), Verdict::Ready));
 }
 
 TEST(OutputPolicyTest, ToneFailureLatchesItsCause) {

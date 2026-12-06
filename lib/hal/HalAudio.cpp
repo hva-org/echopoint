@@ -455,11 +455,14 @@ void HalAudio::handle(const btmod::Event& event) {
     case btmod::EventType::Connecting:
     case btmod::EventType::Reconnect:
       // Also seen when the module retries a link it lost: nothing is heard
-      // until it succeeds. Repeats do not restart the deadline.
+      // until it succeeds. Repeats do not restart the deadline. With the
+      // speaker chosen no connect runs, so none can time out.
       loseHeadset();
       musicSentMs_ = 0;
       forgetClock();
-      if (link_ != Link::Scanning && link_ != Link::Connecting) setLink(Link::Connecting);
+      if (output_ == Output::Headphones && link_ != Link::Scanning && link_ != Link::Connecting) {
+        setLink(Link::Connecting);
+      }
       break;
     case btmod::EventType::Connected:
       connectPending_ = false;
@@ -538,7 +541,7 @@ void HalAudio::poll() {
   if (link_ == Link::Scanning && linkAgeMs > static_cast<int32_t>(btmod::SCAN_TIMEOUT_MS)) {
     LOG_ERR("AUD", "Scan got no INQ COMPLETE");
     scanTimedOut_ = true;
-    addLog('!', "search: no end after 20 s");
+    addLog('!', "search: no end in time");
     setLink(headsetConnected_ ? Link::Connected : Link::None);
     revision_++;
   } else if (link_ == Link::Connecting && linkAgeMs > static_cast<int32_t>(btmod::CONNECT_TIMEOUT_MS)) {

@@ -29,7 +29,7 @@ constexpr int16_t INFO_ROW = -2;
 // The Module Log changes with every byte the module sends.
 constexpr unsigned long LOG_REFRESH_MS = 1000;
 
-static_assert(metalio_bt::SCAN_TIMEOUT_MS == 20000, "STR_AUDIOBOOK_SCAN_NO_END names 20 s");
+static_assert(metalio_bt::SCAN_TIMEOUT_MS == 25000, "STR_AUDIOBOOK_SCAN_NO_END names 25 s");
 
 // FNV-1a over the title and what the rows show, so the screen repaints only on a change.
 uint32_t screenSignature(const char* title, const std::vector<fui::ListItem>& rows) {

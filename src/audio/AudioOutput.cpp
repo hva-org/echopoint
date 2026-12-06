@@ -35,6 +35,10 @@ using audiocore::Verdict;
 
 static_assert(OutputPolicy::CONNECT_MS == metalio_bt::CONNECT_TIMEOUT_MS,
               "the policy's connect guard follows the module's own connect timeout");
+// The search guard starts when AT+INQUIRING goes out, after the mode gap, the role delay and the mode wait.
+static_assert(OutputPolicy::RESTORE_FREE_MS >= metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS +
+                                                   metalio_bt::SCAN_MODE_WAIT_MS + metalio_bt::SCAN_TIMEOUT_MS,
+              "Restoring outwaits a search that never reports its end");
 static_assert(SLEEP_PARK_MS >= metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS + 200,
               "the park budget covers a mode gap and the speaker pair");
 static_assert(SLEEP_PARK_CONNECT_MS >= 2 * (metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS) + 200,
@@ -334,6 +338,7 @@ void OutputLink::setHeadphonesOn(const UserChoice token, const bool on) {
 
 void OutputLink::connectNow(UserChoice) {
   if (!canConnectNow()) return;
+  LOG_INF("OUT", "User: Connect now");
   const uint32_t now = millis();
   requestPolicy(AudioUser::None, RequestKind::Play, now);
   logChange(now);
@@ -375,6 +380,7 @@ void OutputLink::forget(const UserChoice token) {
 
 void OutputLink::testTone(UserChoice) {
   if (!canTestTone()) return;
+  LOG_INF("OUT", "User: Test sound");
   const uint32_t now = millis();
   if (requestPolicy(AudioUser::None, RequestKind::Play, now).verdict != Verdict::Refused) policy_.wantTone();
   logChange(now);

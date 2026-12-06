@@ -98,6 +98,7 @@ TEST(BtModuleParse, StatusLines) {
   EXPECT_EQ(parseLine("REMOTE DISCON").type, EventType::Disconnected);
   // Lines seen on the device that must not start anything.
   EXPECT_EQ(parseLine("SLC CONNECT SUCCESS").type, EventType::None);
+  EXPECT_EQ(parseLine("SLC CONNECT TIMEOUT").type, EventType::None);
   EXPECT_EQ(parseLine("DISC SCO").type, EventType::None);
   EXPECT_EQ(parseLine("AT+RX=1").type, EventType::None);
   EXPECT_EQ(parseLine("OK").type, EventType::None);

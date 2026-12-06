@@ -93,6 +93,8 @@ constexpr uint16_t HIGHLIGHT_REPAINTS_BEFORE_CLEANUP = 20;
 constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
 // A resume says what it waits for only when that takes this long: each popup is a screen refresh.
 constexpr uint32_t RESUME_STEP_DELAY_MS = 1000;
+// The low-memory hold of the read-aloud tick is logged once it lasts this long; shorter dips are routine.
+constexpr uint32_t READ_ALOUD_HELD_LOG_MS = 1000;
 #endif
 
 #if CROSSPOINT_TTS
@@ -3124,6 +3126,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   using Request = readaloud::ReadAloudService::ReaderRequest;
   if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
+    readAloudHeldSinceMs = 0;  // a hold ends with its session
+    readAloudHeldLogged = false;
     return;
   }
   float touchX = 0.0f;
@@ -3149,7 +3153,25 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     if (!readAloud.active()) finishReadAloudStart(stacked);
     return;
   }
-  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) return;
+  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    // The audio tasks play on while held: the highlight and page turns stop, so say so once.
+    const uint32_t now = millis();
+    if (readAloudHeldSinceMs == 0) readAloudHeldSinceMs = now == 0 ? 1 : now;  // 0 means not held
+    if (!readAloudHeldLogged &&
+        static_cast<int32_t>(now - readAloudHeldSinceMs) >= static_cast<int32_t>(READ_ALOUD_HELD_LOG_MS)) {
+      readAloudHeldLogged = true;
+      LOG_INF("ERS", "Read aloud held: low memory, free %lu largest %lu B (needs over %u and %u)",
+              static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+              static_cast<unsigned>(RENDER_MIN_FREE_HEAP), static_cast<unsigned>(BACKGROUND_BUILD_MIN_MAX_ALLOC));
+    }
+    return;
+  }
+  if (readAloudHeldLogged) {
+    LOG_INF("ERS", "Read aloud resumed after %lu ms held for low memory",
+            static_cast<unsigned long>(millis() - readAloudHeldSinceMs));
+  }
+  readAloudHeldSinceMs = 0;
+  readAloudHeldLogged = false;
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
   if (readAloud.active() && !READ_ALOUD.isActive()) {
@@ -3251,6 +3273,11 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
     return;
   }
 #endif
+  // The sentence before still waited for speech: it is never shaded, whether this one paints or waits.
+  if (waitForSpeech && highlightPaintDeferred) {
+    LOG_DBG("ERS", "Highlight skipped a sentence: under %lu ms of speech ready",
+            static_cast<unsigned long>(HIGHLIGHT_MIN_READY_MS));
+  }
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
     return;

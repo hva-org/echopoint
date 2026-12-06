@@ -687,7 +687,7 @@ The audiobook player is part of EchoPoint for the Metalio E-Ink 4: the release f
     - **Connect Now** tries once to connect the headphones and checks that sound comes through. It works only while they are the output.
     - **Forget Headphones** always asks. While headphones are the output, it switches to the speaker in the same step.
     - **Connect Now** and **Test Sound** work only while nothing plays; until then they read **Pause playback first**.
-  - **Pair New Headphones** searches for up to 20 seconds. If something plays, it asks first; playback then pauses (**Paused for pairing**) until the search ends and you press Play.
+  - **Pair New Headphones** searches for up to 25 seconds. If something plays, it asks first; playback then pauses (**Paused for pairing**) until the search ends and you press Play.
     - Select your headphones. Once they connect they are saved. Only one set is saved: new headphones replace the old ones.
     - While the speaker is the output, the screen then asks **Use … for sound now?**, where … is the headphones' name. **Use headphones** makes them the output; **Keep speaker** (or Back) disconnects them. They stay saved either way.
     - While headphones are the output, the new headphones become the output at once.

@@ -105,7 +105,7 @@ class HalAudio {
   // modeKnown(), and the switch had time to settle.
   bool modeSettled() const;
   LinkEnd linkEnd() const { return linkEnd_; }
-  // The last search ended by its 20 s guard, without the module's INQ COMPLETE.
+  // The last search ended by its time guard (SCAN_TIMEOUT_MS), without the module's INQ COMPLETE.
   bool scanTimedOut() const { return scanTimedOut_; }
   bool commandsQueued() const { return stepCount_ > 0; }
   // Commands sent since boot.
