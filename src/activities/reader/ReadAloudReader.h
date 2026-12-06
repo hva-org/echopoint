@@ -87,6 +87,9 @@ class ReadAloudReader {
   // Copies the English word list into flash with a progress popup drawn straight onto the frame. It
   // blocks the loop for about 20 s: the caller holds the render lock for it.
   Error importWordList(GfxRenderer& renderer);
+  // Claims the speaker for the last prepare()'s feature (a playing audiobook stops) and opens the audio
+  // bus. Called without the render lock, before start().
+  void takeSpeaker();
   // Opens a session with the voice of the last prepare(). It reads from `offset` in chapter
   // `spine`, not before page `minPage` of it. The view is what is on screen now.
   Error start(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const Context& view, uint16_t spine,

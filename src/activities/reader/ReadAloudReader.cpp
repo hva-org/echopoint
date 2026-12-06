@@ -126,6 +126,11 @@ Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
   return error;
 }
 
+void ReadAloudReader::takeSpeaker() {
+  AUDIO_OWNER.claim(narrated_ ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud);
+  if (!OUTPUT_LINK.open()) LOG_ERR("TTS", "Audio bus did not open");  // start() reports it
+}
+
 Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const Context& view,
                              const uint16_t spine, const uint32_t offset, const int minPage) {
   stop();
