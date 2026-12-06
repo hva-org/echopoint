@@ -59,6 +59,9 @@ static_assert(sizeof(STATE_NAMES) / sizeof(STATE_NAMES[0]) == static_cast<size_t
     "None",           "NoBus",         "NoHeadset",     "HeadphonesOff", "HeadsetNotFound", "NoAnswer",
     "ModuleSilent",   "NoClock",       "NoDmaMemory",   "AmpFailed",     "WriterBusy",      "ModuleBusy",
     "HeadphonesLost", "OutputStalled", "OutputChanged", "SpeakerReset",  "Pairing"};
+[[maybe_unused]] constexpr const char* PROBE_NAMES[] = {"Ok", "NoClock", "NoChannel", "WriterBusy"};
+static_assert(sizeof(PROBE_NAMES) / sizeof(PROBE_NAMES[0]) == static_cast<size_t>(ProbeResult::WriterBusy) + 1,
+              "one name per ProbeResult");
 static_assert(sizeof(CAUSE_NAMES) / sizeof(CAUSE_NAMES[0]) == static_cast<size_t>(OutputCause::Pairing) + 1,
               "one name per OutputCause");
 
@@ -265,6 +268,11 @@ OutputCause OutputLink::startStream(const AudioUser user) {
   const OutputCause cause = toCause(halAudio.startStream());
   if (cause == OutputCause::None) {
     streamUser_ = user;
+    // Debug builds: the DMA memory left with the channel up, for memory budgeting.
+    LOG_DBG("OUT", "Stream start for feature %u: %lu ms; DMA free %u largest %u", static_cast<unsigned>(user),
+            static_cast<unsigned long>(millis() - now),
+            static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)));
     return cause;
   }
   if (cause == OutputCause::NoDmaMemory) noteDma();
@@ -732,7 +740,10 @@ void OutputLink::perform(const Action action, const uint32_t now, const bool sto
     }
     case Action::Probe: {
       const uint8_t step = policy_.checkStep();
+      [[maybe_unused]] const unsigned long probeStartMs = millis();
       const ProbeResult probe = toProbe(halAudio.probeClock());
+      LOG_DBG("OUT", "Clock check step %u: %s, %lu ms", static_cast<unsigned>(step),
+              PROBE_NAMES[static_cast<size_t>(probe)], millis() - probeStartMs);
       if (probe == ProbeResult::NoChannel) noteDma();
       policy_.onProbe(probe, now);
       noteProbe(probe, step);

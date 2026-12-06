@@ -329,6 +329,7 @@ class ReadAloudService {
   uint32_t endsAtStreamOff_ = 0;  // sentEnds_ when the stream last stopped
   unsigned long sessionStartedMs_ = 0;
   unsigned long loadStartedMs_ = 0;
+  unsigned long loadChunkMaxMs_ = 0;  // the slowest voice chunk of this load
   HalFile modelFile_;
   uint8_t* loadBuffer_ = nullptr;  // internal-RAM bounce buffer for the card reads, while loading
   size_t modelBytes_ = 0;

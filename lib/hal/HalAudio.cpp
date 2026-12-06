@@ -174,6 +174,9 @@ void HalAudio::sendNow(const char* text) {
 }
 
 void HalAudio::addLog(const char direction, const char* text) {
+  // Debug builds: notes ('!', '~') also reach the serial and SD logs; commands and replies are logged in
+  // sendNow() and receiveLine().
+  if (direction != '>' && direction != '<') LOG_DBG("AUD", "%c %s", direction, text);
   LogEntry& entry = log_[logHead_];
   entry.ms = millis();
   entry.direction = direction;

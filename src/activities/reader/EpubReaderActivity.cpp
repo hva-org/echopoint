@@ -1803,7 +1803,9 @@ void EpubReaderActivity::render(RenderLock&& lock) {
   // time of the page keeps running, so the session's render-complete step is skipped.
   if (highlightOnlyPending.exchange(false) && canPaintHighlightOnly()) {
     highlightOnlyPaint = true;
+    [[maybe_unused]] const unsigned long paintStartMs = millis();
     renderBook();
+    LOG_DBG("ERS", "Highlight paint %lu ms", millis() - paintStartMs);
     highlightOnlyPaint = false;
     return;
   }

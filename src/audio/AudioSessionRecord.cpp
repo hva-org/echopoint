@@ -3,6 +3,7 @@
 #if CROSSPOINT_AUDIOBOOK
 
 #include <Arduino.h>
+#include <BlePageTurner.h>
 #include <HalGPIO.h>
 #include <HalMemory.h>
 #include <HalPowerManager.h>
@@ -143,10 +144,48 @@ bool readCard(audiocore::SessionRecord& out) {
   return read == static_cast<int>(sizeof(bytes)) && audiocore::decodeSession(bytes, sizeof(bytes), out);
 }
 
+// The page-turner radio beside each sample. Starting and stopping are named apart: the stack holds memory
+// then while `running` is false. status() reads the internal heap's largest block once while the radio runs;
+// only debug builds call it, since LOG_DBG drops its arguments.
+[[maybe_unused]] const char* radioWord() {
+  const bleturner::Status radio = bleturner::status();
+  if (radio.starting) return "starting";
+  if (radio.stopping) return "stopping";
+  return radio.connected ? "linked" : radio.running ? "up" : "down";
+}
+
+// Debug builds: every sample, for memory budgeting. "boot low" is the lowest free size since boot, summed per
+// heap region, so it can include the book open. A light sample keeps the DMA and PSRAM largest blocks of the
+// last full one, so they are printed on full samples only.
+void logSample(const bool full) {
+  [[maybe_unused]] const audiocore::MemorySample& m = recorder.record().last;
+  [[maybe_unused]] const auto dmaLow = heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+  [[maybe_unused]] const auto psramLow = heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM);
+  if (full) {
+    LOG_DBG("ASR",
+            "Mem %s full, radio %s: int free %lu largest %lu boot low %lu; DMA free %lu largest %lu boot low %u; "
+            "PSRAM free %lu largest %lu boot low %u B",
+            audiocore::featureName(recorder.record().user), radioWord(), static_cast<unsigned long>(m.internalFree),
+            static_cast<unsigned long>(m.internalLargest), static_cast<unsigned long>(m.internalLowest),
+            static_cast<unsigned long>(m.dmaFree), static_cast<unsigned long>(m.dmaLargest),
+            static_cast<unsigned>(dmaLow), static_cast<unsigned long>(m.psramFree),
+            static_cast<unsigned long>(m.psramLargest), static_cast<unsigned>(psramLow));
+    return;
+  }
+  LOG_DBG("ASR",
+          "Mem %s light, radio %s: int free %lu largest %lu boot low %lu; DMA free %lu boot low %u; PSRAM free %lu "
+          "boot low %u B",
+          audiocore::featureName(recorder.record().user), radioWord(), static_cast<unsigned long>(m.internalFree),
+          static_cast<unsigned long>(m.internalLargest), static_cast<unsigned long>(m.internalLowest),
+          static_cast<unsigned long>(m.dmaFree), static_cast<unsigned>(dmaLow), static_cast<unsigned long>(m.psramFree),
+          static_cast<unsigned>(psramLow));
+}
+
 void perform(SessionRecorder::Work work, const uint32_t nowMs) {
   if (work.sample != SessionRecorder::Sample::None) {
     const bool full = work.sample == SessionRecorder::Sample::Full;
     work = recorder.sampled(takeSample(nowMs, full), full);
+    logSample(full);
   }
   if (work.writeRtc) storeRtc(recorder.record());
   if (!work.writeCard) return;
@@ -269,8 +308,11 @@ bool appendBlock(const bool panicBoot) {
 void sessionHolderChanged(const AudioUser holder) {
   const audiocore::SessionRecord& record = recorder.record();
   if (record.state == audiocore::SessionState::Active) {
-    LOG_INF("ASR", "Session %lu end: %u card writes, %u samples", static_cast<unsigned long>(record.sequence),
-            static_cast<unsigned>(cardWrites), static_cast<unsigned>(samples));
+    LOG_INF("ASR", "Session %lu end: %u card writes, %u samples; lowest since boot: internal %u, DMA %u, PSRAM %u B",
+            static_cast<unsigned long>(record.sequence), static_cast<unsigned>(cardWrites),
+            static_cast<unsigned>(samples), static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL)),
+            static_cast<unsigned>(heap_caps_get_minimum_free_size(MALLOC_CAP_SPIRAM)));
   }
   cardWrites = 0;
   samples = 0;

@@ -254,7 +254,9 @@ Error ReadAloudService::prepare(const Config& config) {
 
   LexHeader header{};
   const bool flashValid = readLexHeader(header, halDataPartition.size());
+  [[maybe_unused]] const unsigned long checkStartMs = millis();
   const LexFile file = inspectLexFile();
+  LOG_DBG("TTS", "Word list check: file %u B, %lu ms", static_cast<unsigned>(file.size), millis() - checkStartMs);
   if (!file.exists) {
     if (!flashValid) return Error::LexiconFileMissing;
     lexBytes_ = header.size;
@@ -553,6 +555,7 @@ Error ReadAloudService::startTts(const Config& requested) {
 
 // Before the tasks of a new session start.
 void ReadAloudService::resetSessionCounters() {
+  loadChunkMaxMs_ = 0;
   quit_ = false;
   userPaused_ = false;
   streamOn_ = false;
@@ -586,6 +589,7 @@ void ReadAloudService::resetSessionCounters() {
 }
 
 void ReadAloudService::loadStep() {
+  const unsigned long chunkStartMs = millis();
   const size_t chunk = std::min(LOAD_CHUNK_BYTES, modelBytes_ - modelLoaded_);
   size_t done = 0;
   while (done < chunk) {
@@ -600,6 +604,7 @@ void ReadAloudService::loadStep() {
     memcpy(model_ + modelLoaded_ + done, loadBuffer_, static_cast<size_t>(n));
     done += static_cast<size_t>(n);
   }
+  loadChunkMaxMs_ = std::max(loadChunkMaxMs_, millis() - chunkStartMs);
   modelLoaded_ += done;
   revision_++;
   if (modelLoaded_ >= modelBytes_) finishLoading();
@@ -684,11 +689,12 @@ void ReadAloudService::finishLoading() {
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
   LOG_INF("TTS",
-          "Ready: load %lu ms, model %u B, arena %u B, runtime %u B, cores %u (par %s), fast scratch %s, out stage %s, "
-          "lexicon mmap %u B, kernels %s",
-          loadMs, static_cast<unsigned>(modelBytes_), static_cast<unsigned>(arenaBytes_),
-          static_cast<unsigned>(runtimeBytes_), twoCores ? 2u : 1u, parOk_ ? "ok" : "failed",
-          fastScratch_ ? "on" : "off", outStage_ ? "on" : "off", static_cast<unsigned>(lexBytes_), vtts_port_name());
+          "Ready: load %lu ms (slowest %u KB chunk %lu ms), model %u B, arena %u B, runtime %u B, cores %u (par %s), "
+          "fast scratch %s, out stage %s, lexicon mmap %u B, kernels %s",
+          loadMs, static_cast<unsigned>(LOAD_CHUNK_BYTES / 1024), loadChunkMaxMs_, static_cast<unsigned>(modelBytes_),
+          static_cast<unsigned>(arenaBytes_), static_cast<unsigned>(runtimeBytes_), twoCores ? 2u : 1u,
+          parOk_ ? "ok" : "failed", fastScratch_ ? "on" : "off", outStage_ ? "on" : "off",
+          static_cast<unsigned>(lexBytes_), vtts_port_name());
   LOG_INF("TTS", "Memory after: PSRAM free %u largest %u; internal free %u largest %u",
           static_cast<unsigned>(psram.freeBytes), static_cast<unsigned>(psram.largestBlockBytes),
           static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes));
