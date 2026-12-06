@@ -12,6 +12,7 @@
 #if CROSSPOINT_AUDIOBOOK
 
 #include <AudioDecoder.h>
+#include <AudioOwnerCore.h>
 #include <BookModel.h>
 #include <HalMemory.h>
 #include <PcmPipeline.h>
@@ -58,6 +59,10 @@ class AudiobookService {
   // Saves the position, stops the tasks and frees every buffer. Also called
   // before sleep, restarts, USB Drive, OTA, and changes to the book's files.
   void close();
+  // close(), because `takenBy` claimed the speaker; stoppedBy() says so until
+  // the next open().
+  void closeFor(audiocore::AudioUser takenBy);
+  audiocore::AudioUser stoppedBy() const { return stoppedBy_; }
   bool isOpen() const { return open_; }
   // Playing or waiting for the headphones; either keeps the device awake.
   bool isPlaying() const { return open_ && (playing_.load() || waitingForOutput_); }
@@ -141,6 +146,7 @@ class AudiobookService {
 
   // --- main loop state ---
   bool open_ = false;
+  audiocore::AudioUser stoppedBy_ = audiocore::AudioUser::None;
   bool tasksStuck_ = false;
   std::string openedPath_;
   std::string bookRoot_;  // progressKey(): the folder or the single file

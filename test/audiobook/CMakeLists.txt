@@ -128,3 +128,11 @@ add_executable(BookModelTest BookModelTest.cpp ${REPO_ROOT}/lib/Audiobook/BookMo
 target_include_directories(BookModelTest PRIVATE ${REPO_ROOT}/lib/Audiobook)
 target_link_libraries(BookModelTest PRIVATE crosspoint_test_common GTest::gtest_main)
 gtest_discover_tests(BookModelTest)
+
+add_executable(AudioOwnerCoreTest AudioOwnerCoreTest.cpp)
+target_include_directories(AudioOwnerCoreTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(AudioOwnerCoreTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(AudioOwnerCoreTest)

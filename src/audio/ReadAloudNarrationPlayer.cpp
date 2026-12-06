@@ -30,6 +30,7 @@
 #include <cstring>
 
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
 #include "audio/AudiobookService.h"
 #include "audio/HalFileSource.h"
 #include "audio/ReadAloudSessionConfig.h"
@@ -313,6 +314,13 @@ void ReadAloudService::freeNarration() {
 }
 
 Error ReadAloudService::startNarration(const NarrationConfig& requested) {
+  const Error error = startNarrationSession(requested);
+  // A session that did not open gives the speaker back.
+  if (error != Error::None) releaseSpeakerIfStopped();
+  return error;
+}
+
+Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
   if (state_.load() != State::Idle) stop();
   if (tasksStuck_) {
     if (!joinTasks()) return Error::EngineInitFailed;
@@ -321,8 +329,8 @@ Error ReadAloudService::startNarration(const NarrationConfig& requested) {
   setError(Error::None);
   if (requested.tracks.empty() || requested.bookPath.empty()) return Error::NarrationUnreadable;
 
-  // The two never play together.
-  AUDIOBOOK.close();
+  // The audiobook stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   mode_ = Mode::Narration;
   const Error output = openOutput();
   if (output != Error::None) {

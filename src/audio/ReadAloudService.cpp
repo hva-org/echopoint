@@ -28,6 +28,7 @@
 
 #include "CrossPointSettings.h"
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
 #include "audio/AudiobookService.h"
 #include "audio/ReadAloudSessionConfig.h"
 #include "util/TaskWatchdog.h"
@@ -462,6 +463,13 @@ Error ReadAloudService::openOutput() {
 }
 
 Error ReadAloudService::start(const Config& requested) {
+  const Error error = startTts(requested);
+  // A session that did not open gives the speaker back.
+  if (error != Error::None) releaseSpeakerIfStopped();
+  return error;
+}
+
+Error ReadAloudService::startTts(const Config& requested) {
   if (state_.load() != State::Idle) stop();
   if (tasksStuck_) {
     if (!joinTasks()) return Error::EngineInitFailed;
@@ -479,8 +487,8 @@ Error ReadAloudService::start(const Config& requested) {
   if (error != Error::None) return error;
   if (needsImport_) return Error::LexiconImportFailed;
 
-  // The two never play together.
-  AUDIOBOOK.close();
+  // The audiobook stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
   mode_ = Mode::Tts;
 
   const VoiceInfo& voice = VOICES[static_cast<uint8_t>(config.voice)];
@@ -714,7 +722,10 @@ bool ReadAloudService::joinTasks() {
 }
 
 void ReadAloudService::stop() {
-  if (state_.load() == State::Idle && !tasksStuck_) return;
+  if (state_.load() == State::Idle && !tasksStuck_) {
+    releaseSpeakerIfStopped();
+    return;
+  }
   const bool wasActive = state_.load() == State::Active;
   quit_ = true;
   userPaused_ = true;  // nothing else starts while stopping
@@ -724,9 +735,17 @@ void ReadAloudService::stop() {
   const bool joined = joinTasks();
   state_ = State::Idle;
   revision_++;
-  if (!joined) return;  // a stuck task still uses the buffers; start() retries the join
+  if (!joined) return;  // a stuck task still uses the buffers; start() or the next claim retries the join
   if (wasActive) logSessionEnd();
   releaseEngine();
+  releaseSpeakerIfStopped();
+}
+
+void ReadAloudService::releaseSpeakerIfStopped() {
+  // A task that would not stop still holds the session's buffers and audio channel.
+  if (state_.load() != State::Idle || tasksStuck_) return;
+  AUDIO_OWNER.release(audiocore::AudioUser::ReadAloud);
+  AUDIO_OWNER.release(audiocore::AudioUser::ReadAlong);
 }
 
 void ReadAloudService::releaseEngine() {
@@ -948,6 +967,7 @@ void ReadAloudService::tick() {
       outTask_ = nullptr;
       narrReaderTask_ = nullptr;
       releaseEngine();
+      releaseSpeakerIfStopped();
     }
     return;
   }

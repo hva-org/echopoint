@@ -1,0 +1,44 @@
+#include "AudioOwner.h"
+
+#if CROSSPOINT_AUDIOBOOK
+
+#include <Logging.h>
+
+#include "AudiobookService.h"
+#if CROSSPOINT_TTS
+#include "ReadAloudService.h"
+#endif
+
+namespace audiobook {
+namespace {
+
+using audiocore::AudioUser;
+
+void stopAudiobook(const AudioUser takenBy) {
+  if (AUDIOBOOK.isOpen()) AUDIOBOOK.closeFor(takenBy);
+}
+
+#if CROSSPOINT_TTS
+// Read Aloud and Read Along share one service until they are split. stop() also retries the join of a
+// task that would not stop.
+void stopReadAloud(const AudioUser takenBy) {
+  if (!READ_ALOUD.isActive() && !READ_ALOUD.tasksStuck()) return;
+  LOG_INF("TTS", "Stopping: speaker claimed by feature %u", static_cast<unsigned>(takenBy));
+  READ_ALOUD.stop();
+}
+#endif
+
+}  // namespace
+
+audiocore::AudioOwnerCore& audioOwner() {
+#if CROSSPOINT_TTS
+  static audiocore::AudioOwnerCore owner(stopAudiobook, stopReadAloud, stopReadAloud);
+#else
+  static audiocore::AudioOwnerCore owner(stopAudiobook, nullptr, nullptr);
+#endif
+  return owner;
+}
+
+}  // namespace audiobook
+
+#endif

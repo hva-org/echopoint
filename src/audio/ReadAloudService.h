@@ -138,7 +138,11 @@ class ReadAloudService {
   // have passed without needsImport().
   Error start(const Config& config);
   // Stops the tasks and the stream and frees everything. Safe in any state. Blocks up to about 3 s.
+  // Gives the speaker back once the tasks have stopped: a task that would not stop keeps it, so the
+  // next claim by another feature tries the stop again.
   void stop();
+  // A task did not stop and still holds the session's buffers and audio channel.
+  bool tasksStuck() const { return tasksStuck_; }
 
   // --- narration ---
   // For a narrated book instead of prepare(): no voice or word list is needed.
@@ -222,6 +226,11 @@ class ReadAloudService {
   uint32_t revision() const { return revision_.load(); }
 
  private:
+  // Gives the speaker back unless a session is open or a task that would not stop still holds its
+  // buffers and audio channel.
+  void releaseSpeakerIfStopped();
+  Error startTts(const Config& config);
+  Error startNarrationSession(const NarrationConfig& config);
   ReadAloudService() = default;
 
   enum class Mode : uint8_t { Tts, Narration };

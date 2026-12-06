@@ -17,7 +17,7 @@
 #include "CrossPointSettings.h"
 #include "ReadAloudPageWords.h"
 #include "audio/AudioOutput.h"
-#include "audio/AudiobookService.h"
+#include "audio/AudioOwner.h"
 #include "components/UITheme.h"
 
 namespace readaloud {
@@ -115,12 +115,14 @@ Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sample
 }
 
 Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
-  // The copy refuses while audio streams, so the audiobook goes first (start() would close it anyway).
-  if (AUDIOBOOK.isOpen()) AUDIOBOOK.close();
+  // The copy refuses while audio streams, so the audiobook stops first (start() would stop it anyway).
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
   ImportPopup popup{&renderer};
   showImportProgress(0, &popup);
   const Error error = READ_ALOUD.importLexicon(showImportProgress, &popup);
   if (error != Error::None) LOG_ERR("TTS", "The word list was not imported: error %u", static_cast<unsigned>(error));
+  // Not a session: start() claims the speaker again. A stuck task from the last session keeps it.
+  if (!READ_ALOUD.tasksStuck()) AUDIO_OWNER.release(audiocore::AudioUser::ReadAloud);
   return error;
 }
 

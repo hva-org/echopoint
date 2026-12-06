@@ -374,14 +374,26 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
              static_cast<unsigned>(next.chapterCount));
     snprintf(line, sizeof(line), "%s - %s", chapter, audiobook::playbackStateText(next));
   } else {
-    // While nothing plays, the second line is free for the headphones' state.
+    // While nothing plays, the second line shows the headphones' state, or why the book stopped.
     const char* output = audiobook::outputStatus();
     if (recentPath.empty()) {
       title = tr(STR_AUDIOBOOK_NO_AUDIOBOOK);
       snprintf(line, sizeof(line), "%s", output[0] != '\0' ? output : tr(STR_BROWSE_FILES));
     } else {
       title = recentTitle;
-      snprintf(line, sizeof(line), "%s", output[0] != '\0' ? output : tr(STR_AUDIOBOOK_NOT_PLAYING));
+      const char* text = output[0] != '\0' ? output : tr(STR_AUDIOBOOK_NOT_PLAYING);
+#if CROSSPOINT_TTS
+      // Why the book closed, when another feature took the audio output. A scan or connect that runs,
+      // or a connect that failed, says more and keeps the line.
+      const bool linkNews = halAudio.isBusy() || halAudio.link() == HalAudio::Link::Connecting ||
+                            halAudio.link() == HalAudio::Link::Failed;
+      if (!linkNews && AUDIOBOOK.stoppedBy() == audiocore::AudioUser::ReadAloud) {
+        text = tr(STR_TTS_AUDIOBOOK_STOPPED_FOR_READ_ALOUD);
+      } else if (!linkNews && AUDIOBOOK.stoppedBy() == audiocore::AudioUser::ReadAlong) {
+        text = tr(STR_TTS_AUDIOBOOK_STOPPED_FOR_NARRATION);
+      }
+#endif
+      snprintf(line, sizeof(line), "%s", text);
     }
   }
   shownBookRevision = AUDIOBOOK.revision();

@@ -17,10 +17,8 @@
 #include "RecentBooksStore.h"
 #include "activities/reader/ProgressFile.h"
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
 #include "audio/HalFileSource.h"
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
-#endif
 
 namespace audiobook {
 namespace {
@@ -252,15 +250,20 @@ void AudiobookService::releaseBuffers() {
 
 bool AudiobookService::open(const std::string& path) {
   if (open_ && owns(path)) return true;
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // the two never play together
-#endif
   close();
+  // Read Aloud or Read Along stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);
+  stoppedBy_ = audiocore::AudioUser::None;
+  // A book that does not open gives the speaker back.
+  const auto refuse = [] {
+    AUDIO_OWNER.release(audiocore::AudioUser::Audiobook);
+    return false;
+  };
   if (tasksStuck_) {
     // Tasks that would not stop still use the old buffers, names and bus.
     if (readerAlive_ || decoderAlive_) {
       LOG_ERR("ABK", "Earlier playback tasks are still running");
-      return false;
+      return refuse();
     }
     releaseBuffers();
     forgetBook();
@@ -270,12 +273,12 @@ bool AudiobookService::open(const std::string& path) {
   if (!loadBook(path) || !allocate()) {
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
   if (!ensureOutput()) {
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
   // The speaker played when its commands went out again for each book.
   halAudio.renewSpeakerMode();
@@ -304,11 +307,11 @@ bool AudiobookService::open(const std::string& path) {
     LOG_ERR("ABK", "Could not start playback tasks");
     if (!stopTasks()) {
       tasksStuck_ = true;
-      return false;
+      return refuse();
     }
     releaseBuffers();
     forgetBook();
-    return false;
+    return refuse();
   }
 
   // Resume where this book stopped; otherwise start at the opened track.
@@ -360,6 +363,7 @@ void AudiobookService::close() {
   saveSettingsIfChanged();
   open_ = false;
   revision_++;
+  AUDIO_OWNER.release(audiocore::AudioUser::Audiobook);
   if (!stopTasks()) {
     // A task stuck in SD I/O still uses the buffers and the track names;
     // open() frees them once it has gone.
@@ -368,6 +372,12 @@ void AudiobookService::close() {
   }
   releaseBuffers();
   forgetBook();
+}
+
+void AudiobookService::closeFor(const audiocore::AudioUser takenBy) {
+  LOG_INF("ABK", "Closing: speaker claimed by feature %u", static_cast<unsigned>(takenBy));
+  close();
+  stoppedBy_ = takenBy;
 }
 
 // ---------------------------------------------------------------------------
@@ -420,10 +430,8 @@ void AudiobookService::stopPlayback() {
 
 void AudiobookService::play() {
   if (!open_ || playing_ || waitingForOutput_) return;
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // the two never play together
-#endif
-  halAudio.resetWake();  // a failed check may run again
+  AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);  // the two never play together
+  halAudio.resetWake();                                // a failed check may run again
   if (finished_) {
     loadTrack(0, 0);
   } else if (currentProblem() != PlaybackProblem::None) {
