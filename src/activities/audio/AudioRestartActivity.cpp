@@ -56,8 +56,12 @@ void AudioRestartActivity::render(RenderLock&&) {
     y += lineHeight + metrics.verticalSpacing;
     drawWrapped(panicReason.c_str(), 5);
   }
-  y += metrics.verticalSpacing * 2;
-  drawWrapped(screen.bugReport ? tr(STR_CRASH_DESCRIPTION) : tr(STR_AUDIOBOOK_REPORT_ADDED), 10);
+  // Both sentences name crash_report.txt: after a panic the crash report is in it; otherwise only once the
+  // session block is.
+  if (screen.panicReason || audiobook::sessionReportSaved()) {
+    y += metrics.verticalSpacing * 2;
+    drawWrapped(screen.bugReport ? tr(STR_CRASH_DESCRIPTION) : tr(STR_AUDIOBOOK_REPORT_ADDED), 10);
+  }
 
   const auto labels = mappedInput.mapLabels(tr(STR_BACK), "", "", "");
   GUI.drawButtonHints(renderer, labels.btn1, labels.btn2, labels.btn3, labels.btn4);

@@ -42,7 +42,7 @@ class XorShift {
 // Speed and volume differ from the defaults so a round trip has to carry them.
 AudioSettings settings(const bool on, const uint8_t output, const bool headset) {
   AudioSettings s;
-  s.headphonesOn = on;
+  s.btOn = on;
   s.output = output;
   s.speedIndex = audiobook::PLAYBACK_SPEED_COUNT - 1;
   s.volume = 30;
@@ -55,16 +55,15 @@ AudioSettings settings(const bool on, const uint8_t output, const bool headset) 
 
 std::string describe(const AudioSettings& s) {
   std::ostringstream out;
-  out << "{" << (s.headphonesOn ? "On" : "Off") << ", output " << static_cast<unsigned>(s.output) << ", speed "
+  out << "{" << (s.btOn ? "On" : "Off") << ", output " << static_cast<unsigned>(s.output) << ", speed "
       << static_cast<unsigned>(s.speedIndex) << ", volume " << static_cast<unsigned>(s.volume) << ", headset \""
       << s.headsetAddress << "\" \"" << s.headsetName << "\"}";
   return out.str();
 }
 
 bool equal(const AudioSettings& a, const AudioSettings& b) {
-  return a.output == b.output && a.headphonesOn == b.headphonesOn && a.speedIndex == b.speedIndex &&
-         a.volume == b.volume && std::strcmp(a.headsetAddress, b.headsetAddress) == 0 &&
-         std::strcmp(a.headsetName, b.headsetName) == 0;
+  return a.output == b.output && a.btOn == b.btOn && a.speedIndex == b.speedIndex && a.volume == b.volume &&
+         std::strcmp(a.headsetAddress, b.headsetAddress) == 0 && std::strcmp(a.headsetName, b.headsetName) == 0;
 }
 
 ::testing::AssertionResult same(const AudioSettings& actual, const AudioSettings& expected) {
@@ -72,7 +71,7 @@ bool equal(const AudioSettings& a, const AudioSettings& b) {
   return ::testing::AssertionFailure() << describe(actual) << ", expected " << describe(expected);
 }
 
-bool valid(const AudioSettings& s) { return s.output != BLUETOOTH || s.headphonesOn; }
+bool valid(const AudioSettings& s) { return s.output != BLUETOOTH || s.btOn; }
 
 AudioSettings load(const char* json, AudioSettings s = {}) {
   JsonDocument doc;
@@ -93,7 +92,7 @@ AudioSettings roundTrip(const AudioSettings& s) {
 
 TEST(AudioSettingsJsonTest, FreshSettingsAreOffAndSpeaker) {
   const AudioSettings s{};
-  EXPECT_FALSE(s.headphonesOn);
+  EXPECT_FALSE(s.btOn);
   EXPECT_EQ(s.output, SPEAKER);
 }
 
@@ -104,14 +103,14 @@ TEST(AudioSettingsJsonTest, NoAudioObjectKeepsLoadedValues) {
 
 TEST(AudioSettingsJsonTest, MigrationOnWithSavedHeadset) {
   const AudioSettings s = load(R"({"audio":{"output":0,"headsetAddr":"AABBCCDDEEFF"}})");
-  EXPECT_TRUE(s.headphonesOn);
+  EXPECT_TRUE(s.btOn);
   EXPECT_EQ(s.output, SPEAKER);
   EXPECT_STREQ(s.headsetAddress, ADDRESS);
 }
 
 TEST(AudioSettingsJsonTest, MigrationOnWithBluetoothChosen) {
   const AudioSettings s = load(R"({"audio":{"output":1}})");
-  EXPECT_TRUE(s.headphonesOn);
+  EXPECT_TRUE(s.btOn);
   EXPECT_EQ(s.output, BLUETOOTH);
   EXPECT_STREQ(s.headsetAddress, "");
 }
@@ -120,9 +119,9 @@ TEST(AudioSettingsJsonTest, MigrationOffOtherwise) {
   // With no key the stored switch is ignored: fresh settings and settings loaded On both end Off.
   for (const bool before : BOTH) {
     AudioSettings start;
-    start.headphonesOn = before;
+    start.btOn = before;
     const AudioSettings s = load(R"({"audio":{"output":0}})", start);
-    EXPECT_FALSE(s.headphonesOn) << "before " << before;
+    EXPECT_FALSE(s.btOn) << "before " << before;
     EXPECT_EQ(s.output, SPEAKER) << "before " << before;
   }
 }
@@ -134,29 +133,29 @@ TEST(AudioSettingsJsonTest, MigrationIgnoresInvalidAddress) {
     const AudioSettings s = load(R"({"audio":{"output":0,"headsetAddr":"XYZ","headsetName":"Buds"}})", start);
     EXPECT_STREQ(s.headsetAddress, "") << "saved before " << savedBefore;
     EXPECT_STREQ(s.headsetName, "") << "saved before " << savedBefore;
-    EXPECT_FALSE(s.headphonesOn) << "saved before " << savedBefore;
+    EXPECT_FALSE(s.btOn) << "saved before " << savedBefore;
     EXPECT_EQ(s.output, SPEAKER) << "saved before " << savedBefore;
   }
 }
 
 TEST(AudioSettingsJsonTest, ExplicitBtOnWins) {
   const AudioSettings off = load(R"({"audio":{"btOn":false,"output":0,"headsetAddr":"AABBCCDDEEFF"}})");
-  EXPECT_FALSE(off.headphonesOn);
+  EXPECT_FALSE(off.btOn);
   EXPECT_EQ(off.output, SPEAKER);
   EXPECT_STREQ(off.headsetAddress, ADDRESS);
 
   const AudioSettings on = load(R"({"audio":{"btOn":true,"output":0}})");
-  EXPECT_TRUE(on.headphonesOn);
+  EXPECT_TRUE(on.btOn);
   EXPECT_EQ(on.output, SPEAKER);
 }
 
 TEST(AudioSettingsJsonTest, OffAndBluetoothRepairsToSpeaker) {
   const AudioSettings none = load(R"({"audio":{"btOn":false,"output":1}})");
-  EXPECT_FALSE(none.headphonesOn);
+  EXPECT_FALSE(none.btOn);
   EXPECT_EQ(none.output, SPEAKER);
 
   const AudioSettings saved = load(R"({"audio":{"btOn":false,"output":1,"headsetAddr":"AABBCCDDEEFF"}})");
-  EXPECT_FALSE(saved.headphonesOn);
+  EXPECT_FALSE(saved.btOn);
   EXPECT_EQ(saved.output, SPEAKER);
   EXPECT_STREQ(saved.headsetAddress, ADDRESS);
 }
@@ -165,7 +164,7 @@ TEST(AudioSettingsJsonTest, NonBoolBtOnFallsBackToMigration) {
   for (const char* json : {R"({"audio":{"btOn":0,"output":0,"headsetAddr":"AABBCCDDEEFF"}})",
                            R"({"audio":{"btOn":"false","output":0,"headsetAddr":"AABBCCDDEEFF"}})"}) {
     const AudioSettings s = load(json);
-    EXPECT_TRUE(s.headphonesOn) << json;
+    EXPECT_TRUE(s.btOn) << json;
     EXPECT_EQ(s.output, SPEAKER) << json;
   }
 }
@@ -173,7 +172,7 @@ TEST(AudioSettingsJsonTest, NonBoolBtOnFallsBackToMigration) {
 TEST(AudioSettingsJsonTest, WriteEmitsBtOn) {
   for (const bool on : BOTH) {
     AudioSettings s;
-    s.headphonesOn = on;
+    s.btOn = on;
     JsonDocument doc;
     audiobook::writeJson(s, doc);
     const JsonVariantConst btOn = doc["audio"]["btOn"];
@@ -200,7 +199,7 @@ TEST(AudioSettingsJsonTest, RoundTrip) {
 TEST(AudioSettingsJsonTest, OffAtBluetoothWritesSpeaker) {
   AudioSettings s = settings(true, BLUETOOTH, true);
   const ChoiceChange change = audiobook::applyChoiceEdit(s, ChoiceEdit::HeadphonesOff);
-  EXPECT_FALSE(s.headphonesOn);
+  EXPECT_FALSE(s.btOn);
   EXPECT_EQ(s.output, SPEAKER);
   EXPECT_STREQ(s.headsetAddress, ADDRESS);
   EXPECT_TRUE(change.outputChanged);
@@ -213,7 +212,7 @@ TEST(AudioSettingsJsonTest, ForgetAtBluetoothWritesSpeaker) {
   EXPECT_STREQ(s.headsetAddress, "");
   EXPECT_STREQ(s.headsetName, "");
   EXPECT_EQ(s.output, SPEAKER);
-  EXPECT_TRUE(s.headphonesOn);
+  EXPECT_TRUE(s.btOn);
   EXPECT_TRUE(change.outputChanged);
   EXPECT_TRUE(change.saved);
 }
@@ -224,7 +223,7 @@ TEST(AudioSettingsJsonTest, ForgetAtSpeakerKeepsOutput) {
     const ChoiceChange change = audiobook::applyChoiceEdit(s, ChoiceEdit::Forget);
     EXPECT_STREQ(s.headsetAddress, "") << "on " << on;
     EXPECT_EQ(s.output, SPEAKER) << "on " << on;
-    EXPECT_EQ(s.headphonesOn, on);
+    EXPECT_EQ(s.btOn, on);
     EXPECT_TRUE(change.saved) << "on " << on;
     EXPECT_FALSE(change.outputChanged) << "on " << on;
   }

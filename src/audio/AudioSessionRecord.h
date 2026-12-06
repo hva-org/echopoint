@@ -27,6 +27,7 @@ void reportSessionAtBoot(bool panicBoot);
 // A reset cut off a running session: the boot shows AudioRestartActivity.
 bool sessionReportPending();
 const audiocore::ReportScreen& sessionReportScreen();
+bool sessionReportSaved();                            // the boot added the session block to crash_report.txt
 size_t sessionReportSentence(char* out, size_t cap);  // the translated sentence; 0 when nothing is pending
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS

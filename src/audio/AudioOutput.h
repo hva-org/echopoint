@@ -103,11 +103,13 @@ class OutputLink {
   audiocore::OutputBadge badge() const;
 
   // main.cpp only, without a UserChoice (output_writers_guard).
-  // Once per boot with the speaker chosen: opens the bus and sets speaker mode, since a powered module keeps
-  // headset mode and its link across a restart. tick() sends the commands. False when it did nothing.
+  // Once per boot with the speaker chosen, and the headphones switch On or headphones saved: opens the bus and
+  // sets speaker mode, since a powered module keeps headset mode and its link across a restart. tick() sends
+  // the commands. False when it did nothing.
   bool restoreChosen();
   // Before sleep: speaker mode when headset mode may be in play and the bus is open. Sends no I2C. Blocks
-  // until AT+MODE=1 has left the UART, or budgetMs. True when sent or not needed.
+  // until AT+MODE=1 has left the UART, or budgetMs. When it cuts a connect short, it also waits for that
+  // connect's late answer, up to SLEEP_PARK_CONNECT_MS instead. True when sent or not needed.
   bool parkForSleep(uint32_t budgetMs);
 
  private:
@@ -152,6 +154,8 @@ namespace audiobook {
 
 // A 2 s mode gap, then 0.7 s from AT+RX=2 to AT+MODE=1, with margin.
 inline constexpr uint32_t SLEEP_PARK_MS = 3000;
+// A park that cuts a connect short: also room for the connect's late answer and a second speaker pair.
+inline constexpr uint32_t SLEEP_PARK_CONNECT_MS = 6000;
 
 // OUTPUT_LINK.tick(); called once per main-loop pass.
 void tickOutput(bool storageFree);

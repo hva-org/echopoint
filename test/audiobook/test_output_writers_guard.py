@@ -2,10 +2,10 @@
 runs the boot and sleep module steps.
 
 Rules for src/ and lib/:
-(a) audio.output, headphonesOn, headsetAddress and headsetName are written only in src/audio/AudioOutput.cpp
-    and src/audio/AudioSettings.h.
-(b) AudioOutput.cpp writes neither audio.output nor headphonesOn itself: both change only through
-    applyChoiceEdit(). Saving a pick still writes the headset fields there.
+(a) audio.output, btOn, headsetAddress and headsetName are written only in src/audio/AudioOutput.cpp and
+    src/audio/AudioSettings.h.
+(b) AudioOutput.cpp writes neither audio.output nor btOn itself: both change only through applyChoiceEdit().
+    Saving a pick still writes the headset fields there.
 (c) applyChoiceEdit() is called exactly once, in AudioOutput.cpp, inside a function that takes a UserChoice:
     the signature that starts at the nearest earlier column-0 function line. Its definition in AudioSettings.h
     is not a call.
@@ -13,11 +13,10 @@ Rules for src/ and lib/:
     src/audio/AudioOutput.h and .cpp are not calls.
 
 A write is an assignment (also through an index, such as [0] =) or the field as the first argument of a
-string or memory copy. headphonesOn and the headset fields are matched on any object, so an alias such as
-saved.headsetName counts, and a struct with a headphonesOn member, such as audiocore::Choice, is built by
-aggregate initialization. The output is matched as audio.output, because other structs (Choice among them)
-have an output member of their own. An alias of the settings struct (auto& a = SETTINGS.audio;
-a.output = 1;) is not caught.
+string or memory copy. btOn and the headset fields are names only the settings use, so they are matched on any
+object and an alias such as saved.headsetName counts. The output is matched as audio.output, because other
+structs (Choice among them) have an output member of their own. An alias of the settings struct
+(auto& a = SETTINGS.audio; a.output = 1;) is not caught.
 """
 
 from pathlib import Path
@@ -45,7 +44,7 @@ _NOISE = re.compile(
 )
 
 _OUTPUT = r"\baudio\s*(?:\.|->)\s*output\b"
-_SWITCH = r"(?:\.|->)\s*headphonesOn\b"
+_SWITCH = r"(?:\.|->)\s*btOn\b"
 _HEADSET = r"(?:\.|->)\s*headset(?:Address|Name)\b"
 _FIELD = rf"(?:{_OUTPUT}|{_SWITCH}|{_HEADSET})"
 _CHOICE_FIELD = rf"(?:{_OUTPUT}|{_SWITCH})"
@@ -88,7 +87,7 @@ def find_writes(text):
 
 
 def choice_writes(text):
-    """(line, text) of every write to audio.output or headphonesOn."""
+    """(line, text) of every write to audio.output or btOn."""
     return _hits(_CHOICE_WRITE, text)
 
 
@@ -169,9 +168,9 @@ class PlantedLinesTest(unittest.TestCase):
         "audio.output = AudioSettings::OUTPUT_SPEAKER;",
         "SETTINGS.audio.output |= 1;",
         "SETTINGS.audio.output =\n    value;",
-        "SETTINGS.audio.headphonesOn = false;",
-        "x.headphonesOn = on;",
-        "settings->headphonesOn ^= true;",
+        "SETTINGS.audio.btOn = false;",
+        "x.btOn = on;",
+        "settings->btOn ^= true;",
         "SETTINGS.audio.headsetAddress[0] = '\\0';",
         "saved.headsetName[sizeof(saved.headsetName) - 1] = '\\0';",
         "settings->headsetName[0] = 0;",
@@ -181,7 +180,7 @@ class PlantedLinesTest(unittest.TestCase):
         "strcpy(audio.headsetAddress, pick);",
         'snprintf(SETTINGS.audio.headsetName, sizeof(SETTINGS.audio.headsetName), "%s", name);',
         "memcpy(&SETTINGS.audio.output, &value, 1);",
-        "memset(&SETTINGS.audio.headphonesOn, 0, 1);",
+        "memset(&SETTINGS.audio.btOn, 0, 1);",
     ]
     NOT_WRITES = [
         "if (SETTINGS.audio.output == 1) return;",
@@ -194,11 +193,13 @@ class PlantedLinesTest(unittest.TestCase):
         "c.output = OutputKind::Bluetooth;",
         "headsetAddress = address;",
         "isHeadphones = halAudio.output() == HalAudio::Output::Headphones;",
-        "bool headphonesOn = false;",
+        "bool btOn = false;",
+        "if (SETTINGS.audio.btOn) return;",
         "if (!c.headphonesOn) return OutputCause::HeadphonesOff;",
+        "c.headphonesOn = false;",
         "const bool on = OUTPUT_LINK.headphonesOn();",
         "OUTPUT_LINK.setHeadphonesOn(token, true);",
-        "return {chosen(), haveHeadset(), headphonesOn()};",
+        "return Choice{.output = chosen(), .haveHeadset = haveHeadset(), .headphonesOn = headphonesOn()};",
         "// SETTINGS.audio.output = 1;",
         "/* audio.headsetName[0] = 0;\n   audio.output = 1; */",
         'LOG_INF("OUT", "audio.output = %d", v);',
@@ -225,7 +226,7 @@ class PlantedLinesTest(unittest.TestCase):
             "if (SETTINGS.audio.output != v) {}\n"
             "SETTINGS.audio.headsetName[0] = 0;\n"
             "c.output = Speaker;\n"
-            "audio.headphonesOn = on;\n"
+            "audio.btOn = on;\n"
         )
         self.assertEqual([line for line, _ in choice_writes(text)], [1, 5])
 
@@ -307,7 +308,7 @@ class PlantedTreeTest(unittest.TestCase):
         )
         (root / SETTINGS).write_text(
             "inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {\n"
-            "  s.output = 0;\n  s.headphonesOn = false;\n  s.headsetAddress[0] = '\\0';\n  return {};\n}\n"
+            "  s.output = 0;\n  s.btOn = false;\n  s.headsetAddress[0] = '\\0';\n  return {};\n}\n"
         )
         (root / MAIN).write_text(
             "void setup() {\n  OUTPUT_LINK.restoreChosen();\n}\n"
@@ -322,7 +323,7 @@ class PlantedTreeTest(unittest.TestCase):
         self.assertEqual(check(self.tree()), [])
 
     def test_reads_elsewhere_pass(self):
-        files = {"src/Other.cpp": "if (SETTINGS.audio.output == 1 && SETTINGS.audio.headphonesOn) {}\n"}
+        files = {"src/Other.cpp": "if (SETTINGS.audio.output == 1 && SETTINGS.audio.btOn) {}\n"}
         self.assertEqual(check(self.tree(files=files)), [])
 
     def test_write_elsewhere_fails(self):
@@ -331,10 +332,20 @@ class PlantedTreeTest(unittest.TestCase):
         self.assertIn("src/Other.cpp:2: (a)", problems[0])
 
     def test_switch_write_elsewhere_fails(self):
-        files = {"lib/AudioCore/Policy.h": "void f(Choice& c) {\n  c.headphonesOn = on;\n}\n"}
+        files = {"lib/AudioCore/Policy.h": "void f(AudioSettings& saved) {\n  saved.btOn = on;\n}\n"}
         problems = check(self.tree(files=files))
         self.assertEqual(len(problems), 1)
         self.assertIn("lib/AudioCore/Policy.h:2: (a)", problems[0])
+
+    def test_choice_fields_are_not_the_switch(self):
+        files = {"lib/AudioCore/Policy.h": "void f(Choice& c) {\n  c.headphonesOn = on;\n}\n"}
+        choice = (
+            "audiocore::Choice OutputLink::choice() const {\n"
+            "  return audiocore::Choice{.output = chosen(), .haveHeadset = haveHeadset(), .headphonesOn = on()};\n"
+            "}\n"
+        )
+        owner = self.PICK_SAVE + self.APPLY + self.OWNER_STEPS + choice
+        self.assertEqual(check(self.tree(owner=owner, files=files)), [])
 
     def test_output_write_in_owner_fails(self):
         choose = "void OutputLink::chooseOutput(UserChoice, OutputKind output) {\n  SETTINGS.audio.output = 1;\n}\n"
@@ -343,7 +354,7 @@ class PlantedTreeTest(unittest.TestCase):
         self.assertIn(f"{OWNER}:5: (b)", problems[0])
 
     def test_switch_write_in_owner_fails(self):
-        switch = "void OutputLink::setHeadphonesOn(UserChoice, bool on) {\n  SETTINGS.audio.headphonesOn = on;\n}\n"
+        switch = "void OutputLink::setHeadphonesOn(UserChoice, bool on) {\n  SETTINGS.audio.btOn = on;\n}\n"
         problems = check(self.tree(owner=self.APPLY + switch))
         self.assertEqual(len(problems), 1)
         self.assertIn("(b)", problems[0])

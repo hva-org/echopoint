@@ -153,6 +153,10 @@ bool HalAudio::modeKnown() const {
   return moduleMode_ == wanted && queuedMode_ == wanted;
 }
 
+bool HalAudio::awaitsLateConnect() const {
+  return lateConnectWatch_ && static_cast<int32_t>(millis() - lateConnectUntilMs_) < 0;
+}
+
 bool HalAudio::modeSettled() const { return modeKnown() && static_cast<int32_t>(millis() - settledAtMs_) >= 0; }
 
 bool HalAudio::headsetReady() const {
@@ -254,8 +258,12 @@ HalAudio::Cmd HalAudio::selectOutput(const Output output) {
       return Cmd::NotNeeded;
     }
   }
-  // A connect still running may answer after the switch to the speaker.
-  const bool connectRunning = connectPending_ || link_ == Link::Connecting;
+  // A connect that has gone out may answer after the switch to the speaker; one still queued is dropped below.
+  bool connectQueued = false;
+  for (size_t i = 0; i < stepCount_; i++) {
+    if (steps_[(stepHead_ + i) % MAX_STEPS].action == Action::Connect) connectQueued = true;
+  }
+  const bool connectRunning = (connectPending_ || link_ == Link::Connecting) && !connectQueued;
   clearQueue();
   // Headset mode is queued by the connect or scan that follows.
   const bool speakerMode = output == Output::Speaker && moduleMode_ != ModuleMode::Speaker;
@@ -488,6 +496,7 @@ void HalAudio::handle(const btmod::Event& event) {
       if (link_ == Link::Connected) setLink(Link::None);
       break;
     case btmod::EventType::ConnectTimeout:
+      lateConnectWatch_ = false;  // that connect will not answer now
       if (link_ != Link::Scanning) {
         setLink(Link::Failed);
         linkEnd_ = LinkEnd::Timeout;

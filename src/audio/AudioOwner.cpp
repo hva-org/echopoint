@@ -46,6 +46,14 @@ audiocore::AudioOwnerCore& audioOwner() {
   return owner;
 }
 
+bool featurePlays() {
+  if (AUDIOBOOK.isPlaying()) return true;
+#if CROSSPOINT_TTS
+  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused()) return true;
+#endif
+  return false;
+}
+
 }  // namespace audiobook
 
 #endif

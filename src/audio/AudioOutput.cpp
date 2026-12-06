@@ -37,6 +37,8 @@ static_assert(OutputPolicy::CONNECT_MS == metalio_bt::CONNECT_TIMEOUT_MS,
               "the policy's connect guard follows the module's own connect timeout");
 static_assert(SLEEP_PARK_MS >= metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS + 200,
               "the park budget covers a mode gap and the speaker pair");
+static_assert(SLEEP_PARK_CONNECT_MS >= 2 * (metalio_bt::MODE_GAP_MS + metalio_bt::ROLE_TO_MODE_DELAY_MS) + 200,
+              "after a cut connect, the park budget covers the mode gap and the speaker pair twice");
 
 namespace {
 
@@ -390,7 +392,7 @@ OutputKind OutputLink::chosen() const {
 
 bool OutputLink::haveHeadset() const { return SETTINGS.audio.headsetAddress[0] != '\0'; }
 
-bool OutputLink::headphonesOn() const { return SETTINGS.audio.headphonesOn; }
+bool OutputLink::headphonesOn() const { return SETTINGS.audio.btOn; }
 
 bool OutputLink::busy() const {
   return policy_.working() || policy_.leaseHeld() || policy_.pairingBusy() || halAudio.isStreaming();
@@ -593,7 +595,7 @@ audiocore::OutputBadge OutputLink::badge() const {
 }
 
 bool OutputLink::restoreChosen() {
-  if (!audiocore::restoreAtBoot(chosen(), policy_.state())) return false;
+  if (!audiocore::restoreAtBoot(chosen(), policy_.state(), headphonesOn(), haveHeadset())) return false;
   [[maybe_unused]] const auto freeBefore = static_cast<unsigned>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
   [[maybe_unused]] const auto largestBefore =
       static_cast<unsigned>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
@@ -622,8 +624,8 @@ bool OutputLink::parkForSleep(const uint32_t budgetMs) {
   }
   const OutputKind driver =
       halAudio.output() == HalAudio::Output::Headphones ? OutputKind::Bluetooth : OutputKind::Speaker;
-  if (!audiocore::parkBeforeSleep(driver, halAudio.modeKnown(), halAudio.headsetConnected(),
-                                  halAudio.link() == HalAudio::Link::Connecting)) {
+  const bool connecting = halAudio.link() == HalAudio::Link::Connecting || halAudio.awaitsLateConnect();
+  if (!audiocore::parkBeforeSleep(driver, halAudio.modeKnown(), halAudio.headsetConnected(), connecting)) {
     return true;
   }
   const uint32_t start = millis();
@@ -634,18 +636,29 @@ bool OutputLink::parkForSleep(const uint32_t budgetMs) {
     LOG_ERR("OUT", "Sleep park: speaker mode refused");
     return false;
   }
+  // The switch above arms HalAudio's watch for a connect that had gone out. While it holds, a late answer can
+  // still come; poll() then queues the speaker pair once more.
+  const bool answerAwaited = halAudio.awaitsLateConnect();
+  const uint32_t budget = answerAwaited ? SLEEP_PARK_CONNECT_MS : budgetMs;
   // poll() sends the queued steps; the last one, AT+MODE=1, has left the UART when the queue is empty.
-  while (halAudio.commandsQueued() && static_cast<int32_t>(millis() - start) < static_cast<int32_t>(budgetMs)) {
+  while ((halAudio.commandsQueued() || halAudio.awaitsLateConnect()) &&
+         static_cast<int32_t>(millis() - start) < static_cast<int32_t>(budget)) {
     halAudio.poll();
     delay(10);
   }
   const bool sent = !halAudio.commandsQueued();
   LOG_INF("OUT", "Sleep park: speaker mode %s after %u ms", sent ? "sent" : "not sent",
           static_cast<unsigned>(millis() - start));
+  if (answerAwaited) {
+    LOG_INF("OUT", "Sleep park: a connect was running; %s",
+            halAudio.awaitsLateConnect() ? "no answer before the budget ended" : "its answer was handled or ended");
+  }
   return sent;
 }
 
-audiocore::Choice OutputLink::choice() const { return audiocore::Choice{chosen(), haveHeadset(), headphonesOn()}; }
+audiocore::Choice OutputLink::choice() const {
+  return audiocore::Choice{.output = chosen(), .haveHeadset = haveHeadset(), .headphonesOn = headphonesOn()};
+}
 
 ModuleFacts OutputLink::facts() const {
   ModuleFacts f;

@@ -20,7 +20,7 @@ struct AudioSettings {
 
   uint8_t output = OUTPUT_SPEAKER;
   // The "Bluetooth Headphones" switch. Off: no headset command is sent and the output is the speaker.
-  bool headphonesOn = false;
+  bool btOn = false;
   uint8_t speedIndex = DEFAULT_SPEED_INDEX;
   uint8_t volume = DEFAULT_VOLUME;  // 0-100
   char headsetAddress[metalio_bt::ADDRESS_LENGTH + 1] = {};
@@ -37,27 +37,27 @@ struct ChoiceChange {
 
 // Bluetooth output requires the switch On; a choice that breaks this becomes the speaker.
 inline void keepChoiceValid(AudioSettings& s) {
-  if (!s.headphonesOn) s.output = AudioSettings::OUTPUT_SPEAKER;
+  if (!s.btOn) s.output = AudioSettings::OUTPUT_SPEAKER;
 }
 
 // One Audio Output action. Choosing Bluetooth needs the switch On and a saved headset. Turning the switch
 // Off, or forgetting the headset, moves the output to the speaker.
 inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {
   const uint8_t output = s.output;
-  const bool on = s.headphonesOn;
+  const bool on = s.btOn;
   const bool hadHeadset = s.headsetAddress[0] != '\0';
   switch (edit) {
     case ChoiceEdit::ChooseSpeaker:
       s.output = AudioSettings::OUTPUT_SPEAKER;
       break;
     case ChoiceEdit::ChooseBluetooth:
-      if (s.headphonesOn && hadHeadset) s.output = AudioSettings::OUTPUT_HEADPHONES;
+      if (s.btOn && hadHeadset) s.output = AudioSettings::OUTPUT_HEADPHONES;
       break;
     case ChoiceEdit::HeadphonesOn:
-      s.headphonesOn = true;
+      s.btOn = true;
       break;
     case ChoiceEdit::HeadphonesOff:
-      s.headphonesOn = false;
+      s.btOn = false;
       break;
     case ChoiceEdit::Forget:
       s.headsetAddress[0] = '\0';
@@ -68,14 +68,14 @@ inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {
   keepChoiceValid(s);
   ChoiceChange change;
   change.outputChanged = s.output != output;
-  change.saved = change.outputChanged || s.headphonesOn != on || hadHeadset != (s.headsetAddress[0] != '\0');
+  change.saved = change.outputChanged || s.btOn != on || hadHeadset != (s.headsetAddress[0] != '\0');
   return change;
 }
 
 inline void writeJson(const AudioSettings& s, JsonDocument& doc) {
   JsonObject audio = doc["audio"].to<JsonObject>();
   audio["output"] = s.output;
-  audio["btOn"] = s.headphonesOn;
+  audio["btOn"] = s.btOn;
   audio["speed"] = s.speedIndex;
   audio["volume"] = s.volume;
   audio["headsetAddr"] = s.headsetAddress;
@@ -103,8 +103,7 @@ inline void readJson(AudioSettings& s, JsonVariantConst doc) {
   }
   // No btOn key: On when headphones were in use.
   const JsonVariantConst on = audio["btOn"];
-  s.headphonesOn =
-      on.is<bool>() ? on.as<bool>() : s.headsetAddress[0] != '\0' || s.output == AudioSettings::OUTPUT_HEADPHONES;
+  s.btOn = on.is<bool>() ? on.as<bool>() : s.headsetAddress[0] != '\0' || s.output == AudioSettings::OUTPUT_HEADPHONES;
   keepChoiceValid(s);
 }
 

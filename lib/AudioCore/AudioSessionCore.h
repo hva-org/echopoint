@@ -20,7 +20,7 @@ inline constexpr uint32_t SESSION_MAGIC = 0x31525341u;  // "ASR1" in file order
 inline constexpr uint8_t SESSION_VERSION = 1;
 inline constexpr uint8_t SESSION_NO_RESET = 0xFF;
 inline constexpr uint32_t SESSION_SAMPLE_MS = 10000;     // RTC copy, while sound plays
-inline constexpr uint32_t SESSION_EDGE_MS = 1000;        // a play or pause edge is sampled once it held this long
+inline constexpr uint32_t SESSION_EDGE_MS = 1000;        // a pause is recorded once it held this long; a play at once
 inline constexpr uint32_t SESSION_CARD_MS = 60000;       // card copy, while sound plays; also the retry delay
 inline constexpr uint32_t SESSION_CARD_GAP_MS = 2000;    // least time between card writes that edges ask for
 inline constexpr size_t SESSION_BLOCK_BYTES = 1024;      // the crash-report block, log lines excluded
@@ -101,7 +101,7 @@ struct MemorySample {
   uint32_t psramLargest = 0;  // at the last full sample
   uint16_t fullAgeS = 0;      // seconds from the last full sample to this one, capped
   uint8_t battery = 0xFF;     // percent; 0xFF unknown
-  bool sound = false;         // sound played, or a start or output request worked; a claim counts as a start
+  bool sound = false;         // sound played, or a start or output request worked; set by claims and edges only
 };
 
 struct SessionRecord {
@@ -385,14 +385,12 @@ class SessionRecorder {
     if (record_.state == SessionState::Ended && sequence > record_.sequence) record_.sequence = sequence;
   }
 
-  // The speaker holder changed. A holder begins a session: a full sample, then both copies at once, so a
-  // freeze during the start still leaves the card copy. None ends the session.
+  // The speaker holder changed. A holder begins a session with sound on, since a claim starts something: a full
+  // sample, then both copies at once, so a freeze during the start still leaves the card copy. None ends the
+  // session.
   Work holderChanged(const AudioUser holder, const uint32_t nowMs, const uint32_t epoch) {
     Work work;
     edgeSeen_ = false;
-    claimSample_ = false;
-    edgeSample_ = false;
-    startHeld_ = holder != AudioUser::None;
     if (holder != AudioUser::None) {
       const uint32_t sequence = record_.sequence + 1;
       record_ = SessionRecord{};
@@ -401,7 +399,7 @@ class SessionRecorder {
       record_.sequence = sequence;
       record_.startUptimeMs = nowMs;
       record_.startEpoch = epoch;
-      claimSample_ = true;
+      record_.last.sound = true;
       cardDue_ = true;
       cardUrgent_ = true;
       work.sample = Sample::Full;
@@ -416,21 +414,20 @@ class SessionRecorder {
     return work;
   }
 
-  // Every main-loop pass. sound: sound plays, or a start or output request works.
+  // Every main-loop pass. sound: sound plays, or a start or output request works. A play edge is recorded at
+  // once, so a reset right after Play is a cut-off; a pause edge once it held SESSION_EDGE_MS, so short gaps
+  // write nothing. Each edge takes a light sample, which writes the RTC copy.
   Work tick(const uint32_t nowMs, const bool storageFree, const bool sound) {
     storageFree_ = storageFree;
     Work work;
     if (record_.state == SessionState::Active) {
-      if (sound != record_.last.sound) {
+      if (sound && !record_.last.sound) return recordEdge(true);
+      if (!sound && record_.last.sound) {
         if (!edgeSeen_) {
           edgeSeen_ = true;
           edgeSinceMs_ = nowMs;
         }
-        if (nowMs - edgeSinceMs_ >= SESSION_EDGE_MS) {
-          edgeSample_ = true;
-          work.sample = Sample::Light;
-          return work;
-        }
+        if (nowMs - edgeSinceMs_ >= SESSION_EDGE_MS) return recordEdge(false);
       } else {
         edgeSeen_ = false;
         if (sound && nowMs - record_.last.uptimeMs >= SESSION_SAMPLE_MS) {
@@ -446,16 +443,12 @@ class SessionRecorder {
   }
 
   // A sample asked for by holderChanged(), tick() or requestSample(). full: it read every heap's largest block.
+  // Only the memory figures are taken; the recorded sound stays as claims and edges set it.
   Work sampled(const MemorySample& sample, const bool full) {
     Work work;
     if (record_.state != SessionState::Active) return work;
     MemorySample next = sample;
-    // A claim starts something: until the first held edge, a reset is a cut-off, also after a start point's
-    // sample taken before the feature plays.
-    if (claimSample_ || (startHeld_ && !edgeSample_)) next.sound = true;
-    claimSample_ = false;
-    if (edgeSample_) startHeld_ = false;
-    edgeSample_ = false;
+    next.sound = record_.last.sound;
     if (full) {
       lastFullMs_ = sample.uptimeMs;
     } else {
@@ -464,10 +457,8 @@ class SessionRecorder {
     }
     const uint32_t ageS = (sample.uptimeMs - lastFullMs_) / 1000;
     next.fullAgeS = ageS > 0xFFFF ? 0xFFFF : static_cast<uint16_t>(ageS);
-    const bool edge = next.sound != record_.last.sound;
     record_.last = next;
-    edgeSeen_ = false;
-    if (edge || (next.sound && sample.uptimeMs - lastCardMs_ >= SESSION_CARD_MS)) cardDue_ = true;
+    if (next.sound && sample.uptimeMs - lastCardMs_ >= SESSION_CARD_MS) cardDue_ = true;
     work.writeRtc = true;
     work.writeCard = cardWriteAllowed(sample.uptimeMs);
     return work;
@@ -519,6 +510,15 @@ class SessionRecorder {
   const SessionRecord& record() const { return record_; }
 
  private:
+  Work recordEdge(const bool sound) {
+    record_.last.sound = sound;
+    edgeSeen_ = false;
+    cardDue_ = true;
+    Work work;
+    work.sample = Sample::Light;
+    return work;
+  }
+
   bool cardWriteAllowed(const uint32_t nowMs) const {
     if (!cardDue_ || !storageFree_) return false;
     const uint32_t since = nowMs - lastCardMs_;
@@ -530,10 +530,7 @@ class SessionRecorder {
   uint32_t lastFullMs_ = 0;
   uint32_t lastCardMs_ = 0;
   uint32_t edgeSinceMs_ = 0;
-  bool edgeSeen_ = false;
-  bool claimSample_ = false;
-  bool startHeld_ = false;   // a claim's sound holds until the first held edge
-  bool edgeSample_ = false;  // the sample tick() asked for is a held edge's
+  bool edgeSeen_ = false;  // sound stopped at edgeSinceMs_ and the pause is not recorded yet
   bool cardDue_ = false;
   bool cardUrgent_ = false;
   bool cardFailed_ = false;

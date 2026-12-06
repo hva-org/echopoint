@@ -24,10 +24,6 @@
 #include <string>
 
 #include "audio/AudioOwner.h"
-#include "audio/AudiobookService.h"
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
-#endif
 
 #ifdef CROSSPOINT_SERIAL_TEST_HOOKS
 #include <BoardConfig.h>
@@ -74,19 +70,11 @@ uint16_t cardWrites = 0;  // this session
 uint16_t samples = 0;     // this session
 uint32_t cardLongestMs = 0;
 uint32_t sampleLongestUs = 0;
+bool reportSaved = false;  // this boot's block reached crash_report.txt
 
 uint32_t epochNow() {
   const int64_t now = trustedtime::trustedNow();
   return now > 0 && now <= static_cast<int64_t>(UINT32_MAX) ? static_cast<uint32_t>(now) : 0;
-}
-
-// Sound plays, or a start or output request works. A paused Read Aloud can still synthesize into its buffer.
-bool soundNow() {
-  bool sound = AUDIOBOOK.isPlaying();
-#if CROSSPOINT_TTS
-  sound = sound || (READ_ALOUD.isSynthesizingOrPlaying() && !READ_ALOUD.isPaused());
-#endif
-  return sound;
 }
 
 uint8_t batteryNow(const uint32_t nowMs) {
@@ -102,7 +90,6 @@ audiocore::MemorySample takeSample(const uint32_t nowMs, const bool full) {
   sample.uptimeMs = nowMs;
   sample.epoch = epochNow();
   sample.battery = batteryNow(nowMs);
-  sample.sound = soundNow();
   // Only the heap reads are timed. Free and lowest sizes walk nothing; each largest block walks its heap
   // with that heap's lock held.
   const int64_t startUs = esp_timer_get_time();
@@ -239,20 +226,20 @@ void logBootFinding(const bool cardValid) {
           static_cast<unsigned long>(m.psramFree), static_cast<unsigned long>(m.psramLargest));
 }
 
-// Appends the finding's block to crash_report.txt; a report already there stays.
-void appendBlock(const bool panicBoot) {
+// Appends the finding's block to crash_report.txt; a report already there stays. False when it was not written.
+bool appendBlock(const bool panicBoot) {
   // PSRAM for the time of the write: the block is up to SESSION_BLOCK_BYTES.
   const HalMemory::PsramBuffer text = HalMemory::allocatePsram(audiocore::SESSION_BLOCK_BYTES);
   if (!text) {
     LOG_ERR("ASR", "OOM: crash report block (%u B)", static_cast<unsigned>(audiocore::SESSION_BLOCK_BYTES));
-    return;
+    return false;
   }
   char* block = reinterpret_cast<char*>(text.get());
   const size_t length =
       audiocore::formatSessionBlock(finding, CROSSPOINT_VERSION, block, audiocore::SESSION_BLOCK_BYTES);
   if (length == 0) {
     LOG_ERR("ASR", "Crash report block does not fit");
-    return;
+    return false;
   }
   HalFile file = Storage.open(CRASH_REPORT, O_RDWR | O_CREAT);
   bool ok = static_cast<bool>(file);
@@ -274,6 +261,7 @@ void appendBlock(const bool panicBoot) {
   } else {
     LOG_ERR("ASR", "Session block not written to %s", CRASH_REPORT);
   }
+  return ok;
 }
 
 }  // namespace
@@ -292,7 +280,7 @@ void sessionHolderChanged(const AudioUser holder) {
 
 void tickSessionRecord(const bool storageFree) {
   const uint32_t now = millis();
-  perform(recorder.tick(now, storageFree, soundNow()), now);
+  perform(recorder.tick(now, storageFree, featurePlays()), now);
 }
 
 void sampleSessionNow() { perform(recorder.requestSample(), millis()); }
@@ -313,7 +301,7 @@ void sessionBeforeSleep() {
 
 bool declineRestartForSession() {
   const AudioUser holder = AUDIO_OWNER.holder();
-  if (!audiocore::sessionRuns(holder, soundNow())) return false;
+  if (!audiocore::sessionRuns(holder, featurePlays())) return false;
   LOG_INF("ASR",
           "Page turner restart refused: %s is playing or starting; the page turner stays off until its radio next "
           "starts",
@@ -353,7 +341,7 @@ void reportSessionAtBoot(const bool panicBoot) {
   finding = audiocore::classifyBoot(rtc, card, bootReason, gpio.isUsbConnected());
   screen = audiocore::reportScreen(finding, panicBoot);
   logBootFinding(cardValid);
-  if (audiocore::writesBlock(finding, panicBoot)) appendBlock(panicBoot);
+  reportSaved = audiocore::writesBlock(finding, panicBoot) && appendBlock(panicBoot);
   lastLogs.reset();
   lastLogsBytes = 0;
 
@@ -372,6 +360,8 @@ void reportSessionAtBoot(const bool panicBoot) {
 bool sessionReportPending() { return screen.show; }
 
 const audiocore::ReportScreen& sessionReportScreen() { return screen; }
+
+bool sessionReportSaved() { return reportSaved; }
 
 size_t sessionReportSentence(char* out, const size_t cap) {
   if (!screen.show || out == nullptr || cap == 0) return 0;

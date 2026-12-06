@@ -162,9 +162,12 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
   return RowBlock::None;
 }
 
-// Once per boot, with the speaker chosen and the bus not opened yet.
-inline bool restoreAtBoot(const OutputKind chosen, const LinkState state) {
-  return chosen == OutputKind::Speaker && state == LinkState::Closed;
+// Once per boot, with the speaker chosen and the bus not opened yet. Only when the headphones switch is On or
+// headphones are saved: otherwise the bus stays closed. A link left by a reset just after Off or Forget then
+// stays until a feature's next start, which sets speaker mode again.
+inline bool restoreAtBoot(const OutputKind chosen, const LinkState state, const bool headphonesOn,
+                          const bool haveHeadset) {
+  return (headphonesOn || haveHeadset) && chosen == OutputKind::Speaker && state == LinkState::Closed;
 }
 
 // Before a sleep: the module may be in headset mode, linked or connecting, or in a mode unknown since a

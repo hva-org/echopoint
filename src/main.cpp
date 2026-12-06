@@ -990,9 +990,9 @@ void setup() {
 
 #if CROSSPOINT_AUDIOBOOK
   audiobook::reportSessionAtBoot(rebootedFromPanic);
-  // A powered audio module keeps headset mode and its link across a restart: with the speaker chosen it is set
-  // to the speaker once. The bus opens here, before the first screen and the page turner take memory; the
-  // commands go out from the main loop.
+  // A powered audio module keeps headset mode and its link across a restart: with the speaker chosen, and
+  // headphones switched On or saved, it is set to the speaker once. The bus opens here, before the first screen
+  // and the page turner take memory; the commands go out from the main loop.
   OUTPUT_LINK.restoreChosen();
 #endif
 
@@ -1155,14 +1155,13 @@ void loop() {
   scene.wifiOn = WiFi.getMode() != WIFI_MODE_NULL;
   bool remoteActed = bleturner::tick(scene);
 #if CROSSPOINT_AUDIOBOOK
+  // The session record first: a Play reaches RTC memory before the output step can start the amplifier.
+  audiobook::tickSessionRecord(!scene.storageBusy);
   audiobook::tickOutput(!scene.storageBusy);
   AUDIOBOOK.tick();
 #endif
 #if CROSSPOINT_TTS
   READ_ALOUD.tick();
-#endif
-#if CROSSPOINT_AUDIOBOOK
-  audiobook::tickSessionRecord(!scene.storageBusy);
 #endif
 #if CROSSPOINT_SD_LOG
   sdlog::tick(!scene.storageBusy);

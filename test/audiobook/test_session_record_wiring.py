@@ -8,7 +8,8 @@ or precede, and fails when the call moves to the wrong side or disappears.
     trustedtime::init() and the last startDeepSleep(), and before Frontlight.begin().
 (4) In setup(), an `else if (sessionReportPending())` branch comes after the routing `if (recoveryFirmwareMode)`
     and before `else if (rebootedFromPanic)`, and opens AudioRestartActivity with replaceActivity().
-(5) In loop(), tickSessionRecord() comes before `if (activityManager.requiresExclusiveStorageLoop())`.
+(5) In loop(), tickSessionRecord() comes before audiobook::tickOutput(), so a Play is recorded before the output
+    step can start the amplifier, and before `if (activityManager.requiresExclusiveStorageLoop())`.
 (6) In enterDeepSleep(), sessionBeforeSleep() comes after the last AUDIOBOOK.close() and READ_ALOUD.stop(), and
     before Storage.prepareForDeepSleep().
 (7) Both AudioOwnerCore constructions in src/audio/AudioOwner.cpp pass sessionHolderChanged last.
@@ -315,10 +316,11 @@ def check_5(files):
         "loop",
         (_call("tickSessionRecord", r"[^;]*"), "tickSessionRecord()"),
         before=[
+            (r"\baudiobook::tickOutput\s*\(", "audiobook::tickOutput()"),
             (
                 r"\bif\s*\(\s*activityManager\.requiresExclusiveStorageLoop\s*\(\s*\)\s*\)",
                 "if (activityManager.requiresExclusiveStorageLoop())",
-            )
+            ),
         ],
     )
 
@@ -569,8 +571,9 @@ void loop() {
   scene.storageBusy = activityManager.requiresExclusiveStorageLoop();
   bool remoteActed = bleturner::tick(scene);
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.tick();
   audiobook::tickSessionRecord(!scene.storageBusy);
+  audiobook::tickOutput(!scene.storageBusy);
+  AUDIOBOOK.tick();
 #endif
   if (activityManager.requiresExclusiveStorageLoop()) {
     activityManager.loop();
@@ -882,14 +885,17 @@ class PlantedTreeTest(unittest.TestCase):
             },
         )
 
-    def test_5_tick_before_the_exclusive_storage_return(self):
+    def test_5_tick_before_the_output_step_and_the_exclusive_storage_return(self):
         tick = "  audiobook::tickSessionRecord(!scene.storageBusy);\n"
+        output = "  audiobook::tickOutput(!scene.storageBusy);\n"
         storage = "  if (activityManager.requiresExclusiveStorageLoop()) {\n"
         self.assertEachOnly(
             5,
             {
                 "missing": (MAIN, tick, ""),
-                "after": (MAIN, tick + "#endif\n" + storage, "#endif\n" + storage + tick),
+                "after the output step": (MAIN, tick + output, output + tick),
+                "after": (MAIN, tick + output + "  AUDIOBOOK.tick();\n#endif\n" + storage,
+                          output + "  AUDIOBOOK.tick();\n#endif\n" + storage + tick),
             },
         )
 

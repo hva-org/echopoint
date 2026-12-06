@@ -226,9 +226,9 @@ const std::string GOLDEN_BLOCK =
     "Battery: 54%\n"
     "Page turner restart refused: no\n";
 
-// A sample as the firmware takes it. A light sample still carries largest-block values; the recorder
-// must ignore them.
-MemorySample memoryAt(const uint32_t uptimeMs, const bool sound, const uint32_t dmaLargest = 8192,
+// A sample as the firmware takes it: memory figures only. A light sample still carries largest-block values;
+// the recorder must ignore them.
+MemorySample memoryAt(const uint32_t uptimeMs, const uint32_t dmaLargest = 8192,
                       const uint32_t psramLargest = 3900000) {
   MemorySample m;
   m.uptimeMs = uptimeMs;
@@ -241,24 +241,23 @@ MemorySample memoryAt(const uint32_t uptimeMs, const bool sound, const uint32_t 
   m.psramFree = 4000000;
   m.psramLargest = psramLargest;
   m.battery = 54;
-  m.sound = sound;
   return m;
 }
 
 // A claim at nowMs whose full sample and both copies are stored.
 void begin(SessionRecorder& rec, const AudioUser user, const uint32_t nowMs) {
   EXPECT_EQ(rec.holderChanged(user, nowMs, START_EPOCH).sample, Sample::Full);
-  const Work stored = rec.sampled(memoryAt(nowMs, true), true);
+  const Work stored = rec.sampled(memoryAt(nowMs), true);
   EXPECT_TRUE(stored.writeRtc);
   EXPECT_TRUE(stored.writeCard);
   rec.cardWritten(true, nowMs);
 }
 
-// Sound stops at fromMs; the edge sample follows once that held a second.
+// Sound stops at fromMs; the pause is recorded once that held a second.
 Work pauseAt(SessionRecorder& rec, const uint32_t fromMs) {
   EXPECT_EQ(rec.tick(fromMs, true, false).sample, Sample::None);
   EXPECT_EQ(rec.tick(fromMs + SESSION_EDGE_MS, true, false).sample, Sample::Light);
-  return rec.sampled(memoryAt(fromMs + SESSION_EDGE_MS, false), false);
+  return rec.sampled(memoryAt(fromMs + SESSION_EDGE_MS), false);
 }
 
 // --- Record codec ---
@@ -795,14 +794,14 @@ TEST(AudioSessionCoreRecorder, BeginTakesFullSampleThenWritesBothCopies) {
   EXPECT_EQ(rec.record().sequence, 1u);
   EXPECT_EQ(rec.record().startUptimeMs, 500u);
   EXPECT_EQ(rec.record().startEpoch, START_EPOCH);
-  Work stored = rec.sampled(memoryAt(500, true), true);
+  Work stored = rec.sampled(memoryAt(500), true);
   EXPECT_TRUE(stored.writeRtc);
   EXPECT_TRUE(stored.writeCard);
   rec.cardWritten(true, 500);
 
   // A switch 0 ms after that card write still stores both copies at once.
   EXPECT_EQ(rec.holderChanged(AudioUser::ReadAloud, 500, START_EPOCH).sample, Sample::Full);
-  stored = rec.sampled(memoryAt(500, true), true);
+  stored = rec.sampled(memoryAt(500), true);
   EXPECT_TRUE(stored.writeRtc);
   EXPECT_TRUE(stored.writeCard);
 }
@@ -810,7 +809,8 @@ TEST(AudioSessionCoreRecorder, BeginTakesFullSampleThenWritesBothCopies) {
 TEST(AudioSessionCoreRecorder, ClaimCountsAsAStart) {
   SessionRecorder rec;
   rec.holderChanged(AudioUser::Audiobook, 1000, START_EPOCH);
-  rec.sampled(memoryAt(1000, false), true);
+  EXPECT_TRUE(rec.record().last.sound);
+  rec.sampled(memoryAt(1000), true);
   EXPECT_TRUE(rec.record().last.sound);
   // Reset before any tick: the RTC copy reads as a running session.
   const Bytes rtc = encode(rec.record());
@@ -818,24 +818,41 @@ TEST(AudioSessionCoreRecorder, ClaimCountsAsAStart) {
   ASSERT_TRUE(decodeSession(rtc.b, sizeof(rtc.b), stored));
   EXPECT_EQ(classifyBoot(&stored, nullptr, PANIC, false).ending, Ending::CutOff);
   // A start point's sample before the feature plays keeps the claim's sound.
-  rec.sampled(memoryAt(1500, false), true);
+  rec.sampled(memoryAt(1500), true);
   EXPECT_TRUE(rec.record().last.sound);
 }
 
-TEST(AudioSessionCoreRecorder, FirstHeldEdgeEndsTheClaimsSound) {
+TEST(AudioSessionCoreRecorder, HeldPauseEndsTheClaimsSound) {
   SessionRecorder rec;
   rec.holderChanged(AudioUser::Audiobook, 1000, START_EPOCH);
-  rec.sampled(memoryAt(1000, false), true);
+  rec.sampled(memoryAt(1000), true);
   ASSERT_EQ(rec.requestSample().sample, Sample::Full);  // a start point
-  rec.sampled(memoryAt(1200, false), true);
+  rec.sampled(memoryAt(1200), true);
   ASSERT_TRUE(rec.record().last.sound);
-  // The book stays paused: the edge holds a second, and its sample records the pause.
+  // The book stays paused: the pause holds a second, then the tick records it and asks for the sample.
   EXPECT_EQ(rec.tick(2000, true, false).sample, Sample::None);
+  EXPECT_TRUE(rec.record().last.sound);
   EXPECT_EQ(rec.tick(3000, true, false).sample, Sample::Light);
-  rec.sampled(memoryAt(3000, false), false);
   EXPECT_FALSE(rec.record().last.sound);
-  // From then on samples record the sound as it is.
-  rec.sampled(memoryAt(3500, false), true);
+  EXPECT_TRUE(rec.sampled(memoryAt(3000), false).writeRtc);
+  EXPECT_FALSE(rec.record().last.sound);
+}
+
+TEST(AudioSessionCoreRecorder, SamplesNeverChangeTheSoundFlag) {
+  SessionRecorder rec;
+  begin(rec, AudioUser::Audiobook, 1000);
+  MemorySample silent = memoryAt(2000);
+  silent.sound = false;
+  rec.sampled(silent, true);
+  EXPECT_TRUE(rec.record().last.sound);
+
+  pauseAt(rec, 5000);
+  ASSERT_FALSE(rec.record().last.sound);
+  MemorySample loud = memoryAt(7000);
+  loud.sound = true;
+  rec.sampled(loud, true);
+  EXPECT_FALSE(rec.record().last.sound);
+  rec.sampled(loud, false);
   EXPECT_FALSE(rec.record().last.sound);
 }
 
@@ -843,7 +860,7 @@ TEST(AudioSessionCoreRecorder, BeginWithCardBusyWritesOnFirstFreeTick) {
   SessionRecorder rec;
   rec.tick(500, false, false);
   rec.holderChanged(AudioUser::Audiobook, 1000, START_EPOCH);
-  const Work stored = rec.sampled(memoryAt(1000, true), true);
+  const Work stored = rec.sampled(memoryAt(1000), true);
   EXPECT_TRUE(stored.writeRtc);
   EXPECT_FALSE(stored.writeCard);
   EXPECT_FALSE(rec.tick(1100, false, true).writeCard);
@@ -859,7 +876,7 @@ TEST(AudioSessionCoreRecorder, LightSampleEveryTenSecondsWhileSoundPlays) {
   EXPECT_EQ(work.sample, Sample::None);
   EXPECT_FALSE(work.writeCard);
   EXPECT_EQ(rec.tick(1000 + 10000, true, true).sample, Sample::Light);
-  work = rec.sampled(memoryAt(11000, true), false);
+  work = rec.sampled(memoryAt(11000), false);
   EXPECT_TRUE(work.writeRtc);
   EXPECT_FALSE(work.writeCard);
   EXPECT_EQ(rec.tick(11000 + 9999, true, true).sample, Sample::None);
@@ -880,21 +897,61 @@ TEST(AudioSessionCoreRecorder, NoPeriodicSampleWhilePaused) {
   }
 }
 
-TEST(AudioSessionCoreRecorder, EdgeSampledOnceItHeldASecond) {
+TEST(AudioSessionCoreRecorder, PauseRecordedOnceItHeldASecond) {
   SessionRecorder rec;
   begin(rec, AudioUser::Audiobook, 1000);
   EXPECT_EQ(rec.tick(5000, true, false).sample, Sample::None);
+  // A start point's sample inside the second does not start the hold again.
+  ASSERT_EQ(rec.requestSample().sample, Sample::Full);
+  rec.sampled(memoryAt(5500), true);
   EXPECT_EQ(rec.tick(5000 + 999, true, false).sample, Sample::None);
+  EXPECT_TRUE(rec.record().last.sound);
   EXPECT_EQ(rec.tick(5000 + 1000, true, false).sample, Sample::Light);
-  rec.sampled(memoryAt(6000, false), false);
-  rec.cardWritten(true, 6000);
+  EXPECT_FALSE(rec.record().last.sound);
+  rec.sampled(memoryAt(6000), false);
 
-  // A flip back inside the second starts the hold again.
-  EXPECT_EQ(rec.tick(8000, true, true).sample, Sample::None);
-  EXPECT_EQ(rec.tick(8600, true, false).sample, Sample::None);
-  EXPECT_EQ(rec.tick(9000, true, true).sample, Sample::None);
-  EXPECT_EQ(rec.tick(9000 + 999, true, true).sample, Sample::None);
-  EXPECT_EQ(rec.tick(9000 + 1000, true, true).sample, Sample::Light);
+  // Play on the next pass, then a pause: it holds a full second again.
+  EXPECT_EQ(rec.tick(6010, true, true).sample, Sample::Light);
+  rec.sampled(memoryAt(6010), false);
+  EXPECT_EQ(rec.tick(7000, true, false).sample, Sample::None);
+  EXPECT_EQ(rec.tick(7000 + 999, true, false).sample, Sample::None);
+  EXPECT_EQ(rec.tick(7000 + 1000, true, false).sample, Sample::Light);
+}
+
+TEST(AudioSessionCoreRecorder, GapUnderASecondWritesNothing) {
+  SessionRecorder rec;
+  begin(rec, AudioUser::ReadAloud, 1000);
+  EXPECT_EQ(rec.tick(5000, true, false).sample, Sample::None);
+  Work work = rec.tick(5600, true, true);
+  EXPECT_EQ(work.sample, Sample::None);
+  EXPECT_FALSE(work.writeRtc);
+  EXPECT_FALSE(work.writeCard);
+  EXPECT_TRUE(rec.record().last.sound);
+  // The next pause holds a full second again.
+  EXPECT_EQ(rec.tick(6000, true, false).sample, Sample::None);
+  EXPECT_EQ(rec.tick(6000 + 999, true, false).sample, Sample::None);
+  EXPECT_EQ(rec.tick(6000 + 1000, true, false).sample, Sample::Light);
+}
+
+TEST(AudioSessionCoreRecorder, PausedSessionPlayThenResetIsCutOff) {
+  SessionRecorder rec;
+  begin(rec, AudioUser::Audiobook, 1000);
+  ASSERT_TRUE(pauseAt(rec, 5000).writeRtc);
+  Bytes rtc = encode(rec.record());
+  SessionRecord stored;
+  ASSERT_TRUE(decodeSession(rtc.b, sizeof(rtc.b), stored));
+  EXPECT_EQ(classifyBoot(&stored, nullptr, TASK_WDT, false).ending, Ending::Idle);
+
+  // Play on the session that holds the speaker: no claim, so the first tick after it records the sound.
+  const Work play = rec.tick(20000, true, true);
+  EXPECT_EQ(play.sample, Sample::Light);
+  EXPECT_TRUE(rec.record().last.sound);
+  EXPECT_TRUE(rec.sampled(memoryAt(20000), false).writeRtc);
+  // A reset 10 ms later finds the RTC copy that pass wrote.
+  rtc = encode(rec.record());
+  ASSERT_TRUE(decodeSession(rtc.b, sizeof(rtc.b), stored));
+  EXPECT_EQ(classifyBoot(&stored, nullptr, TASK_WDT, false).ending, Ending::CutOff);
+  EXPECT_EQ(classifyBoot(&stored, nullptr, BROWNOUT, false).ending, Ending::CutOff);
 }
 
 TEST(AudioSessionCoreRecorder, EdgeCardWritesAreTwoSecondsApart) {
@@ -908,10 +965,9 @@ TEST(AudioSessionCoreRecorder, EdgeCardWritesAreTwoSecondsApart) {
   EXPECT_TRUE(rec.tick(3000, true, false).writeCard);
   rec.cardWritten(true, 3000);
 
-  // Play edge: the same gap.
-  EXPECT_EQ(rec.tick(3000, true, true).sample, Sample::None);
-  EXPECT_EQ(rec.tick(4000, true, true).sample, Sample::Light);
-  edge = rec.sampled(memoryAt(4000, true), false);
+  // Play edge, recorded at once: the card waits for the same gap.
+  EXPECT_EQ(rec.tick(3500, true, true).sample, Sample::Light);
+  edge = rec.sampled(memoryAt(3500), false);
   EXPECT_TRUE(edge.writeRtc);
   EXPECT_FALSE(edge.writeCard);
   EXPECT_FALSE(rec.tick(4999, true, true).writeCard);
@@ -923,7 +979,7 @@ TEST(AudioSessionCoreRecorder, CardEveryMinuteOnlyWhileSoundPlays) {
   begin(rec, AudioUser::Audiobook, 1000);
   for (uint32_t t = 11000; t <= 61000; t += 10000) {
     ASSERT_EQ(rec.tick(t, true, true).sample, Sample::Light) << "at " << t;
-    const Work work = rec.sampled(memoryAt(t, true), false);
+    const Work work = rec.sampled(memoryAt(t), false);
     EXPECT_TRUE(work.writeRtc) << "at " << t;
     EXPECT_EQ(work.writeCard, t == 61000) << "at " << t;
   }
@@ -935,7 +991,7 @@ TEST(AudioSessionCoreRecorder, CardEveryMinuteOnlyWhileSoundPlays) {
   for (uint32_t t = 63500; t <= 183000; t += 500) ASSERT_FALSE(rec.tick(t, true, false).writeCard) << "at " << t;
   // A start point's full sample two minutes after the last card write, while paused: RTC only.
   ASSERT_EQ(rec.requestSample().sample, Sample::Full);
-  const Work paused = rec.sampled(memoryAt(183000, false), true);
+  const Work paused = rec.sampled(memoryAt(183000), true);
   EXPECT_TRUE(paused.writeRtc);
   EXPECT_FALSE(paused.writeCard);
 }
@@ -943,11 +999,11 @@ TEST(AudioSessionCoreRecorder, CardEveryMinuteOnlyWhileSoundPlays) {
 TEST(AudioSessionCoreRecorder, LightSampleKeepsFullLargestAndAge) {
   SessionRecorder rec;
   rec.holderChanged(AudioUser::Audiobook, 1000, START_EPOCH);
-  rec.sampled(memoryAt(1000, true, 8192, 777777), true);
+  rec.sampled(memoryAt(1000, 8192, 777777), true);
   EXPECT_EQ(rec.record().last.fullAgeS, 0u);
 
   ASSERT_EQ(rec.tick(1000 + 840000, true, true).sample, Sample::Light);
-  MemorySample light = memoryAt(1000 + 840000, true, 1, 2);
+  MemorySample light = memoryAt(1000 + 840000, 1, 2);
   light.dmaFree = 12345;
   rec.sampled(light, false);
   EXPECT_EQ(rec.record().last.dmaLargest, 8192u);
@@ -957,12 +1013,12 @@ TEST(AudioSessionCoreRecorder, LightSampleKeepsFullLargestAndAge) {
 
   // 65,536 s after the full sample: the age caps.
   ASSERT_EQ(rec.tick(1000 + 65536000, true, true).sample, Sample::Light);
-  rec.sampled(memoryAt(1000 + 65536000, true, 1, 2), false);
+  rec.sampled(memoryAt(1000 + 65536000, 1, 2), false);
   EXPECT_EQ(rec.record().last.fullAgeS, 0xFFFFu);
   EXPECT_EQ(rec.record().last.dmaLargest, 8192u);
 
   ASSERT_EQ(rec.requestSample().sample, Sample::Full);
-  rec.sampled(memoryAt(1000 + 65537000, true, 4096, 5000), true);
+  rec.sampled(memoryAt(1000 + 65537000, 4096, 5000), true);
   EXPECT_EQ(rec.record().last.fullAgeS, 0u);
   EXPECT_EQ(rec.record().last.dmaLargest, 4096u);
   EXPECT_EQ(rec.record().last.psramLargest, 5000u);
@@ -983,7 +1039,7 @@ TEST(AudioSessionCoreRecorder, EndWritesCardOnlyWhenItMayHoldOpen) {
     SessionRecorder rec;
     rec.tick(500, false, false);
     rec.holderChanged(AudioUser::Audiobook, 1000, START_EPOCH);
-    EXPECT_FALSE(rec.sampled(memoryAt(1000, true), true).writeCard);
+    EXPECT_FALSE(rec.sampled(memoryAt(1000), true).writeCard);
     const Work end = rec.holderChanged(AudioUser::None, 1500, START_EPOCH);
     EXPECT_EQ(rec.record().state, SessionState::Ended);
     EXPECT_TRUE(end.writeRtc);
@@ -1060,7 +1116,7 @@ TEST(AudioSessionCoreRecorder, SwitchStartsNextSequence) {
   EXPECT_EQ(rec.record().sequence, 2u);
   EXPECT_EQ(rec.record().startUptimeMs, 5000u);
   EXPECT_EQ(rec.record().startEpoch, START_EPOCH + 4);
-  const Work stored = rec.sampled(memoryAt(5000, true), true);
+  const Work stored = rec.sampled(memoryAt(5000), true);
   EXPECT_TRUE(stored.writeRtc);
   EXPECT_TRUE(stored.writeCard);
 }
@@ -1113,7 +1169,7 @@ TEST(AudioSessionCoreRecorder, BeforeSleepWritesAPendingCardDespiteBusyAndDelay)
     SCOPED_TRACE("open session");
     SessionRecorder rec;
     rec.holderChanged(AudioUser::ReadAloud, 1000, START_EPOCH);
-    ASSERT_TRUE(rec.sampled(memoryAt(1000, true), true).writeCard);
+    ASSERT_TRUE(rec.sampled(memoryAt(1000), true).writeCard);
     rec.cardWritten(false, 1000);
     rec.tick(1500, false, true);
     const Work sleep = rec.beforeSleep(AudioUser::ReadAloud);
@@ -1171,14 +1227,14 @@ TEST(AudioSessionCoreRecorder, MillisWrapStillSamples) {
   EXPECT_EQ(rec.tick(START + 1000u, true, true).sample, Sample::None);  // before the wrap
   EXPECT_EQ(rec.tick(START + 9999u, true, true).sample, Sample::None);  // after it
   ASSERT_EQ(rec.tick(START + 10000u, true, true).sample, Sample::Light);
-  Work work = rec.sampled(memoryAt(START + 10000u, true), false);
+  Work work = rec.sampled(memoryAt(START + 10000u), false);
   EXPECT_TRUE(work.writeRtc);
   EXPECT_FALSE(work.writeCard);
   EXPECT_EQ(rec.record().last.fullAgeS, 10u);
   // The card refresh a minute after the claim's write, across the wrap.
   for (uint32_t s = 20000; s <= 60000; s += 10000) {
     ASSERT_EQ(rec.tick(START + s, true, true).sample, Sample::Light) << s;
-    work = rec.sampled(memoryAt(START + s, true), false);
+    work = rec.sampled(memoryAt(START + s), false);
     EXPECT_EQ(work.writeCard, s == 60000) << s;
   }
 }

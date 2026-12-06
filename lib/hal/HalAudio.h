@@ -97,6 +97,9 @@ class HalAudio {
   // A scan, or a connect this driver started, is running; another one would
   // overlap it. Links the module retries by itself do not count.
   bool isBusy() const { return link_ == Link::Scanning || connectPending_; }
+  // A switch to the speaker cut short a connect that had gone out: its answer may still come, and poll()
+  // then sends the speaker commands once more. False once that happened, or after the module's timeout.
+  bool awaitsLateConnect() const;
   // The module is in the selected output's mode and no queued command changes it.
   bool modeKnown() const;
   // modeKnown(), and the switch had time to settle.

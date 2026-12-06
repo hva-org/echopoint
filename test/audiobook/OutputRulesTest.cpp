@@ -386,14 +386,27 @@ TEST(OutputRulesTest, RowReasons) {
 }
 
 TEST(OutputRulesTest, RestoreAtBootOnce) {
-  EXPECT_TRUE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Closed));
-  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Bluetooth, LinkState::Closed));
-  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Idle));
-  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Restoring));
+  EXPECT_TRUE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Closed, true, false));
+  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Bluetooth, LinkState::Closed, true, false));
+  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Idle, true, false));
+  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Restoring, true, false));
   for (const LinkState s : STATES) {
     const auto i = static_cast<unsigned>(s);
-    EXPECT_EQ(audiocore::restoreAtBoot(OutputKind::Speaker, s), s == LinkState::Closed) << "state " << i;
-    EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Bluetooth, s)) << "state " << i;
+    EXPECT_EQ(audiocore::restoreAtBoot(OutputKind::Speaker, s, true, false), s == LinkState::Closed) << "state " << i;
+    EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Bluetooth, s, true, false)) << "state " << i;
+  }
+}
+
+TEST(OutputRulesTest, RestoreAtBootOnlyAfterHeadphonesWereUsed) {
+  // Headphones saved with the switch Off: a link may survive, so the speaker is set.
+  EXPECT_TRUE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Closed, false, true));
+  // Switch Off and no headphones saved: the bus stays closed.
+  EXPECT_FALSE(audiocore::restoreAtBoot(OutputKind::Speaker, LinkState::Closed, false, false));
+  for (const LinkState s : STATES) {
+    const auto i = static_cast<unsigned>(s);
+    for (const OutputKind chosen : {OutputKind::Speaker, OutputKind::Bluetooth}) {
+      EXPECT_FALSE(audiocore::restoreAtBoot(chosen, s, false, false)) << outputName(chosen) << ", state " << i;
+    }
   }
 }
 

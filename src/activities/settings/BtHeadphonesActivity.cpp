@@ -16,11 +16,8 @@
 #include "MappedInputManager.h"
 #include "activities/util/ConfirmationActivity.h"
 #include "audio/AudioOutput.h"
-#include "audio/AudiobookService.h"
+#include "audio/AudioOwner.h"
 #include "components/UITheme.h"
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
-#endif
 
 namespace fui = freeink::ui;
 
@@ -54,14 +51,7 @@ uint32_t screenSignature(const char* title, const std::vector<fui::ListItem>& ro
   return hash;
 }
 
-// A feature plays or waits for its output. A paused one does not count.
-bool somethingPlays() {
-  if (AUDIOBOOK.isPlaying()) return true;
-#if CROSSPOINT_TTS
-  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused()) return true;
-#endif
-  return false;
-}
+bool somethingPlays() { return audiobook::featurePlays(); }
 
 // What the rows depend on, read once per refresh.
 audiocore::ScreenFacts screenFacts(const bool busOpen) {
