@@ -5,6 +5,7 @@
 
 using audiocore::AudioOwnerCore;
 using audiocore::AudioUser;
+using audiocore::OutputCause;
 
 namespace {
 
@@ -87,6 +88,68 @@ TEST(AudioOwnerCoreNoTts, MissingStopIsSkipped) {
   core.claim(AudioUser::ReadAloud);
   EXPECT_EQ(core.claim(AudioUser::Audiobook), AudioUser::ReadAloud);
   EXPECT_EQ(core.holder(), AudioUser::Audiobook);
+}
+
+struct Pause {
+  AudioUser paused;
+  OutputCause cause;
+};
+
+std::vector<Pause> pauses;
+
+// As the services do: a paused feature keeps its claim.
+void pauseAudiobook(const OutputCause cause) { pauses.push_back({AudioUser::Audiobook, cause}); }
+void pauseReadAloud(const OutputCause cause) { pauses.push_back({AudioUser::ReadAloud, cause}); }
+void pauseReadAlong(const OutputCause cause) { pauses.push_back({AudioUser::ReadAlong, cause}); }
+
+class AudioOwnerCorePauseTest : public AudioOwnerCoreTest {
+ protected:
+  AudioOwnerCore paused{stopAudiobook, stopReadAloud, stopReadAloud, pauseAudiobook, pauseReadAloud, pauseReadAlong};
+  void SetUp() override {
+    AudioOwnerCoreTest::SetUp();
+    pauses.clear();
+    owner = &paused;
+  }
+};
+
+TEST_F(AudioOwnerCorePauseTest, PauseReachesOnlyHolder) {
+  for (const AudioUser holder : {AudioUser::Audiobook, AudioUser::ReadAloud, AudioUser::ReadAlong}) {
+    paused.release(paused.holder());
+    paused.claim(holder);
+    ASSERT_EQ(paused.holder(), holder);
+    stops.clear();
+    pauses.clear();
+    EXPECT_EQ(paused.pauseHolder(OutputCause::OutputChanged), holder);
+    ASSERT_EQ(pauses.size(), 1u);
+    EXPECT_EQ(pauses[0].paused, holder);
+    EXPECT_EQ(pauses[0].cause, OutputCause::OutputChanged);
+    EXPECT_TRUE(stops.empty());
+  }
+}
+
+TEST_F(AudioOwnerCorePauseTest, PauseWithoutHolderDoesNothing) {
+  EXPECT_EQ(paused.pauseHolder(OutputCause::Pairing), AudioUser::None);
+  EXPECT_EQ(paused.holder(), AudioUser::None);
+  EXPECT_TRUE(pauses.empty());
+
+  // A holder without a pause hook: nothing to call.
+  owner = &core;
+  core.claim(AudioUser::ReadAloud);
+  EXPECT_EQ(core.pauseHolder(OutputCause::Pairing), AudioUser::None);
+  EXPECT_EQ(core.holder(), AudioUser::ReadAloud);
+  EXPECT_TRUE(pauses.empty());
+  EXPECT_TRUE(stops.empty());
+}
+
+TEST_F(AudioOwnerCorePauseTest, PauseKeepsHolder) {
+  paused.claim(AudioUser::Audiobook);
+  EXPECT_EQ(paused.pauseHolder(OutputCause::HeadphonesLost), AudioUser::Audiobook);
+  EXPECT_EQ(paused.holder(), AudioUser::Audiobook);
+  // Still the holder, so a second pause reaches it again.
+  EXPECT_EQ(paused.pauseHolder(OutputCause::Pairing), AudioUser::Audiobook);
+  ASSERT_EQ(pauses.size(), 2u);
+  EXPECT_EQ(pauses[1].cause, OutputCause::Pairing);
+  EXPECT_TRUE(stops.empty());
 }
 
 }  // namespace

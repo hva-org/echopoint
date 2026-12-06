@@ -4,8 +4,10 @@
 // it plays, and a different holder is stopped first and told who took it. No feature calls another
 // feature's stop.
 //
-// Pure (no Arduino or FreeRTOS), so the host tests cover it. claim() and release() belong to the main
-// loop; holder() may be read from any task.
+// Pure (no Arduino or FreeRTOS), so the host tests cover it. claim(), release() and pauseHolder()
+// belong to the main loop; holder() may be read from any task.
+
+#include <OutputCause.h>
 
 #include <atomic>
 #include <cstdint>
@@ -19,9 +21,13 @@ class AudioOwnerCore {
   // Stops `holder`'s playback because `takenBy` claimed the speaker. Does nothing when that feature
   // has nothing open.
   using StopFn = void (*)(AudioUser takenBy);
+  // Pauses the holder's playback for `cause`. The holder keeps the speaker.
+  using PauseFn = void (*)(OutputCause cause);
 
-  constexpr AudioOwnerCore(StopFn audiobook, StopFn readAloud, StopFn readAlong)
-      : stops_{nullptr, audiobook, readAloud, readAlong} {}
+  constexpr AudioOwnerCore(StopFn audiobook, StopFn readAloud, StopFn readAlong, PauseFn pauseAudiobook = nullptr,
+                           PauseFn pauseReadAloud = nullptr, PauseFn pauseReadAlong = nullptr)
+      : stops_{nullptr, audiobook, readAloud, readAlong},
+        pauses_{nullptr, pauseAudiobook, pauseReadAloud, pauseReadAlong} {}
 
   // `user` is about to play. A different holder is stopped first. Returns the feature that was
   // stopped, or None.
@@ -40,11 +46,23 @@ class AudioOwnerCore {
     holder_.compare_exchange_strong(expected, AudioUser::None);
   }
 
+  // Calls only the current holder's pause hook and leaves it the holder. Returns the paused feature,
+  // or None when there is no holder or it has no hook.
+  AudioUser pauseHolder(const OutputCause cause) {
+    const AudioUser user = holder_.load();
+    if (user == AudioUser::None) return AudioUser::None;
+    const PauseFn pause = pauses_[static_cast<uint8_t>(user)];
+    if (!pause) return AudioUser::None;
+    pause(cause);
+    return user;
+  }
+
   AudioUser holder() const { return holder_.load(); }
 
  private:
   std::atomic<AudioUser> holder_{AudioUser::None};
   StopFn stops_[4];
+  PauseFn pauses_[4];
 };
 
 }  // namespace audiocore

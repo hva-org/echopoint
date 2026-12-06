@@ -136,3 +136,11 @@ target_link_libraries(AudioOwnerCoreTest PRIVATE
   GTest::gtest_main
 )
 gtest_discover_tests(AudioOwnerCoreTest)
+
+add_executable(OutputPolicyTest OutputPolicyTest.cpp)
+target_include_directories(OutputPolicyTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(OutputPolicyTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(OutputPolicyTest)
