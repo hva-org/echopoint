@@ -3287,6 +3287,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
         moved = requestHighlightPaint(/*waitForSpeech=*/false);
       }
     }
+    // Set by a read-aloud clean that waited for memory, or by a manual refresh: either wants this paint.
     if (!moved && forcedRefreshPending) {
       requestUpdate();
       moved = true;
