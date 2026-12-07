@@ -31,9 +31,29 @@ class GfxRenderer;
 
 namespace readaloud {
 
-class FeatureReader : public PageFollower {
+// The follower is a private base: the feeders reach it through the reference they are given, and the
+// activity only through the calls named here.
+class FeatureReader : private PageFollower {
  public:
+  using PageFollower::Action;
+  using PageFollower::Context;
+
   FeatureReader() : aloud_(*this), along_(*this, narration_) {}
+
+  using PageFollower::active;
+  using PageFollower::addHighlightRepaints;
+  using PageFollower::countHighlightRepaint;
+  using PageFollower::following;
+  using PageFollower::highlight;
+  using PageFollower::noteShown;
+  using PageFollower::oweHighlightClean;
+  using PageFollower::resumeFollowing;
+  using PageFollower::settleShade;
+  using PageFollower::shadeOwed;
+  using PageFollower::shadeTarget;
+  using PageFollower::shownUnit;
+  using PageFollower::stopFollowing;
+  using PageFollower::takeHighlightRepaints;
 
   // The last prepare() was for the book's narration, not the voice.
   bool narrated() const { return prepared_ == Feature::Narration; }
@@ -64,7 +84,7 @@ class FeatureReader : public PageFollower {
   // `spine`, not before page `minPage` of it. The view is what is on screen now.
   Error start(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const Context& view, uint16_t spine,
               uint32_t offset, int minPage);
-  // Ends the session. The service stops too.
+  // Ends the reading; the session (READ_ALOUD) stops too.
   void stop();
 
   // One loop pass: the external stop, the view check, the unit now playing, the feeder.

@@ -100,7 +100,7 @@ class PageFollower {
   // A restart on the same page keeps the count the page has taken.
   void addHighlightRepaints(const uint16_t count) { highlightRepaints_ += count; }
 
-  // --- for the feeders ---
+  // --- for FeatureReader and the feeders ---
   // A session starts with `view` on screen; its units are of `generation`.
   void startFollowing(const Context& view, uint32_t generation);
   void endFollowing();
@@ -134,7 +134,7 @@ class PageFollower {
   bool following_ = true;
   // A turn is owed: the chapter was not loaded, or the page was covered, when the sentence began.
   bool followPending_ = false;
-  bool paused_ = false;           // the service was paused at the last tick
+  bool paused_ = false;           // the session was paused at the last tick
   uint32_t layout_ = 0;           // the displayed layout's signature, set each tick
   bool relayoutPending_ = false;  // the layout changed; the follower adopts the rebuilt page
   uint32_t generation_ = 0;

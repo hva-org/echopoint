@@ -61,9 +61,9 @@ Error FeatureReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& rende
   started_ = true;  // the control center's Play keeps this feature
   lastStarted_ = feature();
   startFollowing(view, READ_ALOUD.generation());
-  // Both feeders: the voice's text tools find a narration's paragraph skips too.
+  // The voice feeder begins for either feature: its text tools find a narration's paragraph skips too.
   aloud_.begin(epub, renderer, spine, offset, minPage);
-  along_.begin(epub, spine, offset);
+  if (narrated()) along_.begin(epub, spine, offset);
   LOG_INF("TTS", "Reading starts at chapter %u offset %u, view chapter %d page %d%s", static_cast<unsigned>(spine),
           static_cast<unsigned>(offset), view.spine, view.page, narrated() ? " (narration)" : "");
   if (narrated() && !along_.narrateFrom(spine, offset)) {
@@ -171,7 +171,7 @@ FeatureReader::Action FeatureReader::tick(const Context& view) {
   if (!active()) return action;
   adoptLayout(view);
 
-  // The service ended the session: an audiobook started, the control center closed it, or something
+  // The session ended outside the reader: an audiobook started, the control center closed it, or something
   // failed. A lost output only pauses a session, so it is not why one ended.
   if (!READ_ALOUD.isActive()) {
     action.stopped = true;

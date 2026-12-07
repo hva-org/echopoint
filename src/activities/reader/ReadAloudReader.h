@@ -3,7 +3,7 @@
 // The voice's side of the reader (CROSSPOINT_TTS): which sentences are queued. A session feeds whole
 // sentences to the voice (ReadAloudService) from the chapter cache, from the displayed page on, and tells
 // the page follower (PageFollower.h) which one is spoken. Its text tools also find where a paragraph skip
-// goes, for the narration too.
+// goes, for the narration too (FeatureReader::skipParagraph): a change to them moves the narration's skips.
 //
 // Everything runs on the main loop, under the render lock the caller holds.
 

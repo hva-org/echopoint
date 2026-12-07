@@ -2867,7 +2867,7 @@ void EpubReaderActivity::renderStatusBar() const {
 
 #if CROSSPOINT_TTS
 // ---------------------------------------------------------------------------
-// Read aloud. The session and sentence logic is in FeatureReader; this is the glue to the page.
+// Read aloud. The session and sentence logic is in FeatureReader and its parts; this is the glue to the page.
 // ---------------------------------------------------------------------------
 
 readaloud::FeatureReader::Context EpubReaderActivity::readAloudView(const bool covered) const {

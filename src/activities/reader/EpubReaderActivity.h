@@ -254,7 +254,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
 #if CROSSPOINT_TTS
-  // --- Read aloud: the session state and the sentence logic are in FeatureReader. ---
+  // --- Read aloud: the session state and the sentence logic are in FeatureReader and its parts. ---
   readaloud::FeatureReader readAloud;
   // A failed start or an unexpected stop, over the page until dismissed.
   OptionPopup readAloudPopup;

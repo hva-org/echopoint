@@ -10,7 +10,8 @@ the other side:
 (5) The Read Aloud reader files never name the narration.
 (6) The page follower files name neither feature.
 
-The reader dispatcher (FeatureReader) joins both features and is not checked.
+The reader dispatcher (FeatureReader) joins both features and is not checked. It sends a narration's paragraph
+skip through the voice feeder's text tools (ReadAloudReader::skipTarget), so a change to them moves those skips.
 
 Names are matched as whole identifiers, outside comments and string or character literals.
 """

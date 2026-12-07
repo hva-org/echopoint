@@ -23,9 +23,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 READER = "src/activities/reader/EpubReaderActivity.cpp"
-FOLLOWER = "src/activities/reader/FeatureReader.cpp"
+DISPATCHER = "src/activities/reader/FeatureReader.cpp"
 PANEL = "src/activities/reader/BookAudioPanelActivity.cpp"
-FILES = (READER, FOLLOWER, PANEL)
+FILES = (READER, DISPATCHER, PANEL)
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
@@ -41,7 +41,7 @@ CHECKS = (
      "does not prepare the feature it was given"),
     (4, READER, "EpubReaderActivity::restartReadAloud", (r"\breadAloud\.prepare\s*\([^;]*,\s*readAloud\.feature\s*\(\s*\)\s*\)",),
      "does not keep the session's feature"),
-    (5, FOLLOWER, "FeatureReader::prepare", (r"\bprepared_\s*=\s*feature\s*;",),
+    (5, DISPATCHER, "FeatureReader::prepare", (r"\bprepared_\s*=\s*feature\s*;",),
      "does not take the feature it is given"),
     (6, PANEL, "BookAudioPanelActivity::buildScreen",
      (r"\.actionValue\s*=\s*static_cast<int16_t>\(\s*i\s*\)", r"\bdrawnOrder\s*\[\s*i\s*\]\s*=\s*row\s*;"),
@@ -129,7 +129,7 @@ class RevertTest(unittest.TestCase):
     def test_5_prepare_decides_by_the_book(self):
         self.assertOnly(5, r"prepared_ = feature;",
                         "prepared_ = narration_.inspect(epub).status == NarrationInfo::Status::Ready ? Feature::Narration"
-                        " : Feature::Voice;", rel=FOLLOWER)
+                        " : Feature::Voice;", rel=DISPATCHER)
 
 
 if __name__ == "__main__":
