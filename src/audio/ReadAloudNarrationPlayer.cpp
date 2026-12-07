@@ -340,34 +340,30 @@ void ReadAloudService::freeNarration() {
 Error ReadAloudService::startNarration(const NarrationConfig& requested) {
   const Error error = startNarrationSession(requested);
   // A session that did not open gives the speaker back.
-  if (error != Error::None) releaseSpeakerIfStopped();
+  if (error != Error::None) READ_ALOUD.releaseSpeakerIfStopped();
   return error;
 }
 
 Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
-  if (state_.load() != State::Idle) stop();
-  if (tasksStuck_) {
-    if (!joinTasks()) return Error::EngineInitFailed;
-    releaseEngine();
-  }
-  setError(Error::None);
-  outputCause_ = audiocore::OutputCause::None;
+  const Error closed = READ_ALOUD.closeForStart();
+  if (closed != Error::None) return closed;
   narrationShortfall_ = {};
   if (requested.tracks.empty() || requested.bookPath.empty()) return Error::NarrationUnreadable;
   // A start that cannot work leaves the audiobook playing.
-  const Error refused = checkOutput();
+  const Error refused = READ_ALOUD.checkOutput();
   if (refused != Error::None) return refused;
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   mode_ = Mode::Narration;
-  const Error output = holdOutput();
+  READ_ALOUD.open(*this);
+  const Error output = READ_ALOUD.holdOutput();
   if (output != Error::None) {
-    releaseEngine();
+    READ_ALOUD.releaseEngine();
     return output;
   }
   if (!allocateNarration()) {
-    releaseEngine();
+    READ_ALOUD.releaseEngine();
     return Error::NarrationNoMemory;
   }
   narr_->config = requested;
@@ -380,11 +376,10 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
   narrWantAfter_ = -1;
   if (!startNarrationTasks()) {
     // Tasks that started see quit_ and exit.
-    if (joinTasks()) releaseEngine();
+    if (READ_ALOUD.joinTasks()) READ_ALOUD.releaseEngine();
     return Error::EngineInitFailed;
   }
-  state_ = State::Active;
-  revision_++;
+  READ_ALOUD.enter(State::Active);
   const auto psram = HalMemory::getPsramHeap();
   const auto internal = HalMemory::getInternalHeap();
   LOG_INF("TTS", "Narration start: %u tracks, speed %.2f, battery %u%%; PSRAM free %u; internal free %u largest %u",
@@ -458,7 +453,7 @@ void ReadAloudService::logNarrationEnd() {
   LOG_INF("TTS",
           "Narration stop: %lu s, %u clips, %u seeks, underruns %u, stack free min dec %u rd %u out %u B, "
           "battery %u%% (start %u%%)",
-          (millis() - sessionStartedMs_) / 1000, static_cast<unsigned>(totalUtterances_.load()),
+          (millis() - READ_ALOUD.sessionStartedMs()) / 1000, static_cast<unsigned>(totalUtterances_.load()),
           static_cast<unsigned>(narr_ ? narr_->seeks.load() : 0), static_cast<unsigned>(out_.underruns.load()),
           static_cast<unsigned>(synthStackFree_.load()),
           static_cast<unsigned>(narr_ ? narr_->readerStackFree.load() : 0),
@@ -705,7 +700,8 @@ void ReadAloudService::narrationDecoderLoop() {
                       noMemory ? "memory" : "format", header.track, static_cast<unsigned>(internal.freeBytes),
                       static_cast<unsigned>(internal.largestBlockBytes), static_cast<unsigned>(psram.freeBytes),
                       static_cast<unsigned>(psram.largestBlockBytes));
-              setError(noMemory ? Error::NarrationNoMemory : Error::NarrationAudioUnsupported);  // tick() stops it
+              READ_ALOUD.setError(noMemory ? Error::NarrationNoMemory
+                                           : Error::NarrationAudioUnsupported);  // tick() stops it
               runOver(header.generation);
               break;
             }
@@ -737,7 +733,7 @@ void ReadAloudService::narrationDecoderLoop() {
           if (pipeline.sourceRate() != format.sampleRate) {
             if (!pipeline.configure(format.sampleRate, speed)) {
               LOG_ERR("TTS", "OOM: narration speed pipeline at %u Hz", static_cast<unsigned>(format.sampleRate));
-              setError(Error::NarrationNoMemory);
+              READ_ALOUD.setError(Error::NarrationNoMemory);
               runOver(header.generation);
               break;
             }
@@ -769,7 +765,7 @@ void ReadAloudService::narrationDecoderLoop() {
 
         case RingMessage::Failed:
           if (open) close(true);
-          setError(static_cast<Error>(header.error));  // tick() stops the session
+          READ_ALOUD.setError(static_cast<Error>(header.error));  // tick() stops the session
           runOver(header.generation);
           break;
       }

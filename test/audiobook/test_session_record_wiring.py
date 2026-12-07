@@ -27,7 +27,8 @@ or precede, and fails when the call moves to the wrong side or disappears.
     AudioUser::ReadAloud and not ReadAlong, and ReadAloudService::startNarrationSession() claims
     AudioUser::ReadAlong and not ReadAloud (the pairs are in START_CHECKS).
 (14) Each of those starts stops an open session before its first AUDIO_OWNER.claim(), so the two features never
-    hold the speaker together (the stop pattern is STOP_OPEN_SESSION).
+    hold the speaker together: it calls READ_ALOUD.closeForStart() (STOP_OPEN_SESSION) before the claim, and
+    ReadAloudSession::closeForStart() calls stop() (CLOSE_STOPS).
 
 A function is read from its column-0 definition line to the next column-0 closing brace (or to the end of a
 one-line body), so the files must stay clang-formatted. Comments are ignored; string literals are ignored
@@ -46,7 +47,8 @@ RECORD = "src/audio/AudioSessionRecord.cpp"
 AUDIOBOOK = "src/audio/AudiobookService.cpp"
 READ_ALOUD = "src/audio/ReadAloudService.cpp"
 NARRATION = "src/audio/ReadAloudNarrationPlayer.cpp"
-FILES = (MAIN, OWNER, RECORD, AUDIOBOOK, READ_ALOUD, NARRATION)
+SESSION = "src/audio/ReadAloudSession.cpp"
+FILES = (MAIN, OWNER, RECORD, AUDIOBOOK, READ_ALOUD, NARRATION, SESSION)
 
 # Comments and string or character literals.
 _NOISE = re.compile(
@@ -493,7 +495,9 @@ START_CHECKS = (
     (NARRATION, "ReadAloudService::startNarrationSession", "ReadAlong", "ReadAloud"),
 )
 # The call in a start that stops the session that is open.
-STOP_OPEN_SESSION = r"\bstop\s*\(\s*\)"
+STOP_OPEN_SESSION = r"\bREAD_ALOUD\.closeForStart\s*\(\s*\)"
+# (file, function, the stop it must call): what STOP_OPEN_SESSION calls.
+CLOSE_STOPS = (SESSION, "ReadAloudSession::closeForStart", r"\bstop\s*\(\s*\)")
 
 
 def _claim(user):
@@ -528,6 +532,11 @@ def check_14(files):
             continue  # check 13 reports it
         if not any(pos < claims[0] for pos in src.find(STOP_OPEN_SESSION, span)):
             problems.append(f"(14) {src.where(claims[0])}: {function}() does not stop an open session before it claims")
+    rel, function, stop = CLOSE_STOPS
+    src = files[rel]
+    span = src.body(function, 14, problems)
+    if span is not None and not src.find(stop, span):
+        problems.append(f"(14) {rel}: {function}() does not stop the open session")
     return problems
 
 
@@ -770,7 +779,8 @@ void AudiobookService::close() { saveProgress(); }
 """,
     READ_ALOUD: """\
 Error ReadAloudService::startTts(const Config& requested) {
-  if (state_.load() != State::Idle) stop();
+  const Error closed = READ_ALOUD.closeForStart();
+  if (closed != Error::None) return closed;
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
   return Error::None;
@@ -783,12 +793,24 @@ void ReadAloudService::finishLoading() {
 """,
     NARRATION: """\
 Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
-  if (state_.load() != State::Idle) stop();
+  const Error closed = READ_ALOUD.closeForStart();
+  if (closed != Error::None) return closed;
   LOG_INF("TTS", "Narration start");
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   audiobook::sampleSessionNow();
   return Error::None;
+}
+""",
+    SESSION: """\
+Error ReadAloudSession::closeForStart() {
+  if (state_.load() != State::Idle) stop();
+  setError(Error::None);
+  return Error::None;
+}
+
+void ReadAloudSession::stop() {
+  outputCause_ = audiocore::OutputCause::None;
 }
 """,
 }
@@ -1168,18 +1190,26 @@ class PlantedTreeTest(unittest.TestCase):
         )
 
     def test_14_each_start_stops_the_open_session_before_it_claims(self):
-        stop = "  if (state_.load() != State::Idle) stop();\n"
+        close = "  const Error closed = READ_ALOUD.closeForStart();\n  if (closed != Error::None) return closed;\n"
         why = "  // The audiobook stops first: the two never play together.\n"
         voice = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);\n"
         narration = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);\n"
         log = '  LOG_INF("TTS", "Narration start");\n'
+        stop = "  if (state_.load() != State::Idle) stop();\n"
         self.assertEachOnly(
             14,
             {
-                "voice start without the stop": (READ_ALOUD, stop, ""),
-                "narration start without the stop": (NARRATION, stop, ""),
-                "voice stop after the claim": (READ_ALOUD, stop + why + voice, why + voice + stop),
-                "narration stop after the claim": (NARRATION, stop + log + why + narration, log + why + narration + stop),
+                "voice start without the close": (READ_ALOUD, close, ""),
+                "narration start without the close": (NARRATION, close, ""),
+                "voice close after the claim": (READ_ALOUD, close + why + voice, why + voice + close),
+                "narration close after the claim": (
+                    NARRATION,
+                    close + log + why + narration,
+                    log + why + narration + close,
+                ),
+                "the close does not stop": (SESSION, stop, ""),
+                "the close pauses instead": (SESSION, stop, "  if (state_.load() != State::Idle) pause();\n"),
+                "the close is missing": (SESSION, "ReadAloudSession::closeForStart(", "ReadAloudSession::closeAll("),
             },
         )
 

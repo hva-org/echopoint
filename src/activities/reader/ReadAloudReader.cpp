@@ -113,7 +113,7 @@ Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sample
       return status == NarrationInfo::Status::AudioUnsupported ? Error::NarrationAudioUnsupported
                                                                : Error::NarrationUnreadable;
     }
-    READ_ALOUD.prepareNarration();
+    READ_ALONG.prepareNarration();
     return Error::None;
   }
   const Voice language = settings.voiceChoice == VoiceChoice::Auto ? chooseLanguage(epub, sampleWords) : Voice::Unknown;
@@ -121,7 +121,7 @@ Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sample
   config_.voice = voice_;
   config_.method = settings.method;
   config_.cores = settings.cores;
-  const Error error = READ_ALOUD.prepare(config_);
+  const Error error = READ_ALOUD_VOICE.prepare(config_);
   if (error != Error::None) LOG_ERR("TTS", "Read aloud is not ready: error %u", static_cast<unsigned>(error));
   return error;
 }
@@ -131,7 +131,7 @@ Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
   ImportPopup popup{&renderer};
   showImportProgress(0, &popup);
-  const Error error = READ_ALOUD.importLexicon(showImportProgress, &popup);
+  const Error error = READ_ALOUD_VOICE.importLexicon(showImportProgress, &popup);
   if (error != Error::None) LOG_ERR("TTS", "The word list was not imported: error %u", static_cast<unsigned>(error));
   // Not a session: start() claims the speaker again. A stuck task from the last session keeps it.
   if (!READ_ALOUD.tasksStuck()) AUDIO_OWNER.release(audiocore::AudioUser::ReadAloud);
@@ -153,9 +153,9 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
     narration.bookPath = epub->getPath();
     narration.tracks = narration_.tracks();
     narration.speedIndex = config_.speedIndex;
-    error = READ_ALOUD.startNarration(narration);
+    error = READ_ALONG.startNarration(narration);
   } else {
-    error = READ_ALOUD.start(config_);
+    error = READ_ALOUD_VOICE.start(config_);
   }
   if (error != Error::None) {
     LOG_ERR("TTS", "Read aloud did not start: error %u", static_cast<unsigned>(error));
@@ -241,7 +241,7 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
       return tr(STR_TTS_ERR_MEMORY);
     case Error::NarrationNoMemory: {
       // A refused start says by how much; a failure while playing has no such figure.
-      const audiocore::Shortfall shortfall = READ_ALOUD.narrationShortfall();
+      const audiocore::Shortfall shortfall = READ_ALONG.narrationShortfall();
       if (shortfall.which == audiocore::MemoryShort::None) return tr(STR_TTS_ERR_NARRATION_MEMORY);
       snprintf(text, sizeof(text),
                shortfall.largestBlock() ? tr(STR_TTS_ERR_NARRATION_BLOCK_KB) : tr(STR_TTS_ERR_NARRATION_MEMORY_KB),
@@ -585,7 +585,7 @@ bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
 
 bool ReadAloudReader::jumpTo(const uint16_t spine, const uint32_t offset, const int minPage) {
   if (narrated_) return narrateFrom(spine, offset);
-  generation_ = READ_ALOUD.flush();
+  generation_ = READ_ALOUD_VOICE.flush();
   movedTo_ = audiocore::NO_UNIT;  // until the first sentence of the new generation
   cursorSpine_ = spine;
   cursorOffset_ = offset;
@@ -607,7 +607,7 @@ bool ReadAloudReader::enqueueSentence(const Utterance& sentence, const int page)
   SpeechItem item;
   item.id = sentence.id;
   item.text = sentence.text.c_str();
-  if (!READ_ALOUD.enqueue(item)) return false;
+  if (!READ_ALOUD_VOICE.enqueue(item)) return false;
   Meta meta;
   meta.id = sentence.id;
   meta.spine = sentence.spine;
@@ -622,7 +622,7 @@ bool ReadAloudReader::enqueueSilence(const uint32_t offset, const int page) {
   SpeechItem item;
   item.id = nextId_;
   item.silenceMs = SILENT_PAGE_MS;
-  if (!READ_ALOUD.enqueue(item)) return false;
+  if (!READ_ALOUD_VOICE.enqueue(item)) return false;
   Meta meta;
   meta.id = nextId_++;
   meta.spine = cursorSpine_;
@@ -834,7 +834,7 @@ bool ReadAloudReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
     if (!heldSpine(s)) held_.insert(held_.begin(), clips);
     answeredAfter_ = -1;
     nextSearch_ = -1;
-    generation_ = READ_ALOUD.narrate(clips, clip);
+    generation_ = READ_ALONG.narrate(clips, clip);
     movedTo_ = audiocore::NO_UNIT;  // until the first clip of the new generation
     jumpMeta_ = clipMeta(*clips, clip);
     cursorSpine_ = jumpMeta_.spine;
@@ -883,7 +883,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
 
   // The service asks for the chapter after the one it started: built now, minutes ahead. One
   // chapter is parsed per tick, so chapters that fail to load do not hold up the main loop.
-  const int32_t after = READ_ALOUD.narrationWantsNextAfter();
+  const int32_t after = READ_ALONG.narrationWantsNextAfter();
   if (after >= 0 && after != answeredAfter_) {
     if (nextSearch_ <= after) nextSearch_ = after + 1;
     const int s = narration_.narratedFrom(nextSearch_);
@@ -893,7 +893,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
       answeredAfter_ = after;
       nextSearch_ = -1;
       if (next && !heldSpine(next->spine)) held_.push_back(next);
-      READ_ALOUD.queueNextSpine(generation_, after, next);
+      READ_ALONG.queueNextSpine(generation_, after, next);
     } else {
       nextSearch_ = s + 1;  // that chapter is skipped
     }

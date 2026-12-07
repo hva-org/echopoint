@@ -1833,7 +1833,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     return;
   }
 #if CROSSPOINT_TTS
-  readAloudStepShown = readaloud::ReadAloudService::Step::None;  // this paint covers it
+  readAloudStepShown = readaloud::Step::None;  // this paint covers it
   if (readAloudPopup.isActive()) {
     renderer.clearScreen();
     readAloudPopup.processRender(renderer, mappedInput);
@@ -3174,7 +3174,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     highlightOnlyPending = false;
     highlightPaintDeferred = false;
   }
-  using Request = readaloud::ReadAloudService::ReaderRequest;
+  using Request = readaloud::ReadAloudSession::ReaderRequest;
   if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
     readAloudHeldSinceMs = 0;  // a hold ends with its session
     readAloudHeldLogged = false;
@@ -3313,8 +3313,7 @@ audiocore::ShadeView EpubReaderActivity::readAloudShadeView(const bool covered) 
   view.covered = covered;
   view.following = readAloud.following();
   view.paused = READ_ALOUD.isPaused();
-  view.starting =
-      readAloudStartPhase != StartPhase::None || READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
+  view.starting = readAloudStartPhase != StartPhase::None || READ_ALOUD.step() != readaloud::Step::None;
   return view;
 }
 
@@ -3358,7 +3357,7 @@ void EpubReaderActivity::logReadAloudWatch() {
 // Loop task, under the render lock. The step popup allocates nothing; the failure message copies a
 // short text.
 void EpubReaderActivity::showReadAloudStatus(const bool covered) {
-  using Step = readaloud::ReadAloudService::Step;
+  using Step = readaloud::Step;
   const bool outputFailed =
       READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::OutputFailed;
   const audiocore::OutputCause cause = READ_ALOUD.outputCause();

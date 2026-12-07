@@ -274,8 +274,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool overlaySpeechMoved = false;
   // The step of a start or resume drawn over the page (under the render lock; a paint clears it,
   // so the next tick draws it again), the step seen last and since when.
-  readaloud::ReadAloudService::Step readAloudStepShown = readaloud::ReadAloudService::Step::None;
-  readaloud::ReadAloudService::Step readAloudStepSeen = readaloud::ReadAloudService::Step::None;
+  readaloud::Step readAloudStepShown = readaloud::Step::None;
+  readaloud::Step readAloudStepSeen = readaloud::Step::None;
   unsigned long readAloudStepSinceMs = 0;
   // The shown step's text, as an FNV-1a hash and a pixel width, and the output revision it was read
   // at: its countdown is drawn again when the output moves on, and a narrower text first repaints the page.

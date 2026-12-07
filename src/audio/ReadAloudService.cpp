@@ -8,7 +8,6 @@
 #include <HalMemory.h>
 #include <HalPowerManager.h>
 #include <HalStorage.h>
-#include <I18n.h>
 #include <Logging.h>
 #include <Memory.h>
 #include <PcmPipeline.h>
@@ -97,7 +96,6 @@ constexpr size_t SLOT_COUNT = 8;
 constexpr size_t SLOT_BYTES = 1700;
 // Utterance text is cut at this many bytes, on a code point boundary.
 constexpr size_t SLOT_TEXT_BYTES = SLOT_BYTES - 16;
-constexpr size_t PREBUFFER_SAMPLES = HalAudio::SAMPLE_RATE;  // 1 s
 // Size of the arena vtts_stream_arena_bytes() asks for, per model size, reserved before the model
 // is read; the exact value is known only once the model is parsed.
 constexpr size_t ARENA_RESERVE_S = 1300 * 1024;
@@ -116,11 +114,6 @@ constexpr bool USE_OUT_STAGE = false;
 constexpr uint32_t SYNTH_STACK = 20 * 1024;  // in PSRAM: it must not write flash or NVS
 constexpr uint8_t MAX_SILENT_FAILURES = 3;
 constexpr UBaseType_t SYNTH_PRIORITY = 5;
-constexpr uint32_t DRAIN_STOP_MS = 2000;
-// A start's sound waits for the page to show its first highlight; false starts it as soon as it is ready. The
-// reader's highlight watch ends a wait that lasts: it counts a held start as owed (EpubReaderActivity).
-constexpr bool SOUND_AFTER_FIRST_SHADE = true;
-constexpr uint32_t STOP_WAIT_MS = 3000;
 constexpr size_t LOAD_CHUNK_BYTES = 64 * 1024;
 constexpr size_t LOAD_IO_BYTES = 8 * 1024;
 
@@ -227,6 +220,12 @@ ReadAloudService& ReadAloudService::instance() {
   return service;
 }
 
+ReadAloudService::ReadAloudService()
+    : out_(READ_ALOUD.out_),
+      quit_(READ_ALOUD.quit_),
+      revision_(READ_ALOUD.revision_),
+      outputUp_(READ_ALOUD.outputUp_) {}
+
 void ReadAloudService::logBoot() {
   LOG_INF("TTS", "Read-aloud build: kernels %s, parallel runner %s", vtts_port_name(), vtts_par_name());
 }
@@ -267,7 +266,7 @@ Error ReadAloudService::prepare(const Config& config) {
 }
 
 Error ReadAloudService::importLexicon(const ImportProgress progress, void* user) {
-  if (halAudio.isStreaming() || halDataPartition.isMapped() || state_.load() != State::Idle) {
+  if (halAudio.isStreaming() || halDataPartition.isMapped() || READ_ALOUD.state() != State::Idle) {
     LOG_ERR("TTS", "Word list import refused: audio or a session is open");
     return Error::LexiconImportFailed;
   }
@@ -349,11 +348,6 @@ Error ReadAloudService::importLexicon(const ImportProgress progress, void* user)
 // ---------------------------------------------------------------------------
 // Session: start, load, stop
 
-void ReadAloudService::setError(const Error error) {
-  lastError_ = static_cast<uint8_t>(error);
-  revision_++;
-}
-
 bool ReadAloudService::allocateSession() {
   static_assert(sizeof(Slot) == SLOT_BYTES, "slot layout");
   const bool large = modelBytes_ > MODEL_M_THRESHOLD;
@@ -431,63 +425,37 @@ void ReadAloudService::freeSession() {
   if (modelFile_) modelFile_.close();
   if (loadBuffer_) heap_caps_free(loadBuffer_);
   loadBuffer_ = nullptr;
-  OUTPUT_LINK.releaseChannel(user());  // also after a failed start; the session's tasks have stopped
-}
-
-audiocore::AudioUser ReadAloudService::user() const { return userOf(feature()); }
-
-Error ReadAloudService::checkOutput() {
-  const audiocore::OutputCause cause = OUTPUT_LINK.open() ? OUTPUT_LINK.refusalAtOnce() : audiocore::OutputCause::NoBus;
-  if (cause == audiocore::OutputCause::None) return Error::None;
-  LOG_ERR("TTS", "Start refused: output cause %u", static_cast<unsigned>(cause));
-  noteRefusedStart(cause);
-  return Error::OutputFailed;
-}
-
-Error ReadAloudService::holdOutput() {
-  // Before the session's own buffers: the channel's DMA buffers need internal RAM that those take.
-  const audiocore::OutputCause cause = OUTPUT_LINK.holdChannel(user());
-  if (cause != audiocore::OutputCause::None) {
-    LOG_ERR("TTS", "Audio channel not held: output cause %u", static_cast<unsigned>(cause));
-    noteRefusedStart(cause);  // still Idle: the card says why
-    return Error::OutputFailed;
-  }
-  nextKind_ = audiocore::RequestKind::Start;
-  return Error::None;
+  OUTPUT_LINK.releaseChannel(userOf(feature()));  // also after a failed start; the session's tasks have stopped
 }
 
 Error ReadAloudService::start(const Config& requested) {
   const Error error = startTts(requested);
   // A session that did not open gives the speaker back.
-  if (error != Error::None) releaseSpeakerIfStopped();
+  if (error != Error::None) READ_ALOUD.releaseSpeakerIfStopped();
   return error;
 }
 
 Error ReadAloudService::startTts(const Config& requested) {
-  if (state_.load() != State::Idle) stop();
-  if (tasksStuck_) {
-    if (!joinTasks()) return Error::EngineInitFailed;
-    releaseEngine();
-  }
+  const Error closed = READ_ALOUD.closeForStart();
+  if (closed != Error::None) return closed;
   Config config = requested;
   if (static_cast<uint8_t>(config.voice) >= VOICE_COUNT) config.voice = VoiceId::EnS;
   if (static_cast<uint8_t>(config.method) >= METHOD_COUNT) config.method = Method::Sonic;
   if (config.speedIndex >= audiobook::PLAYBACK_SPEED_COUNT) config.speedIndex = audiobook::DEFAULT_SPEED_INDEX;
   if (config.cores != 1) config.cores = 2;
 
-  setError(Error::None);
-  outputCause_ = audiocore::OutputCause::None;
   silentFailures_ = 0;  // no synth task runs yet
   Error error = prepare(config);
   if (error != Error::None) return error;
   if (needsImport_) return Error::LexiconImportFailed;
   // A start that cannot work leaves the audiobook playing.
-  error = checkOutput();
+  error = READ_ALOUD.checkOutput();
   if (error != Error::None) return error;
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
   mode_ = Mode::Tts;
+  READ_ALOUD.open(*this);
 
   const VoiceInfo& voice = VOICES[static_cast<uint8_t>(config.voice)];
   if (!Storage.openFileForRead("TTS", voice.file, modelFile_)) return Error::VoiceFileMissing;
@@ -500,7 +468,7 @@ Error ReadAloudService::startTts(const Config& requested) {
   config_ = config;
   batteryAtStart_ = static_cast<uint8_t>(powerManager.getBatteryPercentage());
 
-  const Error output = holdOutput();
+  const Error output = READ_ALOUD.holdOutput();
   if (output != Error::None) {
     freeSession();
     return output;
@@ -527,9 +495,8 @@ Error ReadAloudService::startTts(const Config& requested) {
   speedPlan(config.method, effectiveSpeed(label), voice.calibration, lengthScale_, pipelineSpeed_);
   gain_ = gainFromDb(voice.gainDb);
   resetSessionCounters();
-  loadStartedMs_ = sessionStartedMs_;
-  state_ = State::Loading;
-  revision_++;
+  loadStartedMs_ = READ_ALOUD.sessionStartedMs();
+  READ_ALOUD.enter(State::Loading);
   LOG_INF("TTS",
           "Start: voice %u (%s) method %u speed %.2f (%.3f) cores %u, length scale %.3f, pipeline speed %.3f, "
           "battery %u%%",
@@ -542,9 +509,6 @@ Error ReadAloudService::startTts(const Config& requested) {
 // Before the tasks of a new session start.
 void ReadAloudService::resetSessionCounters() {
   loadChunkMaxMs_ = 0;
-  quit_ = false;
-  userPaused_ = false;
-  out_.reset();
   synthWorking_ = false;
   selfTest_ = false;
   loggedUnderruns_ = 0;
@@ -555,13 +519,7 @@ void ReadAloudService::resetSessionCounters() {
   slotRead_ = slotWrite_ = 0;
   slotQueued_ = 0;
   slotTaken_ = -1;
-  waiting_ = false;
-  outputUp_ = false;
-  awaitingAudio_ = true;
-  holdForShade_ = SOUND_AFTER_FIRST_SHADE;
-  heldForShade_ = false;
-  drainedSinceMs_ = 0;
-  sessionStartedMs_ = millis();
+  READ_ALOUD.resetSession();
 }
 
 void ReadAloudService::loadStep() {
@@ -587,13 +545,13 @@ void ReadAloudService::loadStep() {
 }
 
 uint8_t ReadAloudService::loadPercent() const {
-  if (state_.load() != State::Loading || modelBytes_ == 0) return state_.load() == State::Active ? 100 : 0;
+  if (READ_ALOUD.state() != State::Loading || modelBytes_ == 0) return READ_ALOUD.state() == State::Active ? 100 : 0;
   return static_cast<uint8_t>(modelLoaded_ * 100 / modelBytes_);
 }
 
 void ReadAloudService::fail(const Error error) {
-  setError(error);
-  stop();
+  READ_ALOUD.setError(error);
+  READ_ALOUD.stop();
 }
 
 void ReadAloudService::finishLoading() {
@@ -660,8 +618,7 @@ void ReadAloudService::finishLoading() {
     fail(Error::EngineInitFailed);
     return;
   }
-  state_ = State::Active;
-  revision_++;
+  READ_ALOUD.enter(State::Active);
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
   LOG_INF("TTS",
@@ -692,57 +649,7 @@ bool ReadAloudService::startTasks() {
   return true;
 }
 
-bool ReadAloudService::joinTasks() {
-  // No notify: the synth task may have deleted itself already, and it wakes every WAIT_TICKS.
-  quit_ = true;
-  const unsigned long start = millis();
-  const auto alive = [this] { return synthAlive_.load() || out_.taskAlive() || narrReaderAlive_.load(); };
-  while (alive() && millis() - start < STOP_WAIT_MS) vTaskDelay(pdMS_TO_TICKS(10));
-  if (alive()) {
-    LOG_ERR("TTS", "A task did not stop; keeping its buffers");
-    tasksStuck_ = true;
-    return false;
-  }
-  tasksStuck_ = false;
-  synthTask_ = nullptr;
-  out_.forgetTask();
-  narrReaderTask_ = nullptr;
-  return true;
-}
-
-void ReadAloudService::stop() {
-  // A stopped session keeps no pause reason: a paused one ends with no error.
-  outputCause_ = audiocore::OutputCause::None;
-  if (isPauseReason(lastError())) lastError_ = static_cast<uint8_t>(Error::None);
-  if (state_.load() == State::Idle && !tasksStuck_) {
-    releaseSpeakerIfStopped();
-    return;
-  }
-  const bool wasActive = state_.load() == State::Active;
-  quit_ = true;
-  userPaused_ = true;  // nothing else starts while stopping
-  holdForShade_ = false;
-  heldForShade_ = false;
-  OUTPUT_LINK.cancel(user());
-  waiting_ = false;
-  out_.stopStream(user());
-  const bool joined = joinTasks();
-  state_ = State::Idle;
-  revision_++;
-  if (!joined) return;  // a stuck task still uses the buffers; start() or the next claim retries the join
-  if (wasActive) logSessionEnd();
-  releaseEngine();
-  releaseSpeakerIfStopped();
-}
-
-void ReadAloudService::releaseSpeakerIfStopped() {
-  // A task that would not stop still holds the session's buffers and audio channel.
-  if (state_.load() != State::Idle || tasksStuck_) return;
-  AUDIO_OWNER.release(audiocore::AudioUser::ReadAloud);
-  AUDIO_OWNER.release(audiocore::AudioUser::ReadAlong);
-}
-
-void ReadAloudService::releaseEngine() {
+void ReadAloudService::release() {
   if (mode_ == Mode::Narration) {
     freeNarration();
   } else {
@@ -753,11 +660,10 @@ void ReadAloudService::releaseEngine() {
     vtts_runtime_bind(nullptr, 0);
   }
   freeSession();
-  out_.playing = UINT64_MAX;
   mode_ = Mode::Tts;
 }
 
-void ReadAloudService::logSessionEnd() {
+void ReadAloudService::logEnd() {
   if (mode_ == Mode::Narration) {
     logNarrationEnd();
     return;
@@ -765,162 +671,33 @@ void ReadAloudService::logSessionEnd() {
   LOG_INF("TTS",
           "Stop: %lu s, %u utterances, engine %u ms, synth %u ms, underruns %u, stack free min synth %u out %u B, "
           "battery %u%% (start %u%%)",
-          (millis() - sessionStartedMs_) / 1000, static_cast<unsigned>(totalUtterances_.load()),
+          (millis() - READ_ALOUD.sessionStartedMs()) / 1000, static_cast<unsigned>(totalUtterances_.load()),
           static_cast<unsigned>(totalEngineMs_.load()), static_cast<unsigned>(totalSynthMs_.load()),
           static_cast<unsigned>(out_.underruns.load()), static_cast<unsigned>(synthStackFree_.load()),
           static_cast<unsigned>(out_.stackFree.load()), static_cast<unsigned>(powerManager.getBatteryPercentage()),
           static_cast<unsigned>(batteryAtStart_));
 }
 
-// ---------------------------------------------------------------------------
-// Transport
-
-void ReadAloudService::pause() {
-  if (state_.load() == State::Idle) return;
-  userPaused_ = true;
-  OUTPUT_LINK.cancel(user());  // a request would go on behind other screens
-  waiting_ = false;
-  out_.stopStream(user());
-  revision_++;
+void ReadAloudService::forgetTasks() {
+  synthTask_ = nullptr;
+  narrReaderTask_ = nullptr;
 }
 
-void ReadAloudService::resume() {
-  if (state_.load() == State::Idle) return;
-  userPaused_ = false;
-  holdForShade_ = false;  // only a start waits for the highlight
-  heldForShade_ = false;
-  if (isPauseReason(lastError())) lastError_ = static_cast<uint8_t>(Error::None);
-  outputCause_ = audiocore::OutputCause::None;
-  // A press may connect and re-link; before the output first came up, the speaker is set up again.
-  nextKind_ = outputUp_.load() ? audiocore::RequestKind::Play : audiocore::RequestKind::Start;
-  awaitingAudio_ = true;
-  revision_++;
+void ReadAloudService::onOutputUp() {
+  if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
 }
 
-void ReadAloudService::pauseFor(const audiocore::OutputCause cause) {
-  if (state_.load() == State::Idle) return;
-  if (userPaused_.load()) {
-    // Already paused for an output reason: the newer one replaces it. A user's own pause stays as it is.
-    if (outputCause_.load() != audiocore::OutputCause::None) {
-      outputCause_ = cause;
-      revision_++;
-    }
-    return;
-  }
-  // A session in a drain gap is still paused.
-  LOG_INF("TTS", "Paused for output cause %u", static_cast<unsigned>(cause));
-  pause();
-  outputCause_ = cause;
-  setError(Error::OutputFailed);
-}
-
-void ReadAloudService::pauseForMemory(const size_t internalFree, const size_t internalLargest) {
-  if (state_.load() == State::Idle || userPaused_.load()) return;
-  LOG_INF("TTS", "Paused for low memory: internal free %u largest %u", static_cast<unsigned>(internalFree),
-          static_cast<unsigned>(internalLargest));
-  pause();
-  lowMemory_ = {static_cast<uint16_t>(internalFree / 1024), static_cast<uint16_t>(internalLargest / 1024)};
-  setError(Error::LowMemory);
-}
-
-void ReadAloudService::releaseFirstSound() {
-  if (!holdForShade_) return;
-  holdForShade_ = false;
-  if (heldForShade_) {
-    LOG_INF("TTS", "Sound released after %lu ms waiting for the first highlight",
-            static_cast<unsigned long>(millis() - shadeHeldSinceMs_));
-  }
-  heldForShade_ = false;
-}
-
-void ReadAloudService::pauseForShading() {
-  if (state_.load() == State::Idle || userPaused_.load()) return;
-  LOG_INF("TTS", "Paused: the highlight stopped following the speech");
-  pause();
-  setError(Error::ShadingStalled);
-}
-
-void ReadAloudService::noteRefusedStart(const audiocore::OutputCause cause) {
-  if (state_.load() != State::Idle) return;
-  outputCause_ = cause;
-  setError(Error::OutputFailed);
-}
-
-void ReadAloudService::toggle() {
-  if (userPaused_.load()) {
-    resume();
-  } else {
-    pause();
-  }
-}
-
-ReadAloudService::Step ReadAloudService::step() const {
-  if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_) return Step::None;
-  if (!outputUp_.load() || waiting_) return Step::Output;
-  // Held for the first highlight, the sound waits only for the page: the step popup goes, and the page paint that
-  // removes it draws the highlight. The reader's watch counts this wait because no step is shown.
-  if (heldForShade_) return Step::None;
+Step ReadAloudService::waitStep() const {
   if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
   // The model loads once; later the voice waits only for its next sentence.
-  return state_.load() == State::Loading ? Step::Voice : Step::None;
-}
-
-size_t ReadAloudService::stepText(const Step step, char* out, const size_t cap) {
-  if (!out || cap == 0) return 0;
-  out[0] = '\0';
-  const char* text = "";
-  switch (step) {
-    case Step::None:
-      break;
-    case Step::Output:
-      return OUTPUT_LINK.progressText(out, cap);
-    case Step::Voice:
-      text = tr(STR_TTS_LOADING);
-      break;
-    case Step::Narration:
-      text = tr(STR_TTS_STEP_NARRATION);
-      break;
-  }
-  const int written = snprintf(out, cap, "%s", text);
-  if (written <= 0) return 0;
-  return std::min(static_cast<size_t>(written), cap - 1);
-}
-
-void ReadAloudService::setReaderOpen(const bool open) {
-  readerOpen_ = open;
-  request_ = ReaderRequest::None;
-}
-
-bool ReadAloudService::isAffectedBy(const std::string& path) const {
-  // No book recorded: any change may be to it.
-  return isActive() && (bookPath_.empty() || audiobook::affectsPath(path, bookPath_));
-}
-
-Playing ReadAloudService::playing() const {
-  const uint64_t packed = out_.playing.load();
-  if (packed == UINT64_MAX) return {};
-  return {static_cast<uint32_t>(packed >> 32), static_cast<uint32_t>(packed & 0xFFFFFFFFu), true};
-}
-
-bool ReadAloudService::isSynthesizingOrPlaying() const {
-  const State s = state_.load();
-  if (s == State::Idle) return false;
-  // Paused before the output came up: nothing runs until the user resumes.
-  if (isPaused() && !outputUp_.load()) return false;
-  if (s == State::Loading) return true;
-  return out_.streamOn.load() || (synthWorking_.load() && !out_.producerBlocked.load()) || (waiting_ && !isPaused());
-}
-
-bool ReadAloudService::speechBufferBelow(const uint32_t ms) const {
-  const bool moreComing = synthWorking_.load() || slotQueued_.load() > 0;
-  return moreComing && out_.bufferedSamples.load() < static_cast<int32_t>(ms * (HalAudio::SAMPLE_RATE / 1000));
+  return READ_ALOUD.state() == State::Loading ? Step::Voice : Step::None;
 }
 
 // ---------------------------------------------------------------------------
 // Queue
 
 bool ReadAloudService::enqueue(const SpeechItem& utterance) {
-  if (state_.load() == State::Idle || !slotMutex_ || mode_ == Mode::Narration) return false;
+  if (READ_ALOUD.state() == State::Idle || !slotMutex_ || mode_ == Mode::Narration) return false;
   const char* text = utterance.text ? utterance.text : "";
   bool queued = false;
   const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
@@ -992,155 +769,6 @@ void ReadAloudService::releaseSlot() {
   slotTaken_ = -1;
   synthWorking_ = false;
   xSemaphoreGive(mutex);
-}
-
-// ---------------------------------------------------------------------------
-// Output state machine (main loop)
-
-void ReadAloudService::tick() {
-  const State s = state_.load();
-  if (s == State::Idle) {
-    // A task that did not stop in time has gone since: free what it was using. No blocking join
-    // here, so a task that never exits cannot stall every loop.
-    if (tasksStuck_ && !synthAlive_.load() && !out_.taskAlive() && !narrReaderAlive_.load()) {
-      tasksStuck_ = false;
-      synthTask_ = nullptr;
-      out_.forgetTask();
-      narrReaderTask_ = nullptr;
-      releaseEngine();
-      releaseSpeakerIfStopped();
-    }
-    return;
-  }
-  if (s == State::Loading) {
-    // The output comes up before the voice loads.
-    if (!outputUp_.load()) {
-      tickOutput();
-      return;
-    }
-    loadStep();
-    return;
-  }
-
-  const Error error = lastError();
-  if (error != Error::None && !isPauseReason(error)) {
-    stop();  // the engine failed in a task
-    return;
-  }
-  tickOutput();
-}
-
-void ReadAloudService::tickOutput() {
-  using audiocore::Verdict;
-  const unsigned long now = millis();
-  if (isPaused()) {
-    OUTPUT_LINK.cancel(user());
-    waiting_ = false;
-    out_.stopStream(user());
-    drainedSinceMs_ = 0;
-    return;
-  }
-
-  if (out_.streamOn.load()) {
-    const audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
-    if (p.verdict == Verdict::Refused) {
-      pauseForOutput(p.cause);
-    } else if (p.verdict == Verdict::None) {
-      LOG_ERR("TTS", "Output lease dropped while streaming");
-      pauseForOutput(audiocore::OutputCause::ModuleBusy);
-    } else if (out_.pending.load() <= 0 && out_.bufferedSamples.load() <= 0) {
-      // Nothing left to say: close the stream after a while so the amplifier turns off. The next
-      // stream asks to continue on the same link.
-      if (drainedSinceMs_ == 0) drainedSinceMs_ = now;
-      if (now - drainedSinceMs_ > DRAIN_STOP_MS) {
-        out_.stopStream(user());
-        nextKind_ = audiocore::RequestKind::Continue;
-      }
-    } else {
-      drainedSinceMs_ = 0;
-    }
-    return;
-  }
-
-  drainedSinceMs_ = 0;
-  // A session brings its output up first, before anything is queued. With nothing to say it holds
-  // no request; a request that failed meanwhile still pauses it.
-  if (outputUp_.load() && out_.pending.load() <= 0 && out_.bufferedSamples.load() <= 0) {
-    const audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
-    if (p.verdict == Verdict::Refused) {
-      pauseForOutput(p.cause);
-      return;
-    }
-    OUTPUT_LINK.cancel(user());
-    waiting_ = false;
-    return;
-  }
-
-  audiocore::OutputPoll p = OUTPUT_LINK.poll(user());
-  if (p.verdict == Verdict::None) {
-    p = OUTPUT_LINK.request(user(), nextKind_);
-    if (p.verdict == Verdict::Refused) {
-      pauseForOutput(p.cause);
-      return;
-    }
-    waiting_ = true;
-    awaitingAudio_ = true;  // the reader says what it waits for, also after the output dropped
-    revision_++;
-    return;
-  }
-  if (p.verdict == Verdict::Working) return;
-  if (p.verdict == Verdict::Refused) {
-    // Before the output first came up, the session stays open and paused; resume() asks again.
-    pauseForOutput(p.cause);
-    return;
-  }
-
-  // Ready: this session holds the output.
-  if (waiting_) revision_++;  // the step shown moves on
-  waiting_ = false;
-  if (!outputUp_.exchange(true)) {
-    LOG_INF("TTS", "Output up after %lu ms", static_cast<unsigned long>(now - sessionStartedMs_));
-    revision_++;
-    if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
-  }
-  nextKind_ = audiocore::RequestKind::Continue;
-
-  // Start with about a second buffered, or when the first utterance is complete, or when nothing
-  // more is coming.
-  const bool moreComing = synthWorking_.load() || slotQueued_.load() > 0;
-  const bool prebuffered = out_.bufferedSamples.load() >= static_cast<int32_t>(PREBUFFER_SAMPLES) ||
-                           out_.sentEnds.load() != out_.endsAtStreamOff || !moreComing;
-  if (!prebuffered || out_.bufferedSamples.load() <= 0) return;
-  if (holdForShade_) {
-    if (!heldForShade_) {
-      heldForShade_ = true;
-      shadeHeldSinceMs_ = now;
-      LOG_INF("TTS", "Sound ready after %lu ms: waits for the first highlight",
-              static_cast<unsigned long>(now - sessionStartedMs_));
-      revision_++;
-    }
-    return;
-  }
-  const audiocore::OutputCause cause = OUTPUT_LINK.startStream(user());
-  if (cause != audiocore::OutputCause::None) {
-    pauseForOutput(cause);
-    return;
-  }
-  out_.streamOn = true;
-  awaitingAudio_ = false;
-  revision_++;
-}
-
-// The reason shows until resume(), which asks for the output again; nothing resumes by itself.
-void ReadAloudService::pauseForOutput(const audiocore::OutputCause cause) {
-  userPaused_ = true;
-  outputCause_ = cause;
-  setError(Error::OutputFailed);
-  waiting_ = false;
-  OUTPUT_LINK.cancel(user());
-  out_.stopStream(user());
-  LOG_ERR("TTS", "Paused: output cause %u", static_cast<unsigned>(cause));
-  revision_++;
 }
 
 // ---------------------------------------------------------------------------
@@ -1239,7 +867,7 @@ bool ReadAloudService::speakText(const Slot& slot, UtteranceRun& run) {
   // An engine that keeps failing without a sound would race the highlight through the book in
   // silence: end the session so the reader shows why. One odd sentence is only skipped.
   if (run.failed && run.engineSamples == 0) {
-    if (++silentFailures_ >= MAX_SILENT_FAILURES) setError(Error::EngineInitFailed);
+    if (++silentFailures_ >= MAX_SILENT_FAILURES) READ_ALOUD.setError(Error::EngineInitFailed);
   } else if (!run.aborted) {
     silentFailures_ = 0;
   }
@@ -1387,7 +1015,7 @@ void ReadAloudService::runSelfTest() {
 }
 
 void ReadAloudService::selfTestRequest() {
-  if (state_.load() != State::Active || mode_ == Mode::Narration) {
+  if (READ_ALOUD.state() != State::Active || mode_ == Mode::Narration) {
     LOG_INF("TTS", "Selftest: start read-aloud first");
     return;
   }
@@ -1404,7 +1032,7 @@ void ReadAloudService::synthLoop() {
     audiobook::PcmPipeline pipeline;
     if (!pipeline.configure(static_cast<uint32_t>(engine_->model.sample_rate), pipelineSpeed_)) {
       LOG_ERR("TTS", "OOM: speed pipeline");
-      setError(Error::NotEnoughMemory);  // tick() stops the session
+      READ_ALOUD.setError(Error::NotEnoughMemory);  // tick() stops the session
     } else {
       while (!quit_.load()) {
         if (selfTest_.exchange(false)) {

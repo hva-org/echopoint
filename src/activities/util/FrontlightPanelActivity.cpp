@@ -339,7 +339,7 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
     }
 #if CROSSPOINT_TTS
     case AudioControl::ReadAloudBack:
-      if (READ_ALOUD.isActive()) READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Back);
+      if (READ_ALOUD.isActive()) READ_ALOUD.request(readaloud::ReadAloudSession::ReaderRequest::Back);
       requestUpdate();
       return;
     case AudioControl::ReadAloudPlayPause:
@@ -348,12 +348,12 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
       } else {
         // This card shows only while no audiobook is open (NowPlaying.h), and none opens while it is up: only
         // the player opens one, after it replaces the whole stack. So the start stops no audiobook.
-        READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Start);
+        READ_ALOUD.request(readaloud::ReadAloudSession::ReaderRequest::Start);
       }
       requestUpdate();
       return;
     case AudioControl::ReadAloudForward:
-      if (READ_ALOUD.isActive()) READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Forward);
+      if (READ_ALOUD.isActive()) READ_ALOUD.request(readaloud::ReadAloudSession::ReaderRequest::Forward);
       requestUpdate();
       return;
     case AudioControl::ReadAloudClose:
@@ -483,7 +483,7 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   // A step, or the reason a session paused or a start was refused, fills the line without the speed.
   const audiocore::OutputCause cause = READ_ALOUD.outputCause();
   if (starting) {
-    if (readaloud::ReadAloudService::stepText(READ_ALOUD.step(), line, sizeof(line)) == 0) {
+    if (readaloud::ReadAloudSession::stepText(READ_ALOUD.step(), line, sizeof(line)) == 0) {
       snprintf(line, sizeof(line), "%s", tr(STR_TTS_STARTING));
     }
   } else if ((!active || paused) && READ_ALOUD.lastError() == readaloud::Error::OutputFailed &&
