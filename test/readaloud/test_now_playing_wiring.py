@@ -1,5 +1,5 @@
-"""The calls that tie the control center's one audio card to the card choice. Each check fails when its call
-disappears from its function:
+"""The calls that tie the control center's one audio card to the card choice, and the rule that keeps the
+idle read-aloud card from stopping an audiobook. Each check fails when its call disappears from its function:
 
 (1) FrontlightPanelActivity::onEnter() takes the card from nowPlayingCard(nowPlayingFacts()).
 (2) nowPlayingFacts() fills each fact from its source: a fact left out would pass the model's tests while the
@@ -7,6 +7,11 @@ disappears from its function:
 (3) FrontlightPanelActivity::loop() sends the Confirm key to the card shown, through shownPlayControl(), and
     names no play control itself.
 (4) shownPlayControl() gives the read-aloud play control when that card is shown.
+(5) Only AudiobookPlayerActivity::onEnter() opens an audiobook: no other file in src/ or lib/ calls
+    AUDIOBOOK.open().
+(6) Only ActivityManager::goToAudiobookPlayer() makes the player, and it replaces the whole stack with it. So
+    no audiobook opens while a reader is open, and the idle read-aloud card, shown only while none is open,
+    cannot stop one. An alias of the service (auto& a = AUDIOBOOK; a.open(...)) is not caught.
 
 A function is read from its column-0 definition line to the next column-0 closing brace, so the files must
 stay clang-formatted. Comments are ignored.
@@ -18,9 +23,15 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 CENTER = "src/activities/util/FrontlightPanelActivity.cpp"
-FILES = (CENTER,)
+PLAYER = "src/activities/audio/AudiobookPlayerActivity.cpp"
+MANAGER = "src/activities/ActivityManager.cpp"
+FILES = (CENTER, PLAYER, MANAGER)
+SCAN_DIRS = ("src", "lib")
+EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+_OPENER = re.compile(r"\b(?:AUDIOBOOK|AudiobookService::instance\(\))\s*\.\s*open\s*\(")
+_PLAYER_MADE = re.compile(r"<\s*AudiobookPlayerActivity\s*>\s*\(|\bnew\s+AudiobookPlayerActivity\b")
 
 # (check, file, function, required patterns, forbidden patterns, what is wrong)
 CHECKS = (
@@ -40,6 +51,16 @@ CHECKS = (
     (4, CENTER, "FrontlightPanelActivity::shownPlayControl",
      (r"\bif\s*\(\s*readAloudShown\s*\)\s*return\s+static_cast<int>\(\s*AudioControl::ReadAloudPlayPause\s*\)\s*;",),
      (), "does not give the read-aloud play control under the read-aloud card"),
+    (5, PLAYER, "AudiobookPlayerActivity::onEnter", (r"\bAUDIOBOOK\.open\s*\(",), (), "does not open the audiobook"),
+    (6, MANAGER, "ActivityManager::goToAudiobookPlayer",
+     (r"\breplaceActivity\s*\(\s*std::move\s*\(\s*player\s*\)\s*\)\s*;",), (r"\bpushActivity\b",),
+     "does not replace the whole stack with the player"),
+)
+
+# (check, pattern, the one file allowed to match it, once, what is wrong)
+ONLY_IN = (
+    (5, _OPENER, PLAYER, "an audiobook is opened outside the player"),
+    (6, _PLAYER_MADE, MANAGER, "the audiobook player is made outside goToAudiobookPlayer()"),
 )
 
 
@@ -64,7 +85,7 @@ def check_files(texts):
     problems = [f"{rel} is missing" for rel in FILES if rel not in texts]
     if problems:
         return problems
-    clean = {rel: _COMMENTS.sub("", texts[rel]) for rel in FILES}
+    clean = {rel: _COMMENTS.sub("", text) for rel, text in texts.items()}
     for number, rel, function, required, forbidden, wrong in CHECKS:
         span = body(clean[rel], function)
         if span is None:
@@ -72,11 +93,32 @@ def check_files(texts):
             continue
         if not all(re.search(p, span) for p in required) or any(re.search(p, span) for p in forbidden):
             problems.append(f"({number}) {rel}: {function}() {wrong}")
+    for number, pattern, allowed, wrong in ONLY_IN:
+        found = sorted((rel, len(pattern.findall(text))) for rel, text in clean.items() if pattern.search(text))
+        if found != [(allowed, 1)]:
+            problems.append(f"({number}) {wrong}: {found}")
     return problems
 
 
+def _scan():
+    """FILES and every source file in SCAN_DIRS that names the audiobook service or its player."""
+    texts = {}
+    for top in SCAN_DIRS:
+        for path in sorted((ROOT / top).rglob("*")):
+            if path.suffix not in EXTENSIONS or not path.is_file():
+                continue
+            rel = path.relative_to(ROOT).as_posix()
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if rel in FILES or "AUDIOBOOK" in text or "AudiobookPlayerActivity" in text or "AudiobookService" in text:
+                texts[rel] = text
+    return texts
+
+
+_TEXTS = _scan()
+
+
 def repository():
-    return {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in FILES if (ROOT / rel).is_file()}
+    return dict(_TEXTS)
 
 
 class RepositoryTest(unittest.TestCase):
@@ -109,6 +151,19 @@ class RevertTest(unittest.TestCase):
 
     def test_4_confirm_ignores_the_read_aloud_card(self):
         self.assertOnly(4, r"if \(readAloudShown\) return static_cast<int>\(AudioControl::ReadAloudPlayPause\);")
+
+    def test_5_a_second_opener(self):
+        self.assertOnly(5, r"void FrontlightPanelActivity::onEnter\(\) \{",
+                        'void FrontlightPanelActivity::onEnter() {\n  AUDIOBOOK.open("/a.m4b");')
+
+    def test_6_the_player_is_pushed(self):
+        self.assertOnly(6, r"replaceActivity\(std::move\(player\)\);", "pushActivity(std::move(player));",
+                        rel=MANAGER)
+
+    def test_6_a_second_player(self):
+        self.assertOnly(6, r"void FrontlightPanelActivity::onEnter\(\) \{",
+                        "void FrontlightPanelActivity::onEnter() {\n"
+                        "  auto p = makeUniqueNoThrow<AudiobookPlayerActivity>(renderer, mappedInput, path, true);")
 
 
 if __name__ == "__main__":
