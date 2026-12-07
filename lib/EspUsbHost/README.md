@@ -17,6 +17,11 @@ cannot run a USB audio class 2 DAC:
 - its interrupt handler runs from flash, so isochronous streams lose packets
   on a high-speed port (esp-usb issue #654).
 
+The interrupt handler is now in IRAM, but the prebuilt HAL functions it calls
+are not: they still run from flash.
+
+This copy can go once the prebuilt esp-usb has all three fixes above.
+
 `include/echopoint_usb_host_config.h` sets the options that fix this: a
 1024-byte control transfer size, a FIFO split with more room for periodic OUT,
 and the interrupt handler in IRAM. It also sets two defaults that the prebuilt

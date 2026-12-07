@@ -92,8 +92,8 @@ The menus on the device still say "CrossPoint".
 - **USB-C DAC** (Metalio E-Ink 4 Plus only): a USB-C to 3.5 mm adapter with its
   own DAC chip is a third place for sound, beside the speaker and Bluetooth
   headphones. Audiobooks, read aloud and book narration all play through it.
-  Choose it with **Sound Plays On** on the Audio Output screen and plug it in
-  before you press Play. Nothing switches by itself: unplugging it pauses
+  Plug it in first (and unplug any charger), then choose it with **Sound Plays
+  On** on the Audio Output screen: choosing it starts USB-C at once. Nothing switches by itself: unplugging it pauses
   playback, and you press Play after plugging it back in.
 - **Control center**: swipe down from the top edge for one audio card. Read
   aloud shows while it reads; otherwise an open audiobook's card shows, also
@@ -132,9 +132,9 @@ DAC's own volume is not used. Things to know:
   supported. A passive USB-C to 3.5 mm adapter, without a DAC chip, cannot
   work: the Plus has no analog audio on its USB-C port.
 - **Power**: the reader powers the port (5 V from the battery) only while a
-  USB-C session runs, and turns it off 30 seconds after sound stops. A paused
-  book counts as stopped. Play powers it again, with a delay of about 1
-  second.
+  USB-C session runs. It turns it off 30 seconds after sound stops (a paused
+  book counts as stopped), at once when no DAC is found, and at once when you
+  choose another output. Play powers it again, with a delay of about 1 second.
 - **While a session runs**: the port is in host mode, so the reader does not
   charge, and USB Drive and the USB serial console are unavailable. Unplug any
   charger or computer first; with one connected, the reader refuses to start
