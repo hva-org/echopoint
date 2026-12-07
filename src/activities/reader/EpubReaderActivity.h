@@ -267,8 +267,8 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t readAloudRestartOffset = 0;
   // Read aloud was enabled or its voice changed: check the voice files once the page is shown.
   bool pendingReadAloudCheck = false;
-  // A start asked for under another screen that has to wait for the page (the word-list import
-  // draws on it).
+  // A start asked for under another screen that has to wait for the page: the word-list import draws
+  // on it, and a start that would stop another feature asks there first.
   bool pendingReadAloudStart = false;
   // The highlight or the view moved under the toolbar: its stored page is out of date.
   bool overlaySpeechMoved = false;
@@ -335,6 +335,7 @@ class EpubReaderActivity final : public ReaderActivity {
   bool prepareReadAloudStart(bool mayImport, bool stacked, readaloud::Feature feature);
   void finishReadAloudStart(bool stacked);
   void startReadAloud(readaloud::Feature feature);
+  void askThenStartReadAloud(readaloud::Feature feature);
   void pauseOrResumeReadAloud();
   void restartReadAloud();
   void checkReadAloud();
