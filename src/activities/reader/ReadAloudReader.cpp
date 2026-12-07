@@ -172,6 +172,7 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
   havePlaying_ = false;
   lastPlayingId_ = 0;
   highlight_ = {};
+  settled_ = audiocore::NO_UNIT;
   followSpine_ = view.spine;
   followPage_ = view.page;
   checkedSpine_ = checkedPage_ = -1;
@@ -245,6 +246,8 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
     }
     case Error::NarrationEnded:
       return tr(STR_TTS_ERR_NARRATION_ENDED);
+    case Error::ShadingStalled:
+      return tr(STR_TTS_ERR_SHADING_STALLED);
     case Error::OutputFailed:
       break;
   }
@@ -261,10 +264,10 @@ std::string ReadAloudReader::voiceNoteText() const {
   return text;
 }
 
-bool ReadAloudReader::behindSpeech() const {
-  if (!active_) return false;
+uint64_t ReadAloudReader::shadeTarget() const {
+  if (!active_) return audiocore::NO_UNIT;
   const Playing playing = READ_ALOUD.playing();
-  return playing.valid && playing.gen == generation_ && playing.id != lastPlayingId_;
+  return audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, havePlaying_, playing_.id});
 }
 
 uint16_t ReadAloudReader::takeHighlightRepaints() {
@@ -481,9 +484,13 @@ void ReadAloudReader::showPlaying(const Meta& meta, const Context& view, Action&
   playing_ = meta;
   havePlaying_ = true;
   const Highlight before = highlight_;
-  highlight_ = (meta.silence || !known(meta.start) || !known(meta.end))
-                   ? Highlight{}
-                   : Highlight{true, meta.spine, meta.start, meta.end};
+  const uint64_t unit = audiocore::unitKey(generation_, meta.id);
+  if (meta.silence || !known(meta.start) || !known(meta.end)) {
+    highlight_ = Highlight{};
+    settled_ = unit;
+  } else {
+    highlight_ = Highlight{true, meta.spine, meta.start, meta.end, unit};
+  }
   if (following_) {
     if (view.covered) {
       followPending_ = true;  // the page turns once it is shown again
@@ -848,6 +855,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
         // The highlight stays on the sentence before; the position moves on.
         playing_ = meta;
         havePlaying_ = true;
+        settled_ = audiocore::unitKey(generation_, meta.id);
       } else {
         showPlaying(meta, view, action);
       }

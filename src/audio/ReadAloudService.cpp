@@ -846,6 +846,13 @@ void ReadAloudService::pauseForMemory(const size_t internalFree, const size_t in
   setError(Error::LowMemory);
 }
 
+void ReadAloudService::pauseForShading() {
+  if (state_.load() == State::Idle || userPaused_.load()) return;
+  LOG_INF("TTS", "Paused: the highlight stopped following the speech");
+  pause();
+  setError(Error::ShadingStalled);
+}
+
 void ReadAloudService::noteRefusedStart(const audiocore::OutputCause cause) {
   if (state_.load() != State::Idle) return;
   outputCause_ = cause;

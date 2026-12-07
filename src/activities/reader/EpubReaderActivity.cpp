@@ -106,6 +106,8 @@ constexpr uint32_t HIGHLIGHT_MIN_READY_MS = 1500;
 constexpr uint32_t RESUME_STEP_DELAY_MS = 1000;
 // The low-memory hold of the read-aloud tick is logged once it lasts this long; shorter dips are routine.
 constexpr uint32_t READ_ALOUD_HELD_LOG_MS = 1000;
+// A highlight that stops while the reader runs pauses the session; false only logs it.
+constexpr bool SHADING_STALL_PAUSES = true;
 #endif
 
 #if CROSSPOINT_TTS
@@ -2956,6 +2958,7 @@ void EpubReaderActivity::finishReadAloudStart(const bool stacked) {
   }
   const int page = section->currentPage;
   const uint32_t offset = section->getVisibleTextOffsetForPage(static_cast<uint16_t>(page)).value_or(0);
+  readAloudShown = audiocore::NO_UNIT;  // unit ids start again with each session
   const readaloud::Error error = readAloud.start(epub, renderer, readAloudView(stacked || overlay != Overlay::None),
                                                  static_cast<uint16_t>(currentSpineIndex), offset, page);
   if (error != readaloud::Error::None) {
@@ -3027,6 +3030,7 @@ void EpubReaderActivity::restartReadAloud() {
       error = readAloud.importWordList(renderer);
     }
     if (error == readaloud::Error::None) {
+      readAloudShown = audiocore::NO_UNIT;
       error = readAloud.start(epub, renderer, readAloudView(false), readAloudRestartSpine, readAloudRestartOffset, 0);
     }
     if (error == readaloud::Error::None) {
@@ -3177,6 +3181,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     watchReadAloud(audiocore::SyncHold::RenderBusy, covered);
     return;
   }
+  readAloudPageReady = section && section->pageCount > 0 && !isAtEndOfBook();
   // Before the low-memory return: a start that waits, or an output that failed, is said even then.
   showReadAloudStatus(covered);
   // The session's own memory checks decide whether it starts.
@@ -3217,7 +3222,23 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   readAloudHeldSinceMs = 0;
   readAloudHeldLogged = false;
-  watchReadAloud(audiocore::SyncHold::None, covered);
+  if (watchReadAloud(audiocore::SyncHold::None, covered) == audiocore::SyncVerdict::Stalled) {
+    const uint64_t owed = readAloud.shadeTarget();
+    const uint64_t shown = readAloudShown.load();
+    LOG_ERR("TTS", "Highlight stalled for %lu ms: unit %lu:%lu owed, %lu:%lu shown, reader generation %lu",
+            static_cast<unsigned long>(audiocore::SyncWatch::PAUSE_AFTER_MS), static_cast<unsigned long>(owed >> 32),
+            static_cast<unsigned long>(owed & 0xFFFFFFFFu), static_cast<unsigned long>(shown >> 32),
+            static_cast<unsigned long>(shown & 0xFFFFFFFFu), static_cast<unsigned long>(READ_ALOUD.generation()));
+    if (SHADING_STALL_PAUSES) {
+      lock.unlock();  // stopping the stream can take a moment
+      READ_ALOUD.pauseForShading();
+      RenderLock relock;
+      if (readAloud.takeHighlightRepaints() > 0) oweReadAloudClean();
+      showReadAloudError(readaloud::Error::ShadingStalled, true);
+      readAloudPopupEndsOnPlay = true;
+      return;
+    }
+  }
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
   if (readAloud.active() && !READ_ALOUD.isActive()) {
@@ -3250,12 +3271,20 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
 }
 
 audiocore::SyncVerdict EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bool covered) {
-  // The highlight need not follow while the page is covered, the reader browses, or the session is paused or
-  // starting.
-  const bool exempt = covered || !readAloud.active() || !readAloud.following() || READ_ALOUD.isPaused() ||
-                      readAloudStartPhase != StartPhase::None ||
-                      READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
-  return readAloudWatch.feed(millis(), hold, readAloud.behindSpeech(), exempt);
+  return readAloudWatch.feed(millis(), hold, readAloud.shadeOwed(readAloudShown.load()),
+                             audiocore::shadeExempt(readAloudShadeView(covered)));
+}
+
+audiocore::ShadeView EpubReaderActivity::readAloudShadeView(const bool covered) const {
+  audiocore::ShadeView view;
+  view.covered = covered;
+  view.pageReady = readAloudPageReady;
+  view.following = readAloud.following();
+  view.styleOff = SETTINGS.readAloud.highlight == readaloud::HighlightStyle::Off;
+  view.paused = READ_ALOUD.isPaused();
+  view.starting =
+      readAloudStartPhase != StartPhase::None || READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
+  return view;
 }
 
 void EpubReaderActivity::showVoiceNote() {
@@ -3280,16 +3309,16 @@ void EpubReaderActivity::logReadAloudWatch() {
   const auto& lowLargest = readAloudWatch.stats(SyncHold::LowLargest);
   const auto& input = readAloudWatch.stats(SyncHold::InputHeld);
   const auto& render = readAloudWatch.stats(SyncHold::RenderBusy);
-  LOG_INF(
-      "TTS",
-      "Highlight watch: behind up to %lu ms; held for low free %lu times (longest %lu ms), low largest %lu (%lu ms), "
-      "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu; sentences skipped for too little speech %lu",
-      static_cast<unsigned long>(readAloudWatch.longestOwedMs()), static_cast<unsigned long>(lowFree.runs),
-      static_cast<unsigned long>(lowFree.longestMs), static_cast<unsigned long>(lowLargest.runs),
-      static_cast<unsigned long>(lowLargest.longestMs), static_cast<unsigned long>(input.runs),
-      static_cast<unsigned long>(input.longestMs), static_cast<unsigned long>(render.runs),
-      static_cast<unsigned long>(render.longestMs), static_cast<unsigned long>(readAloudWatch.pauses()),
-      static_cast<unsigned long>(readAloudSkips.skipped()));
+  LOG_INF("TTS",
+          "Highlight watch: owed up to %lu ms; held for low free %lu times (longest %lu ms), low largest %lu (%lu ms), "
+          "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu, stall pauses %lu; sentences skipped for too "
+          "little speech %lu",
+          static_cast<unsigned long>(readAloudWatch.longestOwedMs()), static_cast<unsigned long>(lowFree.runs),
+          static_cast<unsigned long>(lowFree.longestMs), static_cast<unsigned long>(lowLargest.runs),
+          static_cast<unsigned long>(lowLargest.longestMs), static_cast<unsigned long>(input.runs),
+          static_cast<unsigned long>(input.longestMs), static_cast<unsigned long>(render.runs),
+          static_cast<unsigned long>(render.longestMs), static_cast<unsigned long>(readAloudWatch.pauses()),
+          static_cast<unsigned long>(readAloudWatch.stalls()), static_cast<unsigned long>(readAloudSkips.skipped()));
   readAloudWatch.clear();
   readAloudSkips.endSession();
 }
@@ -3367,6 +3396,7 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
   if (waitForSpeech && lastFullPaint.hasImages && BoardConfig::isMetalioEInk4Plus()) {
     highlightPaintDeferred = false;
     readAloud.oweHighlightClean();
+    readAloud.settleShade();
     return;
   }
 #endif
@@ -3380,6 +3410,7 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
   }
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
+    readAloud.settleShade();  // this unit may go unshaded: the voice M choice
     return;
   }
   highlightPaintDeferred = false;
@@ -3483,6 +3514,7 @@ void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int font
   };
 
   constexpr int UNDERLINE_HEIGHT = 2;
+  bool drew = false;
   for (const auto& element : page.elements) {
     if (element->getTag() != TAG_PageLine) continue;
     const auto& line = static_cast<const PageLine&>(*element);
@@ -3519,12 +3551,15 @@ void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int font
       }
     }
     if (!covered) continue;
+    drew = true;
     if (style == readaloud::HighlightStyle::Underline) {
       paint(left, bottom - UNDERLINE_HEIGHT, right - left, UNDERLINE_HEIGHT);
     } else {
       paint(left, top, right - left, bottom - top);
     }
   }
+  // The render task holds the lock until the refresh ends: the loop reads this once the unit is on screen.
+  if (drew) readAloudShown = mark.unit;
 }
 #endif
 

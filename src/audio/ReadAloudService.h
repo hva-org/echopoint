@@ -74,10 +74,13 @@ enum class Error : uint8_t {
   NarrationAudioUnsupported,  // a codec the player has no decoder for
   NarrationEnded,             // no narration from the reading position on
   LowMemory,                  // paused: the reader could not follow the speech for lack of memory
+  ShadingStalled,             // paused: the highlight stopped following the speech
 };
 
 // The reason a session paused, not why it failed: it keeps the session, and resume() or stop() clears it.
-inline bool isPauseReason(const Error error) { return error == Error::OutputFailed || error == Error::LowMemory; }
+inline bool isPauseReason(const Error error) {
+  return error == Error::OutputFailed || error == Error::LowMemory || error == Error::ShadingStalled;
+}
 
 // A chapter's narration clips, in SMIL order, in PSRAM. Shared by the reader and the narration
 // tasks, so a chapter stays loaded while either still uses it.
@@ -182,6 +185,9 @@ class ReadAloudService {
   // The reader could not follow the speech for lack of memory: pauses with LowMemory and the figures for its
   // message. A session that is idle or already paused is left alone. Main loop; may wait for the stream to stop.
   void pauseForMemory(size_t internalFree, size_t internalLargest);
+  // The reader's highlight stopped following the speech: pauses with ShadingStalled. Same rules as
+  // pauseForMemory().
+  void pauseForShading();
   // Idle only: keeps why a start was refused (OutputFailed with `cause`) for the control center.
   void noteRefusedStart(audiocore::OutputCause cause);
   // Gives the speaker back unless a session is open or a task that would not stop still holds its

@@ -161,6 +161,14 @@ target_link_libraries(SyncWatchTest PRIVATE
 )
 gtest_discover_tests(SyncWatchTest)
 
+add_executable(ShadeOwedTest ShadeOwedTest.cpp)
+target_include_directories(ShadeOwedTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(ShadeOwedTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(ShadeOwedTest)
+
 add_executable(OutputPolicyTest OutputPolicyTest.cpp)
 target_include_directories(OutputPolicyTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
 target_link_libraries(OutputPolicyTest PRIVATE

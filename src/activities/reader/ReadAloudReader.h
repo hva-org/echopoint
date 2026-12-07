@@ -22,6 +22,7 @@
 #include <Epub/ReaderRenderSpec.h>
 #include <Epub/Section.h>
 #include <ReadAloudText.h>
+#include <ShadeOwed.h>
 
 #include <memory>
 #include <string>
@@ -51,6 +52,7 @@ class ReadAloudReader {
     uint16_t spine = 0;
     uint32_t start = 0;
     uint32_t end = 0;
+    uint64_t unit = audiocore::NO_UNIT;  // the sentence or clip it marks (audiocore::unitKey)
   };
 
   // What the reader must do after a tick; it holds the render lock.
@@ -77,8 +79,14 @@ class ReadAloudReader {
   // The view stays where the user put it (a restart after a settings change while browsing).
   void stopFollowing() { following_ = false; }
   const Highlight& highlight() const { return highlight_; }
-  // A newer unit is playing than the last tick handled: its highlight and page turn are still owed.
-  bool behindSpeech() const;
+  // The unit whose highlight the page owes (audiocore::shadeTarget), or audiocore::NO_UNIT.
+  uint64_t shadeTarget() const;
+  // The target is neither `shown` (the last unit the page drew) nor a unit that needs no highlight.
+  bool shadeOwed(const uint64_t shown) const { return audiocore::shadeOwed(shadeTarget(), shown, settled_); }
+  // The unit the reader moved to last needs no highlight: the readiness wait or a picture page holds it back.
+  void settleShade() {
+    if (havePlaying_) settled_ = audiocore::unitKey(generation_, playing_.id);
+  }
   VoiceId voice() const { return voice_; }
   // The session's speed, into audiobook::PLAYBACK_SPEEDS. Like voice(), it stays after the session ends.
   uint8_t speedIndex() const { return config_.speedIndex; }
@@ -210,6 +218,7 @@ class ReadAloudReader {
   bool havePlaying_ = false;
   uint32_t lastPlayingId_ = 0;
   Highlight highlight_;
+  uint64_t settled_ = audiocore::NO_UNIT;  // the last unit that needs no highlight
 
   // The last page the follower showed, and the last view checked for a way back to the speech.
   int followSpine_ = -1;
