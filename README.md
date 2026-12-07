@@ -14,7 +14,7 @@
 Read and listen on the Metalio E-Ink 4 Plus and the Metalio E-Ink 4: the
 CrossPoint e-book reader, an audiobook player, and read aloud that speaks your
 EPUB books with voices that run on the device. Both play through the built-in
-speaker or Bluetooth headphones.
+speaker or Bluetooth headphones; the Plus also plays through a USB-C DAC.
 
 [![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
 [![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=main&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Amain)
@@ -89,6 +89,12 @@ The menus on the device still say "CrossPoint".
   the output; the output buttons in the player and the control center show its
   state and open it. If the headphones drop out, playback pauses until you
   press Play.
+- **USB-C DAC** (Metalio E-Ink 4 Plus only): a USB-C to 3.5 mm adapter with its
+  own DAC chip is a third place for sound, beside the speaker and Bluetooth
+  headphones. Audiobooks, read aloud and book narration all play through it.
+  Choose it with **Sound Plays On** on the Audio Output screen and plug it in
+  before you press Play. Nothing switches by itself: unplugging it pauses
+  playback, and you press Play after plugging it back in.
 - **Control center**: swipe down from the top edge for one audio card. Read
   aloud shows while it reads; otherwise an open audiobook's card shows, also
   when it is paused. With neither, an open EPUB book shows the read-aloud
@@ -101,8 +107,9 @@ The menus on the device still say "CrossPoint".
 - **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
   and saved when you leave them.
 
-Audio goes out as 16 kHz mono, which suits speech more than music.
-Which headphones work depends on the board's Bluetooth audio module.
+Audio is 16 kHz mono, which suits speech more than music. Which headphones work
+depends on the board's Bluetooth audio module. A USB-C DAC gets the same audio
+as 48 kHz stereo.
 
 ### How the audio gets out
 
@@ -111,7 +118,33 @@ Which headphones work depends on the board's Bluetooth audio module.
 The speaker and the headphones both go through the board's Bluetooth audio
 module. EchoPoint sends it commands over a UART (UART2 on the E-Ink 4, UART1
 on the Plus) to choose the output and to
-pair headphones, and streams the audio to it over I2S.
+pair headphones, and streams the audio to it over I2S. The picture shows this
+path only; it does not show the USB-C DAC.
+
+The Plus has a third path that does not use the module. With a USB-C DAC
+chosen, the Plus acts as the USB host and sends the audio, converted to 48 kHz
+stereo, straight to the dongle over USB-C. The volume control is software; the
+DAC's own volume is not used. Things to know:
+
+- **Supported dongles**: USB Audio Class 2 DACs that connect at high speed and
+  take 16-bit stereo at 48 kHz. Only the Moondrop FreeDSP Mini has been
+  tested. USB Audio Class 1 and full-speed-only dongles are refused as not
+  supported. A passive USB-C to 3.5 mm adapter, without a DAC chip, cannot
+  work: the Plus has no analog audio on its USB-C port.
+- **Power**: the reader powers the port (5 V from the battery) only while a
+  USB-C session runs, and turns it off 30 seconds after sound stops. A paused
+  book counts as stopped. Play powers it again, with a delay of about 1
+  second.
+- **While a session runs**: the port is in host mode, so the reader does not
+  charge, and USB Drive and the USB serial console are unavailable. Unplug any
+  charger or computer first; with one connected, the reader refuses to start
+  USB-C and says to unplug it. After you use USB Drive, turn the reader off and
+  on before you use the DAC.
+- **Choosing it**: nothing is automatic. Plugging a DAC in does not select it,
+  and unplugging it never falls back to the speaker.
+
+The USB host code, [`lib/EspUsbHost`](lib/EspUsbHost/README.md), is built only
+for the Plus.
 
 ## Everything from CrossPoint
 
@@ -219,8 +252,8 @@ the details.
 ## Metalio E-Ink 4 Plus
 
 EchoPoint runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel), with the
-reader, audiobooks, the speaker, Bluetooth headphones, read aloud and the
-games. It builds on CrossPoint's own Plus support
+reader, audiobooks, the speaker, Bluetooth headphones, a USB-C DAC (see
+[How the audio gets out](#how-the-audio-gets-out)), read aloud and the games. It builds on CrossPoint's own Plus support
 ([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277)),
 which is not released upstream yet, and on an SDK fork,
 [hva-org/freeink-sdk](https://github.com/hva-org/freeink-sdk) (branch
