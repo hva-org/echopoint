@@ -47,4 +47,12 @@ constexpr bool shadeExempt(const ShadeView& v) {
   return v.covered || !v.pageReady || !v.following || v.styleOff || v.paused || v.starting;
 }
 
+// A start's sound may begin: the page cannot show a highlight (covered, browsed away, style Off), or the reader
+// has moved to a unit whose highlight is drawn or needs none. Before the reader has a unit, and while the
+// followed chapter loads, the sound waits.
+constexpr bool firstSoundFree(const ShadeView& v, const uint64_t target, const bool owed) {
+  if (v.covered || !v.following || v.styleOff) return true;
+  return target != NO_UNIT && !owed;
+}
+
 }  // namespace audiocore

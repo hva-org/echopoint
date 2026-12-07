@@ -68,3 +68,37 @@ TEST(ShadeOwedTest, EachViewWithoutAHighlightIsExempt) {
     EXPECT_TRUE(audiocore::shadeExempt(view));
   }
 }
+
+// Sound after the first highlight: the cases that keep a start silent, and those that let it play.
+
+TEST(ShadeOwedTest, TheSoundWaitsUntilTheReaderHasAUnit) {
+  // The first pass after a start runs before the reader has moved to its first unit: nothing is owed yet.
+  EXPECT_FALSE(audiocore::firstSoundFree(ShadeView{}, NO_UNIT, /*owed=*/false));
+}
+
+TEST(ShadeOwedTest, TheSoundWaitsForAnOwedHighlight) {
+  EXPECT_FALSE(audiocore::firstSoundFree(ShadeView{}, unitKey(0, 7), /*owed=*/true));
+}
+
+TEST(ShadeOwedTest, TheSoundWaitsWhileTheChapterLoads) {
+  ShadeView loading;
+  loading.pageReady = false;
+  EXPECT_FALSE(audiocore::firstSoundFree(loading, unitKey(0, 7), /*owed=*/true));
+}
+
+TEST(ShadeOwedTest, AHighlightDrawnOrNotNeededLetsTheSoundStart) {
+  EXPECT_TRUE(audiocore::firstSoundFree(ShadeView{}, unitKey(0, 7), /*owed=*/false));
+}
+
+TEST(ShadeOwedTest, APageThatCannotShowAHighlightLetsTheSoundStart) {
+  ShadeView covered;
+  covered.covered = true;
+  ShadeView browsing;
+  browsing.following = false;
+  ShadeView styleOff;
+  styleOff.styleOff = true;
+  for (const ShadeView& view : {covered, browsing, styleOff}) {
+    EXPECT_TRUE(audiocore::firstSoundFree(view, NO_UNIT, false));
+    EXPECT_TRUE(audiocore::firstSoundFree(view, unitKey(0, 7), true));
+  }
+}

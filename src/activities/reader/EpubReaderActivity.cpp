@@ -3239,6 +3239,12 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
       return;
     }
   }
+  // A start's sound waits until its first highlight is on the page, or the page owes none.
+  if (READ_ALOUD.holdsFirstSound() && readAloud.active() &&
+      audiocore::firstSoundFree(readAloudShadeView(covered), readAloud.shadeTarget(),
+                                readAloud.shadeOwed(readAloudShown.load()))) {
+    READ_ALOUD.releaseFirstSound();
+  }
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
   if (readAloud.active() && !READ_ALOUD.isActive()) {

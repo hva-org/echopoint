@@ -188,6 +188,10 @@ class ReadAloudService {
   // The reader's highlight stopped following the speech: pauses with ShadingStalled. Same rules as
   // pauseForMemory().
   void pauseForShading();
+  // A start keeps its sound until the reader has shown the first unit's highlight (or the page owes none).
+  // Resume and the session's own stream restarts never wait. Main loop.
+  bool holdsFirstSound() const { return holdForShade_; }
+  void releaseFirstSound();
   // Idle only: keeps why a start was refused (OutputFailed with `cause`) for the control center.
   void noteRefusedStart(audiocore::OutputCause cause);
   // Gives the speaker back unless a session is open or a task that would not stop still holds its
@@ -349,6 +353,9 @@ class ReadAloudService {
   bool tasksStuck_ = false;
   bool waiting_ = false;        // bringing the output up
   bool awaitingAudio_ = false;  // a start or resume whose first audio has not played yet
+  bool holdForShade_ = false;   // a start's sound waits for its first highlight (releaseFirstSound())
+  bool heldForShade_ = false;   // the sound is ready and waits only for that
+  unsigned long shadeHeldSinceMs_ = 0;
   // The next output request: Start for a new session, Play after a resume, Continue for the
   // session's own stream restarts.
   audiocore::RequestKind nextKind_ = audiocore::RequestKind::Start;
