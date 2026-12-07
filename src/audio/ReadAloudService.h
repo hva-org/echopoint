@@ -173,6 +173,8 @@ class ReadAloudService {
   // nothing plays before narrate().
   Error startNarration(const NarrationConfig& config);
   bool narrating() const { return mode_ == Mode::Narration; }
+  // The feature of the open session; the voice while none is open.
+  Feature feature() const { return narrating() ? Feature::Narration : Feature::Voice; }
   // Plays from clip `clip` of `spine`, dropping what was playing; null stops. Returns the new
   // generation.
   uint32_t narrate(const NarrationSpinePtr& spine, uint32_t clip);

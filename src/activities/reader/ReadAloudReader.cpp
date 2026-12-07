@@ -139,7 +139,7 @@ Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
 }
 
 void ReadAloudReader::takeSpeaker() {
-  AUDIO_OWNER.claim(narrated_ ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud);
+  AUDIO_OWNER.claim(userOf(feature()));
   if (!OUTPUT_LINK.open()) LOG_ERR("TTS", "Audio bus did not open");  // start() reports it
 }
 
