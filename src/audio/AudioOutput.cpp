@@ -881,6 +881,11 @@ size_t outputStatus(char* out, const size_t cap) { return OUTPUT_LINK.statusText
 size_t playbackStateText(const PlayerSnapshot& snapshot, char* out, const size_t cap) {
   if (cap == 0) return 0;
   if (snapshot.problem == PlaybackProblem::Track) return copyText(out, cap, tr(STR_AUDIOBOOK_TRACK_FAILED));
+  if (snapshot.problem == PlaybackProblem::PlaceUnreachable) {
+    char clock[16];
+    formatClock(clock, sizeof(clock), snapshot.chapterElapsedMs);
+    return written(snprintf(out, cap, tr(STR_AUDIOBOOK_PLACE_UNREACHABLE), clock), cap);
+  }
   if (snapshot.outputCause != OutputCause::None) {
     return OUTPUT_LINK.causeText(snapshot.outputCause, TextForm::Short, out, cap);
   }

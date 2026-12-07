@@ -1,5 +1,6 @@
 #include "BookModel.h"
 
+#include <cstdio>
 #include <functional>
 
 namespace audiobook {
@@ -94,6 +95,34 @@ uint64_t chapterSeekOffsetMs(const uint64_t lengthMs, const int32_t permille) {
   const uint64_t offset = lengthMs * clamped / 1000;
   const uint64_t last = lengthMs - END_MARGIN_MS;
   return offset < last ? offset : last;
+}
+
+bool placeUnreachable(const bool seekOk, const bool resume, const uint64_t wantedMs, const uint64_t actualMs,
+                      const uint64_t durationMs) {
+  if (!seekOk) return true;
+  return resume && wantedMs > 0 && durationMs > 0 && actualMs >= durationMs;
+}
+
+uint64_t restartAfterFailedSeek(const ChapterMark* chapters, const size_t count, const uint16_t track,
+                                const uint64_t failedMs, const uint64_t durationMs) {
+  uint64_t start = 0;
+  for (size_t i = 0; i < count; i++) {
+    const ChapterMark& mark = chapters[i];
+    if (mark.track != track || mark.startMs > failedMs) continue;
+    if (durationMs > 0 && mark.startMs >= durationMs) continue;
+    start = mark.startMs;
+  }
+  return start;
+}
+
+void formatClock(char* out, const size_t size, const uint64_t ms) {
+  const auto seconds = static_cast<unsigned long>(ms / 1000);
+  const unsigned long hours = seconds / 3600;
+  if (hours > 0) {
+    snprintf(out, size, "%lu:%02lu:%02lu", hours, (seconds / 60) % 60, seconds % 60);
+  } else {
+    snprintf(out, size, "%lu:%02lu", seconds / 60, seconds % 60);
+  }
 }
 
 ChapterMinutes chapterMinutes(const uint64_t elapsedMs, const uint64_t lengthMs) {

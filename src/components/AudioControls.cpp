@@ -53,17 +53,6 @@ int16_t skipIconSizeFor(const int16_t side) { return side >= 72 ? 48 : side >= 6
 constexpr uint8_t BORDER_WIDTH = 2;
 constexpr uint8_t PLAY_BORDER_WIDTH = 3;
 
-// "4:05", or "1:04:05" from an hour on.
-void formatClock(char* out, const size_t size, const uint64_t ms) {
-  const auto seconds = static_cast<unsigned long>(ms / 1000);
-  const unsigned long hours = seconds / 3600;
-  if (hours > 0) {
-    snprintf(out, size, "%lu:%02lu:%02lu", hours, (seconds / 60) % 60, seconds % 60);
-  } else {
-    snprintf(out, size, "%lu:%02lu", seconds / 60, seconds % 60);
-  }
-}
-
 }  // namespace
 
 fui::BitmapRef AudioControls::icon(const Icon icon, const int16_t size) {
@@ -324,9 +313,9 @@ void AudioControls::ChapterBar::format() {
   if (dragging_) {
     // The drag target, to the second.
     const uint64_t target = targetMs();
-    formatClock(elapsed_, sizeof(elapsed_), target);
+    audiobook::formatClock(elapsed_, sizeof(elapsed_), target);
     char clock[16];
-    formatClock(clock, sizeof(clock), dragLengthMs_ > target ? dragLengthMs_ - target : 0);
+    audiobook::formatClock(clock, sizeof(clock), dragLengthMs_ > target ? dragLengthMs_ - target : 0);
     snprintf(left_, sizeof(left_), "-%s", clock);
     return;
   }

@@ -328,7 +328,7 @@ bool AudiobookService::open(const std::string& path) {
   }
 
   open_ = true;
-  loadTrack(track, position);
+  loadTrack(track, position, /*resume=*/true);
   shownChapter_ = currentChapter();
   lastSaveMs_ = millis();
   // One Recents entry per book: a folder book is listed by its first track.
@@ -399,14 +399,14 @@ PlaybackProblem AudiobookService::currentProblem() const {
                                                          : PlaybackProblem::None;
 }
 
-void AudiobookService::loadTrack(const uint16_t track, const uint64_t positionMs) {
+void AudiobookService::loadTrack(const uint16_t track, const uint64_t positionMs, const bool resume) {
   if (track != track_) trackDurationMs_ = 0;
   track_ = track;
   finished_ = false;
   positionMs_ = static_cast<uint32_t>(positionMs);
   // A new generation also clears any problem the previous one reported.
   const uint32_t generation = ++generation_;
-  const ReaderCommand command{track, generation, positionMs};
+  const ReaderCommand command{track, resume, generation, positionMs};
   xQueueOverwrite(commands_, &command);
   revision_++;
 }
@@ -437,12 +437,19 @@ void AudiobookService::stopPlayback() {
 
 void AudiobookService::play() {
   if (!open_ || playing_ || waitingForOutput_) return;
+  // Read once: the reader task may report between reads. A report after this one is caught by tick().
+  const PlaybackProblem problem = currentProblem();
+  // Show an unreachable place first: a Play before tick() has shown it (the player's autoplay) is ignored.
+  if (problem == PlaybackProblem::PlaceUnreachable && shownProblem_ != PlaybackProblem::PlaceUnreachable) return;
   AUDIO_OWNER.claim(audiocore::AudioUser::Audiobook);  // the two never play together
   outputCause_ = audiocore::OutputCause::None;
   if (finished_) {
     loadTrack(0, 0);
-  } else if (currentProblem() != PlaybackProblem::None) {
-    loadTrack(track_, positionMs_.load());  // try the same place again
+  } else if (problem == PlaybackProblem::PlaceUnreachable) {
+    loadTrack(track_, restartAfterFailedSeek(marks_.data(), marks_.size(), track_, positionMs_.load(),
+                                             trackDurationMs_.load()));
+  } else if (problem != PlaybackProblem::None) {
+    loadTrack(track_, positionMs_.load(), /*resume=*/true);  // try the same place again
   }
   // Play once the output can be heard, so nothing is skipped.
   requestOutput();
@@ -493,8 +500,10 @@ void AudiobookService::toggle() {
 
 void AudiobookService::seekBy(const int32_t seconds) {
   if (!open_) return;
-  const int64_t target = static_cast<int64_t>(positionMs_.load()) + static_cast<int64_t>(seconds) * 1000;
   const uint64_t duration = trackDurationMs_.load();
+  // A place past the end of a shortened file counts from the end.
+  const uint64_t from = duration > 0 && positionMs_.load() > duration ? duration : positionMs_.load();
+  const int64_t target = static_cast<int64_t>(from) + static_cast<int64_t>(seconds) * 1000;
   if (duration > 0 && target >= static_cast<int64_t>(duration)) {
     if (track_ + 1u < trackCount()) {
       loadTrack(track_ + 1, 0);
@@ -640,6 +649,8 @@ void AudiobookService::tick() {
   if (problem != PlaybackProblem::None && (playing_ || waitingForOutput_)) {
     if (problem == PlaybackProblem::Track) {
       LOG_ERR("ABK", "Paused: track unreadable");
+    } else if (problem == PlaybackProblem::PlaceUnreachable) {
+      LOG_ERR("ABK", "Paused: cannot play from the place asked for");
     } else {
       LOG_ERR("ABK", "Paused: no audio output, cause %u", static_cast<unsigned>(outputCause_));
     }
@@ -728,7 +739,14 @@ void AudiobookService::readerLoop() {
           trackDurationMs_ = static_cast<uint32_t>(reader->durationMs());
         }
         uint64_t actual = 0;
-        if (!reader->seekMs(command.positionMs, actual)) reader->seekMs(0, actual);
+        const bool seekOk = reader->seekMs(command.positionMs, actual);
+        if (placeUnreachable(seekOk, command.resume, command.positionMs, actual, reader->durationMs())) {
+          // Stop here: playing on from the end, or from 0, would save over the place.
+          LOG_ERR("ABK", "Cannot play track %u from %lu ms (%s)", openTrack,
+                  static_cast<unsigned long>(command.positionMs), seekOk ? "past the end" : "seek failed");
+          reportProblem(PlaybackProblem::PlaceUnreachable, generation);
+          continue;
+        }
         header = MessageHeader{MessageType::TrackStart, reader->codec(), openTrack, generation, actual, aac};
         memcpy(readerPacket_.get(), &header, sizeof(header));
         streaming = sendMessage(sizeof(header));

@@ -32,7 +32,9 @@ struct ChapterTitle {
   char text[CHAPTER_TITLE_CAPACITY] = {};
 };
 
-enum class PlaybackProblem : uint8_t { None, Track, Output };
+// PlaceUnreachable: the place asked for cannot be reached (a read error, or a file shorter than the place). Nothing
+// plays; Play starts its chapter, or the last chapter that starts before the file's end.
+enum class PlaybackProblem : uint8_t { None, Track, Output, PlaceUnreachable };
 
 // What the player screen shows; copied out on the main loop.
 struct PlayerSnapshot {
@@ -118,6 +120,7 @@ class AudiobookService {
   };
   struct ReaderCommand {
     uint16_t track;
+    bool resume;  // set: stopping at the end of the file does not count as reaching this place
     uint32_t generation;
     uint64_t positionMs;
   };
@@ -130,7 +133,7 @@ class AudiobookService {
   bool allocate();
   void releaseBuffers();
   void forgetBook();
-  void loadTrack(uint16_t track, uint64_t positionMs);
+  void loadTrack(uint16_t track, uint64_t positionMs, bool resume = false);
   bool startPlayback();
   // Asks OUTPUT_LINK for the output; Start for the first request after open().
   void requestOutput();
@@ -176,6 +179,7 @@ class AudiobookService {
   audiocore::OutputCause outputCause_ = audiocore::OutputCause::None;
   bool settingsUnsaved_ = false;
   size_t shownChapter_ = 0;
+  // The problem the screen shows, set by tick(). play() also reads it: an unreachable place is shown before Play acts.
   PlaybackProblem shownProblem_ = PlaybackProblem::None;
   uint32_t revision_ = 0;
   unsigned long lastSaveMs_ = 0;

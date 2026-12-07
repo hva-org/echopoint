@@ -76,6 +76,52 @@ TEST(BookModel, ChapterSeekStaysInsideTheChapter) {
   EXPECT_EQ(chapterSeekOffsetMs(36000000, 250), 9000000u);
 }
 
+TEST(BookModel, AFailedSeekIsAFailedResume) {
+  EXPECT_TRUE(placeUnreachable(false, false, 5000, 0, 60000));
+  EXPECT_TRUE(placeUnreachable(false, true, 5000, 0, 60000));
+}
+
+TEST(BookModel, AResumeMovedToTheEndOfAShorterTrackFails) {
+  // The saved place is past the end of a file that was shortened: the seek stops at the end.
+  EXPECT_TRUE(placeUnreachable(true, true, 90000, 60000, 60000));
+  // A resume inside the track plays.
+  EXPECT_FALSE(placeUnreachable(true, true, 30000, 29954, 60000));
+}
+
+TEST(BookModel, OnlyAResumeCountsTheEndAsAFailure) {
+  // A seek the user asked for may reach the end: the track then ends as usual.
+  EXPECT_FALSE(placeUnreachable(true, false, 90000, 60000, 60000));
+}
+
+TEST(BookModel, AStartOrAnUnknownLengthNeverFails) {
+  // Opening a book with no saved place resumes at 0: a track with no audio then just ends.
+  EXPECT_FALSE(placeUnreachable(true, true, 0, 60000, 60000));
+  EXPECT_FALSE(placeUnreachable(true, true, 90000, 0, 0));
+}
+
+TEST(BookModel, PlayAfterAFailedResumeStartsTheChapterOfThePlace) {
+  const ChapterMark marks[] = {{0, 0}, {0, 60000}, {1, 0}, {1, 30000}, {1, 90000}};
+  EXPECT_EQ(restartAfterFailedSeek(marks, 5, 0, 70000, 120000), 60000u);
+  EXPECT_EQ(restartAfterFailedSeek(marks, 5, 1, 45000, 100000), 30000u);
+  // The file is now 80 s long: the chapter at 90 s is past its end, so the one before starts.
+  EXPECT_EQ(restartAfterFailedSeek(marks, 5, 1, 95000, 80000), 30000u);
+  // An unknown length takes the chapter of the place.
+  EXPECT_EQ(restartAfterFailedSeek(marks, 5, 1, 95000, 0), 90000u);
+  // No chapter in the track: its start.
+  EXPECT_EQ(restartAfterFailedSeek(marks, 5, 2, 5000, 60000), 0u);
+  EXPECT_EQ(restartAfterFailedSeek(marks, 0, 0, 5000, 60000), 0u);
+}
+
+TEST(BookModel, ClockShowsHoursOnlyFromAnHourOn) {
+  char out[16];
+  formatClock(out, sizeof(out), 245000);
+  EXPECT_STREQ(out, "4:05");
+  formatClock(out, sizeof(out), 3845000);
+  EXPECT_STREQ(out, "1:04:05");
+  formatClock(out, sizeof(out), 999);
+  EXPECT_STREQ(out, "0:00");
+}
+
 TEST(BookModel, ChapterMinutesChangeTogetherOnceAMinute) {
   // A 90 s chapter: both labels hold for the whole first minute, then move
   // together, so the screen repaints once a minute rather than twice.
