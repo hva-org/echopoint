@@ -95,3 +95,7 @@ add_test(NAME panel_wiring
 # under the read-aloud card.
 add_test(NAME now_playing_wiring
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_now_playing_wiring.py)
+
+# The log lines of the read-aloud code, so a move between files cannot change, add or drop one unnoticed.
+add_test(NAME log_inventory
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_log_inventory.py)

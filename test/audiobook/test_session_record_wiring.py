@@ -21,6 +21,13 @@ or precede, and fails when the call moves to the wrong side or disappears.
     injectSessionFault(), are inside #ifdef CROSSPOINT_SERIAL_TEST_HOOKS.
 (11) closeAll() in src/audio/AudioOwner.cpp calls AUDIOBOOK.close(), and READ_ALOUD.stop() inside
     #if CROSSPOINT_TTS, so every session has ended when check 6's sessionBeforeSleep() runs.
+(12) silenceForSleep() in src/audio/AudioOwner.cpp calls AUDIOBOOK.pause(), and READ_ALOUD.stop() inside
+    #if CROSSPOINT_TTS, so no session plays through the sleep screen.
+(13) Each feature claims the speaker as its own user: ReadAloudService::startTts() claims
+    AudioUser::ReadAloud and not ReadAlong, and ReadAloudService::startNarrationSession() claims
+    AudioUser::ReadAlong and not ReadAloud (the pairs are in START_CHECKS).
+(14) Each of those starts stops an open session before its first AUDIO_OWNER.claim(), so the two features never
+    hold the speaker together (the stop pattern is STOP_OPEN_SESSION).
 
 A function is read from its column-0 definition line to the next column-0 closing brace (or to the end of a
 one-line body), so the files must stay clang-formatted. Comments are ignored; string literals are ignored
@@ -466,7 +473,80 @@ def check_11(files):
     return problems
 
 
-CHECKS = (check_1, check_2, check_3, check_4, check_5, check_6, check_7, check_8, check_9, check_10, check_11)
+def check_12(files):
+    src = files[OWNER]
+    problems = []
+    span = src.body("silenceForSleep", 12, problems)
+    if span is None:
+        return problems
+    if not src.find(r"\bAUDIOBOOK\.pause\s*\(\s*\)", span):
+        problems.append(f"(12) {src.rel}: silenceForSleep() does not call AUDIOBOOK.pause()")
+    stops = [pos for pos in src.find(r"\bREAD_ALOUD\.stop\s*\(\s*\)", span) if src.inside(pos, TTS_GUARD)]
+    if not stops:
+        problems.append(f"(12) {src.rel}: silenceForSleep() does not call READ_ALOUD.stop() inside #if CROSSPOINT_TTS")
+    return problems
+
+
+# (file, function, the user it claims for, the other feature's user). Point a row at a moved function here.
+START_CHECKS = (
+    (READ_ALOUD, "ReadAloudService::startTts", "ReadAloud", "ReadAlong"),
+    (NARRATION, "ReadAloudService::startNarrationSession", "ReadAlong", "ReadAloud"),
+)
+# The call in a start that stops the session that is open.
+STOP_OPEN_SESSION = r"\bstop\s*\(\s*\)"
+
+
+def _claim(user):
+    return rf"\bAUDIO_OWNER\.claim\s*\(\s*audiocore::AudioUser::{user}\s*\)"
+
+
+def check_13(files):
+    problems = []
+    for rel, function, own, other in START_CHECKS:
+        src = files[rel]
+        span = src.body(function, 13, problems)
+        if span is None:
+            continue
+        if not src.find(_claim(own), span):
+            problems.append(f"(13) {rel}: {function}() does not claim AudioUser::{own}")
+        problems += [
+            f"(13) {src.where(pos)}: {function}() claims AudioUser::{other}" for pos in src.find(_claim(other), span)
+        ]
+    return problems
+
+
+def check_14(files):
+    problems = []
+    for rel, function, _, _ in START_CHECKS:
+        src = files[rel]
+        found = definitions(src.clean, function)
+        if len(found) != 1:
+            continue  # check 13 reports it
+        span = found[0][1:]
+        claims = src.find(r"\bAUDIO_OWNER\.claim\s*\(", span)
+        if not claims:
+            continue  # check 13 reports it
+        if not any(pos < claims[0] for pos in src.find(STOP_OPEN_SESSION, span)):
+            problems.append(f"(14) {src.where(claims[0])}: {function}() does not stop an open session before it claims")
+    return problems
+
+
+CHECKS = (
+    check_1,
+    check_2,
+    check_3,
+    check_4,
+    check_5,
+    check_6,
+    check_7,
+    check_8,
+    check_9,
+    check_10,
+    check_11,
+    check_12,
+    check_13,
+    check_14,
+)
 
 
 def check_files(texts):
@@ -689,6 +769,13 @@ bool AudiobookService::open(const std::string& path) {
 void AudiobookService::close() { saveProgress(); }
 """,
     READ_ALOUD: """\
+Error ReadAloudService::startTts(const Config& requested) {
+  if (state_.load() != State::Idle) stop();
+  // The audiobook stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
+  return Error::None;
+}
+
 void ReadAloudService::finishLoading() {
   LOG_INF("TTS", "Memory after load");
   audiobook::sampleSessionNow();
@@ -696,7 +783,10 @@ void ReadAloudService::finishLoading() {
 """,
     NARRATION: """\
 Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
+  if (state_.load() != State::Idle) stop();
   LOG_INF("TTS", "Narration start");
+  // The audiobook stops first: the two never play together.
+  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
   audiobook::sampleSessionNow();
   return Error::None;
 }
@@ -1046,6 +1136,50 @@ class PlantedTreeTest(unittest.TestCase):
                     "  READ_ALOUD.stop();  // joins its tasks\n",
                 ),
                 "missing": (OWNER, "void closeAll() {", "void closeEverything() {"),
+            },
+        )
+
+    def test_12_sleep_silences_both_features(self):
+        guarded_stop = "#if CROSSPOINT_TTS\n  READ_ALOUD.stop();\n#endif\n}\n\nvoid closeAll"
+        self.assertEachOnly(
+            12,
+            {
+                "no audiobook pause": (OWNER, "  AUDIOBOOK.pause();\n", ""),
+                # The stop in closeAll() does not stand in for this one.
+                "no read-aloud stop": (OWNER, guarded_stop, "}\n\nvoid closeAll"),
+                "stop outside the TTS guard": (OWNER, guarded_stop, "  READ_ALOUD.stop();\n}\n\nvoid closeAll"),
+                "missing": (OWNER, "void silenceForSleep() {", "void silenceEverything() {"),
+            },
+        )
+
+    def test_13_each_start_claims_its_own_user(self):
+        voice = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);\n"
+        narration = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);\n"
+        self.assertEachOnly(
+            13,
+            {
+                "voice start claims nothing": (READ_ALOUD, voice, ""),
+                "narration start claims nothing": (NARRATION, narration, ""),
+                "voice start claims the narration user": (READ_ALOUD, voice, narration),
+                "narration start claims the voice user": (NARRATION, narration, voice),
+                "voice start claims both": (READ_ALOUD, voice, voice + narration),
+                "voice start missing": (READ_ALOUD, "ReadAloudService::startTts(", "ReadAloudService::startVoice("),
+            },
+        )
+
+    def test_14_each_start_stops_the_open_session_before_it_claims(self):
+        stop = "  if (state_.load() != State::Idle) stop();\n"
+        why = "  // The audiobook stops first: the two never play together.\n"
+        voice = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);\n"
+        narration = "  AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);\n"
+        log = '  LOG_INF("TTS", "Narration start");\n'
+        self.assertEachOnly(
+            14,
+            {
+                "voice start without the stop": (READ_ALOUD, stop, ""),
+                "narration start without the stop": (NARRATION, stop, ""),
+                "voice stop after the claim": (READ_ALOUD, stop + why + voice, why + voice + stop),
+                "narration stop after the claim": (NARRATION, stop + log + why + narration, log + why + narration + stop),
             },
         )
 
