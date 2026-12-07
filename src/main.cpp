@@ -1296,7 +1296,7 @@ void loop() {
           logSerial.print("AUDIO_FAULT_ERR\n");
         }
       } else if (cmd.startsWith("HEAP_HOLD ")) {
-        // CMD:HEAP_HOLD <KB>|off: holds internal RAM down to <KB> free, to test the read-aloud memory pause.
+        // CMD:HEAP_HOLD <KB>|off: holds internal RAM down to <KB> free, to test the read-aloud low-memory hold.
         String argument = cmd.substring(10);
         argument.trim();
         char reply[48];

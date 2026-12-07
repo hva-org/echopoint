@@ -6,10 +6,19 @@
 
 namespace audiocore {
 
-// At or below either, the reader holds read aloud: no highlight and no page turns. EpubReaderActivity asserts
-// that its RENDER_MIN_FREE_HEAP and BACKGROUND_BUILD_MIN_MAX_ALLOC equal these.
+// At or below either, the reader moves the read-aloud view (highlight, page turns) only every few seconds; the
+// speech goes on. EpubReaderActivity asserts that its RENDER_MIN_FREE_HEAP and BACKGROUND_BUILD_MIN_MAX_ALLOC
+// equal these.
 inline constexpr size_t READER_FREE_GATE = 24 * 1024;
 inline constexpr size_t READER_LARGEST_GATE = 16 * 1024;
+
+// Under either, the reader does not move the read-aloud view at all.
+// The 4 Plus log of 2026-12-08 shows renders and build steps going through at 19.3 KB free and a 10.2 KB
+// largest block; epdiy's only internal-only frame buffer is about 2.5 KB plus a byte per line.
+inline constexpr size_t READER_FREE_FLOOR = 12 * 1024;
+inline constexpr size_t READER_LARGEST_FLOOR = 8 * 1024;
+static_assert(READER_FREE_FLOOR < READER_FREE_GATE && READER_LARGEST_FLOOR < READER_LARGEST_GATE,
+              "the floor is under the gate");
 
 struct HeapFigures {
   size_t internalFree = 0;

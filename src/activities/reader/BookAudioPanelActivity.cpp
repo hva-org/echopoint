@@ -189,8 +189,6 @@ void BookAudioPanelActivity::lineTexts(const Shown now, char (&state)[LINE_CAP],
       break;
     case Shown::Paused:
       text = tr(STR_AUDIOBOOK_PAUSED);
-      if (READ_ALOUD.lastError() == Error::LowMemory) text = tr(STR_TTS_PAUSED_LOW_MEMORY);
-      if (READ_ALOUD.lastError() == Error::ShadingStalled) text = tr(STR_TTS_PAUSED_SHADING);
       break;
     case Shown::Idle:
     case Shown::OtherStarting:
