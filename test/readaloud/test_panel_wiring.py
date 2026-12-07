@@ -1,0 +1,106 @@
+"""The calls that tie each read-aloud panel to its feature, in src/activities/reader/EpubReaderActivity.cpp.
+Each check fails when its call disappears from its function:
+
+(1) onReaderMenuConfirm() opens the Read Aloud panel for the voice and the Book narration panel for the
+    narration: swapped, each panel would start the other feature.
+(2) openReadAloudPanel() starts the panel's own feature on its Start result.
+(3) prepareReadAloudStart() readies the feature it was given, not one of its own choosing.
+(4) restartReadAloud() keeps the session's feature: a settings change never switches the voice and the
+    narration.
+
+A function is read from its column-0 definition line to the next column-0 closing brace, so the file must
+stay clang-formatted. Comments are ignored.
+"""
+
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+READER = "src/activities/reader/EpubReaderActivity.cpp"
+
+_COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
+
+# (check, function, required patterns, what is missing)
+CHECKS = (
+    (1, "EpubReaderActivity::onReaderMenuConfirm",
+     (r"MenuAction::READ_ALOUD_PANEL\s*:\s*openReadAloudPanel\s*\(\s*readaloud::Feature::Voice\s*\)",
+      r"MenuAction::READ_ALONG_PANEL\s*:\s*openReadAloudPanel\s*\(\s*readaloud::Feature::Narration\s*\)"),
+     "does not open each panel with its own feature"),
+    (2, "EpubReaderActivity::openReadAloudPanel", (r"\bstartReadAloud\s*\(\s*feature\s*\)",),
+     "does not start the panel's feature (startReadAloud(feature))"),
+    (3, "EpubReaderActivity::prepareReadAloudStart", (r"\breadAloud\.prepare\s*\([^;]*,\s*feature\s*\)",),
+     "does not prepare the feature it was given"),
+    (4, "EpubReaderActivity::restartReadAloud", (r"\breadAloud\.prepare\s*\([^;]*,\s*readAloud\.feature\s*\(\s*\)\s*\)",),
+     "does not keep the session's feature"),
+)
+
+
+def body(text, name):
+    """The body of the one column-0 definition of `name`, or None."""
+    found = []
+    for m in re.finditer(rf"(?m)^[^\n]*\b{re.escape(name)}\s*\(", text):
+        if m.group(0).startswith((" ", "\t")):
+            continue
+        open_brace = text.find("{", m.end())
+        semicolon = text.find(";", m.end())
+        if open_brace < 0 or (0 <= semicolon < open_brace):
+            continue  # a declaration
+        close = re.compile(r"(?m)^\}[ \t]*$").search(text, open_brace)
+        if close:
+            found.append(text[open_brace : close.end()])
+    return found[0] if len(found) == 1 else None
+
+
+def check_text(text):
+    """Every broken rule in the reader's source; empty when the wiring holds."""
+    clean = _COMMENTS.sub("", text)
+    problems = []
+    for number, function, patterns, missing in CHECKS:
+        span = body(clean, function)
+        if span is None:
+            problems.append(f"({number}) no single definition of {function}()")
+            continue
+        if not all(re.search(p, span) for p in patterns):
+            problems.append(f"({number}) {function}() {missing}")
+    return problems
+
+
+def repository():
+    return (ROOT / READER).read_text(encoding="utf-8")
+
+
+class RepositoryTest(unittest.TestCase):
+    def test_the_panels_are_wired(self):
+        problems = check_text(repository())
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+
+class RevertTest(unittest.TestCase):
+    """Each rule's line changed in the real source fails that rule alone."""
+
+    def assertOnly(self, number, pattern, replacement=""):
+        text, count = re.subn(pattern, replacement, repository())
+        self.assertEqual(count, 1, f"the pattern for check {number} must match once")
+        problems = check_text(text)
+        self.assertTrue(problems, f"check {number} passed without its line")
+        self.assertEqual([p for p in problems if not p.startswith(f"({number})")], [], problems)
+
+    def test_1_panels_swapped(self):
+        self.assertOnly(1, r"openReadAloudPanel\(readaloud::Feature::Voice\)",
+                        "openReadAloudPanel(readaloud::Feature::Narration)")
+
+    def test_2_start_ignores_the_panel(self):
+        self.assertOnly(2, r"startReadAloud\(feature\);", "startReadAloud(readAloud.chooseFeature(*epub));")
+
+    def test_3_prepare_chooses_its_own(self):
+        self.assertOnly(3, r"readAloud\.prepare\(\*epub, firstPage, feature\)",
+                        "readAloud.prepare(*epub, firstPage, readAloud.chooseFeature(*epub))")
+
+    def test_4_restart_switches_feature(self):
+        self.assertOnly(4, r"readAloud\.prepare\(\*epub, firstPage, readAloud\.feature\(\)\)",
+                        "readAloud.prepare(*epub, firstPage, readAloud.chooseFeature(*epub))")
+
+
+if __name__ == "__main__":
+    unittest.main()
