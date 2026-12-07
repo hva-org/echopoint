@@ -449,9 +449,7 @@ void ReadAloudService::freeSession() {
   OUTPUT_LINK.releaseChannel(user());  // also after a failed start; the session's tasks have stopped
 }
 
-audiocore::AudioUser ReadAloudService::user() const {
-  return mode_ == Mode::Narration ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
-}
+audiocore::AudioUser ReadAloudService::user() const { return userOf(feature()); }
 
 Error ReadAloudService::checkOutput() {
   const audiocore::OutputCause cause = OUTPUT_LINK.open() ? OUTPUT_LINK.refusalAtOnce() : audiocore::OutputCause::NoBus;

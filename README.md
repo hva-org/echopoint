@@ -89,11 +89,13 @@ The menus on the device still say "CrossPoint".
   the output; the output buttons in the player and the control center show its
   state and open it. If the headphones drop out, playback pauses until you
   press Play.
-- **Control center**: swipe down from the top edge for the audiobook card and,
-  while an EPUB book is open, the read-aloud card above it.
-  Each card shows what is playing and has its play, pause and skip buttons
-  below it. You can also move in the chapter, change the volume and open the
-  output settings.
+- **Control center**: swipe down from the top edge for one audio card. Read
+  aloud shows while it reads; otherwise an open audiobook's card shows, also
+  when it is paused. With neither, an open EPUB book shows the read-aloud
+  card, and other screens show the audiobook card. The card shows what is playing and has its
+  play, pause and skip buttons below it. You can also move in the chapter,
+  change the volume and open the output settings. While an audiobook is open,
+  start read aloud from the reader menu, which asks first.
 - **Power button**: set a short click or a double click to play or pause the
   open book, or reading aloud, from any screen.
 - **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch

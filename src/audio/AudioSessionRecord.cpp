@@ -202,20 +202,6 @@ void perform(SessionRecorder::Work work, const uint32_t nowMs) {
   recorder.cardWritten(ok, endMs);
 }
 
-const char* featureLabel(const AudioUser user) {
-  switch (user) {
-    case AudioUser::Audiobook:
-      return tr(STR_AUDIOBOOK_NAME_AUDIOBOOK);
-    case AudioUser::ReadAloud:
-      return tr(STR_AUDIOBOOK_NAME_READ_ALOUD);
-    case AudioUser::ReadAlong:
-      return tr(STR_AUDIOBOOK_NAME_NARRATION);
-    case AudioUser::None:
-      break;
-  }
-  return "";
-}
-
 const char* resetLabel(const audiocore::ResetWord word) {
   switch (word) {
     case audiocore::ResetWord::Crash:
@@ -409,7 +395,7 @@ bool sessionReportSaved() { return reportSaved; }
 
 size_t sessionReportSentence(char* out, const size_t cap) {
   if (!screen.show || out == nullptr || cap == 0) return 0;
-  const char* name = featureLabel(finding.record.user);
+  const char* name = userName(finding.record.user);
   int written = 0;
   switch (screen.sentence) {
     case audiocore::ReportSentence::PowerLost:

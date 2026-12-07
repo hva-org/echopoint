@@ -137,6 +137,15 @@ target_link_libraries(AudioOwnerCoreTest PRIVATE
 )
 gtest_discover_tests(AudioOwnerCoreTest)
 
+# The control center's one audio card: which one it shows when it opens.
+add_executable(NowPlayingTest NowPlayingTest.cpp)
+target_include_directories(NowPlayingTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(NowPlayingTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(NowPlayingTest)
+
 add_executable(NarrationMemoryTest NarrationMemoryTest.cpp)
 target_include_directories(NarrationMemoryTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
 target_link_libraries(NarrationMemoryTest PRIVATE
