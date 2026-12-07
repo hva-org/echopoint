@@ -522,6 +522,39 @@ TEST(OutputRulesTest, UsbParksLikeTheSpeakerAndLeavesUsbMode) {
 
 #endif  // ECHOPOINT_USB_DAC
 
+#if defined(ECHOPOINT_USB_DAC)
+
+TEST(OutputRulesTest, UsbReserveIsTheSessionCostLessTheFreedChannel) {
+  constexpr audiocore::UsbSessionCost COST{26000, 9000};
+  constexpr uint32_t CHANNEL = 11520;
+  const auto none = audiocore::usbSessionReserve(OutputKind::UsbDac, false, COST, false, CHANNEL);
+  EXPECT_EQ(none.internalBytes, 26000u);
+  EXPECT_EQ(none.dmaBytes, 9000u);
+  // The channel's DMA ring is internal RAM too: both figures drop by its size.
+  const auto freed = audiocore::usbSessionReserve(OutputKind::UsbDac, false, COST, true, CHANNEL);
+  EXPECT_EQ(freed.internalBytes, 26000u - CHANNEL);
+  EXPECT_EQ(freed.dmaBytes, 0u);  // 9000 < 11520: never negative
+}
+
+#else
+
+TEST(OutputRulesTest, UsbReserveIsZeroInBuildsWithoutTheOutput) {
+  const auto r = audiocore::usbSessionReserve(OutputKind::UsbDac, false, {26000, 9000}, false, 11520);
+  EXPECT_EQ(r.internalBytes, 0u);
+  EXPECT_EQ(r.dmaBytes, 0u);
+}
+
+#endif  // ECHOPOINT_USB_DAC
+
+TEST(OutputRulesTest, UsbReserveIsZeroWithoutAnUnstartedUsbSession) {
+  constexpr audiocore::UsbSessionCost COST{26000, 9000};
+  for (const bool channel : {false, true}) {
+    EXPECT_EQ(audiocore::usbSessionReserve(OutputKind::UsbDac, true, COST, channel, 11520).internalBytes, 0u);
+    EXPECT_EQ(audiocore::usbSessionReserve(OutputKind::Speaker, false, COST, channel, 11520).internalBytes, 0u);
+    EXPECT_EQ(audiocore::usbSessionReserve(OutputKind::Bluetooth, false, COST, channel, 11520).dmaBytes, 0u);
+  }
+}
+
 TEST(OutputRulesTest, UsbIdleExpiresAtExactlyThirtySeconds) {
   using audiocore::usbIdleExpired;
   constexpr uint32_t END = 1000000;

@@ -31,6 +31,10 @@
 // their only caller and decides when each is sent. Features read the queries and
 // call write() from their audio task.
 //
+// USB-C DAC (Plus builds with ECHOPOINT_USB_DAC): a third output. The module is parked in speaker mode with
+// the amplifier off, the I2S channel is deleted, and UsbDacHost carries the samples. write(), startStream(),
+// stopStream() and playTestTone() then go to it; writing_ and the stall count work as for I2S.
+//
 // Threads: everything except write() belongs to the main loop. write() belongs
 // to one audio task, and stopStream() must not run while that task is inside it.
 
@@ -44,6 +48,13 @@
 #include <cstddef>
 #include <cstdint>
 
+// True where the USB-C DAC output is built: the Plus with ECHOPOINT_USB_DAC.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
+#define HAL_AUDIO_USB_DAC 1
+#else
+#define HAL_AUDIO_USB_DAC 0
+#endif
+
 namespace audiobook {
 class OutputLink;
 }
@@ -54,7 +65,7 @@ class HalAudio {
   static constexpr size_t MAX_DEVICES = 12;
   static constexpr size_t WRITE_FRAMES = 128;
 
-  enum class Output : uint8_t { Speaker, Headphones };
+  enum class Output : uint8_t { Speaker, Headphones, UsbDac };
   enum class Link : uint8_t { None, Scanning, Connecting, Connected, Failed };
   enum class Clock : uint8_t { Unchecked, Running, Missing };
   // Why the last link attempt failed: the module's CONNECT TIMEOUT, or no reply in time.
@@ -62,8 +73,12 @@ class HalAudio {
   // A command's result: queued in full, nothing needed, or not queued at all.
   enum class Cmd : uint8_t { Queued, NotNeeded, Refused };
   enum class Probe : uint8_t { Ok, NoClock, NoChannel, WriterBusy };
-  enum class StreamStart : uint8_t { Ok, NoDmaMemory, AmpFailed, WriterBusy };
-  enum class Tone : uint8_t { Played, NoClock, NoDmaMemory, AmpFailed, WriterBusy };
+  // UsbNotReady: USB-C is chosen but its session is not streaming.
+  enum class StreamStart : uint8_t { Ok, NoDmaMemory, AmpFailed, WriterBusy, UsbNotReady };
+  enum class Tone : uint8_t { Played, NoClock, NoDmaMemory, AmpFailed, WriterBusy, UsbNotReady };
+  // The USB session, as UsbDacHost::Stage and ::Fail; Off and None in builds without it.
+  enum class UsbStage : uint8_t { Off, Starting, Waiting, Streaming, Failed };
+  enum class UsbFail : uint8_t { None, Unsupported, PortPowered, RestartNeeded, NoMemory };
 
   struct Device {
     char address[metalio_bt::ADDRESS_LENGTH + 1] = {};
@@ -114,6 +129,23 @@ class HalAudio {
   uint32_t linkDrops() const { return linkDrops_; }
   // Grows by WRITE_TIMEOUT_MS for each short write() while streaming; 0 after a full one.
   uint32_t stallMs() const { return stallMs_.load(); }
+
+#if HAL_AUDIO_USB_DAC
+  UsbStage usbStage() const;
+  // Valid while usbStage() is Failed.
+  UsbFail usbFail() const;
+  // Device detaches and power-watch stops since boot.
+  uint32_t usbDetaches() const;
+  // The USB DAC's name while it is open, else "".
+  const char* usbDeviceName() const;
+  // The I2S channel exists now (its DMA buffers are allocated).
+  bool channelUp() const;
+#else
+  UsbStage usbStage() const { return UsbStage::Off; }
+  UsbFail usbFail() const { return UsbFail::None; }
+  uint32_t usbDetaches() const { return 0; }
+  const char* usbDeviceName() const { return ""; }
+#endif
 
   bool clockConfirmed() const { return clockConfirmed_; }
   // The last check's result, for the Module Log; kept after its stream ends.
@@ -205,6 +237,18 @@ class HalAudio {
   // module clocked the silence out.
   static constexpr size_t PROBE_FRAMES = 2048;
 
+#if HAL_AUDIO_USB_DAC
+  // Stops the USB session and waits for it (bounded). True when it is off.
+  bool stopUsbNow();
+  // Ends the session without waiting.
+  void stopUsbAsync();
+  // Leaving USB-C for another output: ends the session, then re-creates a held channel.
+  void leaveUsb();
+  // 16 kHz samples at `volume` into the USB ring; the count taken.
+  size_t writeUsb(const int16_t* samples, size_t count, uint8_t volume);
+#endif
+  // Resets the stall count after a full write, adds to it after a short one that was not cut by stopStream().
+  void noteWrite(size_t done, size_t count);
   bool openBus();
   bool openI2s();
   // Deleted at once and created again: the fresh channel a stream or a check needs.

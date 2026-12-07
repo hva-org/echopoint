@@ -7,6 +7,10 @@
 #include <cmath>
 #include <cstring>
 
+#if HAL_AUDIO_USB_DAC
+#include "UsbDacHost.h"
+#endif
+
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 #include "MetalioPlusAudio.h"
 
@@ -45,6 +49,22 @@ constexpr int MODULE_UART_TX_PIN = 48;
 int i2sBclk() { return BoardConfig::ACTIVE.audio.bclk; }
 int i2sWs() { return BoardConfig::ACTIVE.audio.lrclk; }
 int i2sDout() { return BoardConfig::ACTIVE.audio.dout; }
+#endif
+
+#if HAL_AUDIO_USB_DAC
+// Fixed gain on the DAC path, on top of the volume curve: line-level DAC dongles are far louder than the
+// module's speaker output. -14 dB as Q15 (32768 * 10^(-14/20)); tuned on the device.
+constexpr int32_t USB_GAIN_Q15 = 6538;
+static_assert(static_cast<int>(UsbDacHost::Stage::Failed) == static_cast<int>(HalAudio::UsbStage::Failed) &&
+                  static_cast<int>(UsbDacHost::Fail::NoMemory) == static_cast<int>(HalAudio::UsbFail::NoMemory),
+              "HalAudio's USB enums mirror UsbDacHost's");
+constexpr uint32_t USB_DRAIN_MS = 100;
+
+// The volume curve's 32-bit slot value as a 16-bit sample, with the USB gain.
+int16_t usbSample(const int16_t sample, const uint8_t volume) {
+  const int32_t scaled = metalio::outputSample(sample, volume) / 65536;
+  return static_cast<int16_t>(static_cast<int64_t>(scaled) * USB_GAIN_Q15 / 32768);
+}
 #endif
 
 // The amplifier is switched by an I2C write, which can fail.
@@ -153,6 +173,24 @@ bool HalAudio::modeKnown() const {
   return moduleMode_ == wanted && queuedMode_ == wanted;
 }
 
+#if HAL_AUDIO_USB_DAC
+bool HalAudio::channelUp() const { return metalio::audioBus().tx != nullptr; }
+HalAudio::UsbStage HalAudio::usbStage() const { return static_cast<UsbStage>(usbDac.stage()); }
+HalAudio::UsbFail HalAudio::usbFail() const { return static_cast<UsbFail>(usbDac.cause()); }
+uint32_t HalAudio::usbDetaches() const { return usbDac.detaches(); }
+const char* HalAudio::usbDeviceName() const { return usbDac.deviceName(); }
+bool HalAudio::stopUsbNow() { return usbDac.stopNow(); }
+void HalAudio::stopUsbAsync() { usbDac.stopAsync(); }
+
+void HalAudio::leaveUsb() {
+  // A stream still open on USB-C ends with the session.
+  if (streaming_.exchange(false)) LOG_ERR("AUD", "Left USB-C with a stream open");
+  // The session's transfers hold the DMA RAM the I2S channel needs.
+  if (!usbDac.stopNow()) LOG_ERR("AUD", "The USB-C session did not stop in time");
+  if (channelHeld_ && !renewI2s()) LOG_ERR("AUD", "The I2S channel could not be re-created after USB-C");
+}
+#endif
+
 bool HalAudio::awaitsLateConnect() const {
   return lateConnectWatch_ && static_cast<int32_t>(millis() - lateConnectUntilMs_) < 0;
 }
@@ -253,6 +291,15 @@ void HalAudio::queueHeadsetMode(const bool forScan) {
 
 HalAudio::Cmd HalAudio::selectOutput(const Output output) {
   if (!open_) return Cmd::Refused;
+#if HAL_AUDIO_USB_DAC
+  if (output == Output::UsbDac && output_ == Output::UsbDac) {
+    usbDac.startAsync();  // does nothing while a session runs
+    return Cmd::Queued;
+  }
+  // A USB stream belongs to its holder, which the output change paused first.
+  if (output == Output::UsbDac && streaming_.load()) return Cmd::Refused;
+  if (output_ == Output::UsbDac) leaveUsb();
+#endif
   if (output == output_) {
     // Clearing the queue here could drop a queued AT+PP=1 or a mode switch.
     if (output == Output::Speaker && queuedMode_ == ModuleMode::Speaker) return Cmd::NotNeeded;
@@ -269,29 +316,38 @@ HalAudio::Cmd HalAudio::selectOutput(const Output output) {
   const bool connectRunning = (connectPending_ || link_ == Link::Connecting) && !connectQueued;
   clearQueue();
   // Headset mode is queued by the connect or scan that follows.
-  const bool speakerMode = output == Output::Speaker && moduleMode_ != ModuleMode::Speaker;
+  // USB-C parks the module in speaker mode too; its amplifier stays off.
+  const bool speakerMode = output != Output::Headphones && moduleMode_ != ModuleMode::Speaker;
   if (speakerMode && !hasRoom(2)) return Cmd::Refused;
   output_ = output;
   forgetClock();
-  lateConnectWatch_ = output == Output::Speaker && connectRunning;
+  lateConnectWatch_ = output != Output::Headphones && connectRunning;
   lateConnectUntilMs_ = millis() + btmod::CONNECT_TIMEOUT_MS;
-  if (output == Output::Speaker) {
+  if (output != Output::Headphones) {
     setLink(Link::None);
     if (speakerMode) {
       queueSpeakerMode();
-    } else if (streaming_.load()) {
+    } else if (output == Output::Speaker && streaming_.load()) {
       switchAmplifier(true);
     }
   } else {
     if (streaming_.load()) switchAmplifier(false);
     setLink(moduleMode_ == ModuleMode::Headset && headsetConnected_ ? Link::Connected : Link::None);
   }
+#if HAL_AUDIO_USB_DAC
+  if (output == Output::UsbDac) {
+    deleteI2s();  // keeps the module UART; the USB transfers take this memory
+    usbDac.startAsync();
+    revision_++;
+    return Cmd::Queued;
+  }
+#endif
   revision_++;
   return speakerMode ? Cmd::Queued : Cmd::NotNeeded;
 }
 
 HalAudio::Cmd HalAudio::renewSpeakerMode() {
-  if (!open_ || output_ != Output::Speaker) return Cmd::Refused;
+  if (!open_ || output_ == Output::Headphones) return Cmd::Refused;
   // A switch to the speaker still queued sends these commands anyway.
   if (queuedMode_ == ModuleMode::Speaker && moduleMode_ != ModuleMode::Speaker) return Cmd::NotNeeded;
   clearQueue();
@@ -586,6 +642,19 @@ HalAudio::StreamStart HalAudio::startStream() {
   if (streaming_.load()) return StreamStart::Ok;
   // A writer still inside write() holds the channel, which renewI2s() would then reuse.
   if (writing_.load()) return StreamStart::WriterBusy;
+#if HAL_AUDIO_USB_DAC
+  if (output_ == Output::UsbDac) {
+    const auto stage = usbDac.stage();
+    if (stage != UsbDacHost::Stage::Streaming) {
+      LOG_ERR("AUD", "USB-C stream start: session stage %u", static_cast<unsigned>(stage));
+      return StreamStart::UsbNotReady;
+    }
+    stallMs_.store(0);
+    streaming_.store(true);
+    revision_++;
+    return StreamStart::Ok;
+  }
+#endif
   // A fresh channel for every stream, created while the module clocks in its
   // current mode.
   if (!renewI2s() || !metalio::startAudio(this, false)) {
@@ -613,6 +682,13 @@ HalAudio::StreamStart HalAudio::startStream() {
 
 bool HalAudio::holdChannel() {
   if (!open_) return false;
+#if HAL_AUDIO_USB_DAC
+  // USB-C has no channel; leaving USB-C creates it for a holder that still has it.
+  if (output_ == Output::UsbDac) {
+    channelHeld_ = true;
+    return true;
+  }
+#endif
   if (!openI2s()) {
     LOG_ERR("AUD", "The I2S channel could not be created");
     return false;
@@ -629,6 +705,17 @@ void HalAudio::releaseChannel() {
 
 void HalAudio::stopStream() {
   if (!streaming_.exchange(false)) return;
+#if HAL_AUDIO_USB_DAC
+  if (output_ == Output::UsbDac) {
+    // The session stays up and sends silence; the idle rule ends it.
+    const uint32_t waitStart = millis();
+    while (writing_.load() && millis() - waitStart < 3 * WRITE_TIMEOUT_MS) delay(1);
+    usbDac.drain(USB_DRAIN_MS);
+    stallMs_.store(0);  // after the writer's last count
+    revision_++;
+    return;
+  }
+#endif
   switchAmplifier(false);
   // A write ends within one 100 ms block once streaming_ is false.
   const uint32_t start = millis();
@@ -652,6 +739,14 @@ size_t HalAudio::write(const int16_t* samples, const size_t count, const uint8_t
     writing_.store(false);
     return 0;
   }
+#if HAL_AUDIO_USB_DAC
+  if (output_ == Output::UsbDac) {
+    const size_t taken = writeUsb(samples, count, volume);
+    noteWrite(taken, count);
+    writing_.store(false);
+    return taken;
+  }
+#endif
   auto tx = metalio::audioBus().tx;
   int32_t* slots = slots_;
   size_t done = 0;
@@ -669,15 +764,35 @@ size_t HalAudio::write(const int16_t* samples, const size_t count, const uint8_t
     done += written / (2 * sizeof(int32_t));
     if (err != ESP_OK || written < frames * 2 * sizeof(int32_t)) break;
   }
+  noteWrite(done, count);
+  writing_.store(false);
+  return done;
+}
+
+void HalAudio::noteWrite(const size_t done, const size_t count) {
   // A short write after stopStream() is not a stall.
   if (done == count) {
     stallMs_.store(0);
   } else if (streaming_.load()) {
     stallMs_.fetch_add(WRITE_TIMEOUT_MS);
   }
-  writing_.store(false);
+}
+
+#if HAL_AUDIO_USB_DAC
+size_t HalAudio::writeUsb(const int16_t* samples, const size_t count, const uint8_t volume) {
+  int16_t block[WRITE_FRAMES];
+  size_t done = 0;
+  while (done < count && streaming_.load()) {
+    const size_t frames = count - done < WRITE_FRAMES ? count - done : WRITE_FRAMES;
+    for (size_t i = 0; i < frames; i++) block[i] = usbSample(samples[done + i], volume);
+    // Waits up to 100 ms for ring space, as the I2S write does for the DMA.
+    const size_t taken = usbDac.write(block, frames);
+    done += taken;
+    if (taken < frames) break;
+  }
   return done;
 }
+#endif
 
 HalAudio::Tone HalAudio::playTestTone(const uint32_t durationMs, const uint8_t volume) {
   if (!open_ || streaming_.load()) return Tone::WriterBusy;
@@ -693,6 +808,13 @@ HalAudio::Tone HalAudio::playTestTone(const uint32_t durationMs, const uint8_t v
     case StreamStart::WriterBusy:
       addLog('!', "test tone: writer busy");
       return Tone::WriterBusy;
+    case StreamStart::UsbNotReady:
+#if HAL_AUDIO_USB_DAC
+      addLog('!', "test tone: USB-C not ready");
+      return Tone::UsbNotReady;
+#else
+      return Tone::WriterBusy;  // never started without USB-C
+#endif
   }
   constexpr float TONE_HZ = 1000.0f;
   int16_t block[WRITE_FRAMES];

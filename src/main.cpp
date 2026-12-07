@@ -809,8 +809,8 @@ void setup() {
 
   gpio.begin();
   powerManager.begin();
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
-  // A USB-C DAC test cut short by a reset leaves the charger's boost on.
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
+  // A USB-C DAC session cut short by a reset leaves the charger's boost on.
   if (BoardConfig::isMetalioEInk4Plus() && echopoint::metalio_plus_usb::recoverAfterReset()) {
     LOG_INF("USBDAC", "Boost left on by the last session: turned off, charging on");
   }

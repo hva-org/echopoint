@@ -1,6 +1,6 @@
 #include "UsbDacHost.h"
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
 
 #include <Arduino.h>
 #include <Logging.h>

@@ -292,7 +292,24 @@ bool ReadAloudService::allocateNarration() {
       static_cast<unsigned>(dma.largestBlockBytes));
   const audiocore::HeapFigures have{internal.freeBytes, internal.largestBlockBytes, dma.freeBytes,
                                     dma.largestBlockBytes};
-  const audiocore::Shortfall shortOf = audiocore::shortfall(have, NARRATION_FLOORS);
+#if ECHOPOINT_USB_DAC
+  // USB-C: the session that starts after this gate takes its memory too.
+  const audiocore::MemoryReserve reserve = OUTPUT_LINK.readAloudReserve();
+  audiocore::MemoryFloors floors = NARRATION_FLOORS;
+  floors.internalFree += reserve.internalBytes;
+  floors.dmaFree += reserve.dmaBytes;
+  LOG_INF("TTS",
+          "Narration gate: internal free %u largest %u, DMA free %u; floors internal %u largest %u, DMA %u largest "
+          "%u; USB-C reserve internal %u DMA %u",
+          static_cast<unsigned>(have.internalFree), static_cast<unsigned>(have.internalLargest),
+          static_cast<unsigned>(have.dmaFree), static_cast<unsigned>(floors.internalFree),
+          static_cast<unsigned>(floors.internalLargest), static_cast<unsigned>(floors.dmaFree),
+          static_cast<unsigned>(floors.dmaLargest), static_cast<unsigned>(reserve.internalBytes),
+          static_cast<unsigned>(reserve.dmaBytes));
+#else
+  const audiocore::MemoryFloors& floors = NARRATION_FLOORS;
+#endif
+  const audiocore::Shortfall shortOf = audiocore::shortfall(have, floors);
   if (shortOf.which != audiocore::MemoryShort::None) {
     // A session that started here would play under the reader's gates: no highlight, no page turns.
     narrationShortfall_ = shortOf;

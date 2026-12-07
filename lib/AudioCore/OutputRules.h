@@ -26,6 +26,32 @@ inline bool usbIdleExpired(const bool streaming, const uint32_t lastStreamEndMs,
   return !streaming && static_cast<int32_t>(now - lastStreamEndMs) >= static_cast<int32_t>(USB_IDLE_MS);
 }
 
+// What a USB-C session takes from the heap, internal and DMA-capable RAM (the DMA part is internal too).
+struct UsbSessionCost {
+  uint32_t internalBytes;
+  uint32_t dmaBytes;
+};
+
+// Memory a feature must leave free for a session that has not started yet.
+struct MemoryReserve {
+  uint32_t internalBytes = 0;
+  uint32_t dmaBytes = 0;
+};
+
+// With USB-C chosen and no session up, the session's cost less the I2S channel's DMA ring that USB mode
+// frees when that channel is allocated now. Nothing in other builds or once the session is up (its memory
+// is gone from the free figures already).
+inline MemoryReserve usbSessionReserve(const OutputKind chosen, const bool sessionUp, const UsbSessionCost cost,
+                                       const bool channelUp, const uint32_t channelBytes) {
+  MemoryReserve reserve;
+  if constexpr (!HAS_USB_DAC) return reserve;
+  if (chosen != OutputKind::UsbDac || sessionUp) return reserve;
+  const uint32_t freed = channelUp ? channelBytes : 0;
+  reserve.internalBytes = cost.internalBytes > freed ? cost.internalBytes - freed : 0;
+  reserve.dmaBytes = cost.dmaBytes > freed ? cost.dmaBytes - freed : 0;
+  return reserve;
+}
+
 // Work the icon shows: a search or restore, a request from the Audio Output screen, or a feature's
 // request while it switches modes or connects. A feature's clock check is left out: Read Aloud makes one
 // after every drain gap, and each would repaint the icon twice.

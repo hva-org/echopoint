@@ -1,6 +1,6 @@
 #pragma once
 
-// USB-C DAC output for the Metalio E-Ink 4 Plus (ECHOPOINT_USB_DAC_PROBE): 5 V
+// USB-C DAC output for the Metalio E-Ink 4 Plus (ECHOPOINT_USB_DAC): 5 V
 // on the USB-C port, USB host mode, and playback to a USB audio class 2 (UAC2)
 // DAC such as the Moondrop FreeDSP Mini at high speed, 16-bit stereo, 48 kHz.
 //
@@ -14,7 +14,7 @@
 //
 // With a DAC in the port there is no USB serial: diagnostics go to the SD log.
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
 
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -65,6 +65,19 @@ class UsbDacHost {
   uint32_t bufferedMs() const;
   // True once the ring is empty, false after `timeoutMs`.
   bool drain(uint32_t timeoutMs);
+
+  // What one session takes from internal RAM, for features that must leave room before it starts. Sources:
+  // the host install measured about 14 KB; the 8 OUT transfers hold 1024 B of DMA data each plus about
+  // 3.7 KB of headers and packet descriptors; 2 feedback transfers add little. The DMA figure also counts
+  // an allowance for the host's descriptor lists. Each session logs its measured "session cost" to tune these.
+  static constexpr uint32_t HOST_INTERNAL_BYTES = 14 * 1024;
+  static constexpr uint32_t HOST_DMA_BYTES = 1024;
+  static constexpr uint32_t TRANSFER_DATA_BYTES = 8 * 1024;
+  static constexpr uint32_t TRANSFER_HEADER_BYTES = 3800;
+  static constexpr uint32_t FEEDBACK_BYTES = 512;
+  static constexpr uint32_t SESSION_INTERNAL_BYTES =
+      HOST_INTERNAL_BYTES + TRANSFER_DATA_BYTES + TRANSFER_HEADER_BYTES + FEEDBACK_BYTES;
+  static constexpr uint32_t SESSION_DMA_BYTES = HOST_DMA_BYTES + TRANSFER_DATA_BYTES;
 
   // Boot: a boost left on by a reset or crash goes off.
   static void recoverAfterReset();

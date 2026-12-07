@@ -12,7 +12,7 @@
 // written back when it ends; recoverAfterReset() ends a boost that a reset or
 // crash left on.
 
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
 
 #include <I2cBusLock.h>
 #include <MetalioEInk4PlusBoard.h>
