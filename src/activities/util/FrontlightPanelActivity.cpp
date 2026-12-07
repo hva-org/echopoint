@@ -346,7 +346,8 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
       if (READ_ALOUD.isActive()) {
         READ_ALOUD.toggle();
       } else {
-        // This card shows only while no audiobook is open (NowPlaying.h), so the start stops none.
+        // This card shows only while no audiobook is open (NowPlaying.h), and none opens while it is up: only
+        // the player opens one, after it replaces the whole stack. So the start stops no audiobook.
         READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Start);
       }
       requestUpdate();

@@ -139,6 +139,7 @@ Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
 }
 
 void ReadAloudReader::takeSpeaker() {
+  // The last prepare()'s feature: no session is open yet, so READ_ALOUD.feature() would give the voice.
   AUDIO_OWNER.claim(userOf(feature()));
   if (!OUTPUT_LINK.open()) LOG_ERR("TTS", "Audio bus did not open");  // start() reports it
 }
