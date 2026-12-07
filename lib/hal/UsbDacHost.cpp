@@ -208,6 +208,7 @@ void UsbDacHost::startAsync() {
   stopRequested_ = false;
   tearingDown_ = false;
   tripped_ = false;
+  watchTrip_ = false;
   stage_ = Stage::Starting;
   if (xTaskCreatePinnedToCoreWithCaps(sessionEntry, "dac_cls", SESSION_STACK, this, USB_PRIORITY, nullptr, USB_CORE,
                                       MALLOC_CAP_SPIRAM) != pdPASS) {

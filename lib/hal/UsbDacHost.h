@@ -73,8 +73,9 @@ class UsbDacHost {
 
   // What one session takes from internal RAM, for features that must leave room before it starts. Sources:
   // the host install measured about 14 KB; the 8 OUT transfers hold 1024 B of DMA data each plus about
-  // 3.7 KB of headers and packet descriptors; 2 feedback transfers add little. The DMA figure also counts
-  // an allowance for the host's descriptor lists. Each session logs its measured "session cost" to tune these.
+  // 3.7 KB of headers and packet descriptors; 2 feedback transfers add little. DMA-capable RAM is internal
+  // RAM, so the DMA parts are in both figures: SESSION_INTERNAL_BYTES is the total, SESSION_DMA_BYTES its
+  // DMA-capable part. Each session logs its measured "session cost" to tune these.
   static constexpr uint32_t HOST_INTERNAL_BYTES = 14 * 1024;
   // Internal DMA RAM besides the transfer buffers: the isochronous pipes' descriptor lists (2 x 2 x 64 x 8 =
   // 2048 B), the control transfer (~520 B) and the enumeration transfer (~1032 B).
@@ -83,7 +84,7 @@ class UsbDacHost {
   static constexpr uint32_t TRANSFER_HEADER_BYTES = 3800;
   static constexpr uint32_t FEEDBACK_BYTES = 512;
   static constexpr uint32_t SESSION_INTERNAL_BYTES =
-      HOST_INTERNAL_BYTES + TRANSFER_DATA_BYTES + TRANSFER_HEADER_BYTES + FEEDBACK_BYTES;
+      HOST_INTERNAL_BYTES + HOST_DMA_BYTES + TRANSFER_DATA_BYTES + TRANSFER_HEADER_BYTES + FEEDBACK_BYTES;
   static constexpr uint32_t SESSION_DMA_BYTES = HOST_DMA_BYTES + TRANSFER_DATA_BYTES;
 
  private:

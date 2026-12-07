@@ -196,8 +196,10 @@ OutputCause usbFailCause(const HalAudio::UsbFail fail) {
   return OutputCause::None;
 }
 
-// A stream asked for USB-C before its session streamed: the session's own failure, else no device.
+// A stream or tone that USB-C could not carry: a session that streams again has stopped taking audio; else
+// the session's own failure, else no device.
 OutputCause usbNotReadyCause() {
+  if (halAudio.usbStage() == HalAudio::UsbStage::Streaming) return OutputCause::OutputStalled;
   const OutputCause failed =
       halAudio.usbStage() == HalAudio::UsbStage::Failed ? usbFailCause(halAudio.usbFail()) : OutputCause::None;
   return failed != OutputCause::None ? failed : OutputCause::UsbDacNotFound;
@@ -294,7 +296,8 @@ const char* headsetName() {
 }
 
 // At boot the module is set to the speaker. After a search it returns to the speaker (Speaker chosen) or
-// only waits (Bluetooth or USB-C chosen).
+// only waits (Bluetooth or USB-C chosen). USB-C parks the module in speaker mode too, but no sound comes from
+// the speaker, so its text says the module is waited for.
 const char* restoringText(const PairPhase phase, const OutputKind chosen) {
   if (phase == PairPhase::None) return tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE);
   switch (chosen) {
@@ -647,7 +650,8 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
       case LinkState::Switching: {
 #if ECHOPOINT_USB_DAC
         if (chosen() == OutputKind::UsbDac) {
-          return copyText(out, cap, tr(STR_USB_DAC_STARTING));  // no countdown: the session needs about a second
+          return copyText(out, cap,
+                          tr(STR_USB_DAC_STARTING));  // no countdown: the request's budget is not the USB-C wait
         }
 #endif
         // A route sends SpeakerMode only from headset mode: the headphones are being let go.
@@ -967,9 +971,10 @@ ModuleFacts OutputLink::facts() const {
           static_cast<int>(HalAudio::UsbStage::Streaming) == static_cast<int>(audiocore::UsbStage::Streaming) &&
           static_cast<int>(HalAudio::UsbStage::Failed) == static_cast<int>(audiocore::UsbStage::Failed),
       "the USB stage enums line up");
+  // Detaches first: a power-watch trip between the reads then shows as Failed with its cause, not as Lost.
+  f.usbDetaches = halAudio.usbDetaches();
   f.usbStage = static_cast<audiocore::UsbStage>(halAudio.usbStage());
   if (f.usbStage == audiocore::UsbStage::Failed) f.usbCause = usbFailCause(halAudio.usbFail());
-  f.usbDetaches = halAudio.usbDetaches();
 #endif
   return f;
 }
@@ -1043,6 +1048,9 @@ void OutputLink::perform(const Action action, const uint32_t now, const bool sto
       return;
     }
     case Action::UsbMode:
+#if ECHOPOINT_USB_DAC
+      usbStopSent_ = false;  // a restart in the tick the old session ended is never seen Off by tickUsbIdle
+#endif
       result = toResult(halAudio.selectOutput(HalAudio::Output::UsbDac));
       break;
     case Action::SavePick:
