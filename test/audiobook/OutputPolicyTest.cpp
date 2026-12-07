@@ -253,6 +253,20 @@ class Rig {
     facts.usbStage = UsbStage::Failed;
     facts.usbCause = OutputCause::UsbPortPowered;
   }
+  // The driver's public view of a power-watch trip: Failed with its cause first, the detach count one tick later.
+  void powerWatchTrip() {
+    usbRun++;
+    facts.usbStage = UsbStage::Failed;
+    facts.usbCause = OutputCause::UsbPortPowered;
+  }
+  // A session being torn down reads Starting, then Off when the teardown is complete.
+  void usbTeardown(const uint32_t ms) {
+    const unsigned run = ++usbRun;
+    facts.usbStage = UsbStage::Starting;
+    at(now + ms, [this, run] {
+      if (run == usbRun) facts.usbStage = UsbStage::Off;
+    });
+  }
   void usbIdleOff() {  // the 30 s rule: not a detach
     usbRun++;
     facts.usbStage = UsbStage::Off;
@@ -2064,9 +2078,8 @@ TEST(OutputPolicyTest, OffDuringPickSavedRestoresSpeaker) {
   EXPECT_EQ(r.actions(from), (std::vector<Action>{Action::SpeakerMode}));
 }
 
-}  // namespace
-
 // USB-C as the chosen output.
+#if defined(ECHOPOINT_USB_DAC)
 
 TEST(OutputPolicyTest, UsbStartsOnceAndNeedsNoClockCheck) {
   Rig r;
@@ -2377,3 +2390,68 @@ TEST(OutputPolicyTest, UsbRandomStormNeverProbesOrConnects) {
   }
   EXPECT_GT(leases, 0);
 }
+
+TEST(OutputPolicyTest, UsbWatchTripUnderARunningStreamFailsWithItsCause) {
+  Rig r;
+  r.usbSettled();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  r.toggleStream();
+  // The stage reads Failed with its cause one tick before the detach count moves.
+  r.powerWatchTrip();
+  r.tick(20);
+  EXPECT_TRUE(r.policy.leaseHeld());
+  r.facts.usbDetaches++;
+  r.tick(20);
+  EXPECT_TRUE(isRefused(r.poll(AudioUser::Audiobook), OutputCause::UsbPortPowered));
+  EXPECT_EQ(r.policy.state(), LinkState::Failed);
+}
+
+TEST(OutputPolicyTest, UsbWatchTripWithNoStreamClearsThenPlayLatches) {
+  Rig r;
+  r.usbSettled();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  r.powerWatchTrip();
+  r.tick(20);
+  // Not streaming and the stage is not Streaming: the request clears, nothing latches.
+  EXPECT_FALSE(r.policy.hasRequest());
+  EXPECT_EQ(r.policy.state(), LinkState::Idle);
+  r.facts.usbDetaches++;
+  r.run(100);
+  EXPECT_FALSE(r.policy.latched());
+
+  // The charger is still there: the next Play restarts the session and it fails again.
+  r.usbPowered = true;
+  r.request(AudioUser::Audiobook, RequestKind::Play);
+  ASSERT_TRUE(r.settle(AudioUser::Audiobook, 10000));
+  EXPECT_TRUE(isRefused(r.poll(AudioUser::Audiobook), OutputCause::UsbPortPowered));
+  EXPECT_EQ(r.count(Action::UsbMode), 2u);
+}
+
+TEST(OutputPolicyTest, UsbPlayDuringTeardownWaitsThenStartsAgain) {
+  Rig r;
+  r.usbSettled();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  r.toggleStream();
+  r.toggleStream();  // stopped: the request is cleared
+  ASSERT_FALSE(r.policy.hasRequest());
+  const size_t from = r.mark();
+
+  r.usbTeardown(1500);  // reads Starting while it is torn down, then Off
+  r.request(AudioUser::Audiobook, RequestKind::Play);
+  bool readyBeforeStreaming = false;
+  ASSERT_TRUE(r.runUntil(
+      [&r, &readyBeforeStreaming] {
+        if (r.policy.leaseHeld() && r.facts.usbStage != UsbStage::Streaming) readyBeforeStreaming = true;
+        return r.poll(AudioUser::Audiobook).verdict != Verdict::Working;
+      },
+      20000));
+  EXPECT_FALSE(readyBeforeStreaming);
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::Audiobook), Verdict::Ready));
+  EXPECT_EQ(r.facts.usbStage, UsbStage::Streaming);
+  // Nothing was issued during the teardown; one UsbMode once it was Off.
+  EXPECT_EQ(r.count(Action::UsbMode, from), 1u);
+}
+
+#endif  // ECHOPOINT_USB_DAC
+
+}  // namespace

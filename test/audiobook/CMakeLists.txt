@@ -187,6 +187,15 @@ target_link_libraries(OutputPolicyTest PRIVATE
 )
 gtest_discover_tests(OutputPolicyTest)
 
+# The same policy built without the USB-C output, as the other boards build it.
+add_executable(OutputPolicyNoUsbTest OutputPolicyTest.cpp)
+target_include_directories(OutputPolicyNoUsbTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(OutputPolicyNoUsbTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(OutputPolicyNoUsbTest TEST_PREFIX NoUsb.)
+
 add_executable(OutputRulesTest OutputRulesTest.cpp)
 target_include_directories(OutputRulesTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
 target_compile_definitions(OutputRulesTest PRIVATE ECHOPOINT_USB_DAC=1)
