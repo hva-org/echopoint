@@ -1206,7 +1206,7 @@ void loop() {
       String cmd = line.substring(4);
       cmd.trim();
 #if CROSSPOINT_TTS
-      if (cmd == "TTS_SELFTEST") READ_ALOUD.selfTestRequest();
+      if (cmd == "TTS_SELFTEST") READ_ALOUD_VOICE.selfTestRequest();
 #endif
       if (cmd == "SCREENSHOT") {
         const uint32_t bufferSize = display.getBufferSize();

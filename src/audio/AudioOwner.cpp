@@ -23,8 +23,8 @@ void stopAudiobook(const AudioUser takenBy) {
 void pauseAudiobook(const audiocore::OutputCause cause) { AUDIOBOOK.pauseFor(cause); }
 
 #if CROSSPOINT_TTS
-// Read Aloud and Read Along share one service until they are split. stop() also retries the join of a
-// task that would not stop.
+// Read Aloud and Read Along share one session (ReadAloudSession): one hook stops or pauses whichever is open.
+// stop() also retries the join of a task that would not stop.
 void stopReadAloud(const AudioUser takenBy) {
   if (!READ_ALOUD.isActive() && !READ_ALOUD.tasksStuck()) return;
   LOG_INF("TTS", "Stopping: speaker claimed by feature %u", static_cast<unsigned>(takenBy));

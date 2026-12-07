@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "audio/ReadAloudService.h"
+#include "audio/ReadAlongService.h"
 
 namespace readaloud {
 
