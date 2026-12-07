@@ -16,14 +16,15 @@
 
 namespace readaloud {
 
-// What Read Aloud Settings shows about the narration.
+// What the Book narration panel shows about the narration. Only Ready plays; the voice never reads
+// in its place.
 struct NarrationInfo {
   enum class Status : uint8_t {
-    None,              // no narration: the voice reads
+    None,              // no narration
     Ready,             // the narration plays
-    AudioUnsupported,  // an audio format the player cannot decode: the voice reads
-    Protected,         // encrypted narration: the voice reads
-    Unreadable,        // a broken package or compressed audio: the voice reads
+    AudioUnsupported,  // an audio format the player cannot decode
+    Protected,         // encrypted narration
+    Unreadable,        // a broken package or compressed audio
   };
   Status status = Status::None;
   std::string narrator;
@@ -45,7 +46,7 @@ class NarrationBook {
   // The clips of chapter `spine` with their text ranges. Null without narration or when its files
   // cannot be read. Takes the time to parse two files of the chapter.
   NarrationSpinePtr loadSpine(const Epub& epub, int spine) const;
-  // The player could not decode the audio: the voice reads this book from now on.
+  // The player could not decode the audio: the narration does not start again in this book.
   void markAudioUnsupported();
 
  private:

@@ -86,3 +86,11 @@ TEST(ReadAloudSettingsJsonTest, NoReadAloudObjectKeepsTheDefaults) {
   EXPECT_EQ(s.narrationSpeedIndex, defaults.narrationSpeedIndex);
   EXPECT_EQ(s.narrationHighlight, defaults.narrationHighlight);
 }
+
+// Firmware from before the panels (a revert) offers Read Aloud only when "enabled" is true.
+TEST(ReadAloudSettingsJsonTest, EnabledIsAlwaysWrittenForOlderFirmware) {
+  JsonDocument doc;
+  readaloud::writeJson(ReadAloudSettings{}, doc);
+  EXPECT_TRUE(doc["readAloud"]["enabled"].is<bool>());
+  EXPECT_TRUE(doc["readAloud"]["enabled"].as<bool>());
+}

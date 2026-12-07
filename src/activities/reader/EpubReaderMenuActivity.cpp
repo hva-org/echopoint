@@ -38,7 +38,7 @@ EpubReaderMenuActivity::EpubReaderMenuActivity(GfxRenderer& renderer, MappedInpu
       totalPages(totalPages),
       bookProgressPercent(bookProgressPercent) {
 #if CROSSPOINT_TTS
-  shownPlayLabel = readAloudPlayLabel(readAloud.active, readAloud.paused);
+  readAloudKey = readAloudRowsKey();
   buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings, readAloud);
 #else
   buildMenuItems(menuItems, hasFootnotes, hasBookmarks, hasClippings);
@@ -129,18 +129,28 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
   // After the lookup row, before the screen rows: the reading rows sit with the page actions.
   auto at = std::find_if(items.begin(), items.end(),
                          [](const MenuItem& item) { return item.action == MenuAction::ROTATE_SCREEN; });
-  const MenuItem rows[] = {{MenuAction::READ_ALOUD_PLAY, readAloudPlayLabel(readAloud.active, readAloud.paused)},
-                           {MenuAction::READ_ALOUD_GO_TO_POSITION, StrId::STR_TTS_GO_TO_POSITION},
-                           {MenuAction::READ_ALOUD_SETTINGS, StrId::STR_TTS_SETTINGS}};
+  // Each feature's panel: both on every book, as finding out whether a book has narration reads the card.
+  const MenuItem rows[] = {{MenuAction::READ_ALOUD_PANEL, StrId::STR_TTS_READ_ALOUD},
+                           {MenuAction::READ_ALONG_PANEL, StrId::STR_AUDIOBOOK_NAME_NARRATION},
+                           {MenuAction::READ_ALOUD_GO_TO_POSITION, StrId::STR_TTS_GO_TO_POSITION}};
   for (const MenuItem& row : rows) {
     if (row.action == MenuAction::READ_ALOUD_GO_TO_POSITION && !(readAloud.active && !readAloud.following)) continue;
     at = items.insert(at, row) + 1;
   }
 }
 
-StrId EpubReaderMenuActivity::readAloudPlayLabel(const bool active, const bool paused) {
-  if (!active) return StrId::STR_TTS_START;
-  return paused ? StrId::STR_TTS_RESUME : StrId::STR_TTS_PAUSE;
+uint8_t EpubReaderMenuActivity::readAloudRowsKey() {
+  if (!READ_ALOUD.isActive()) return 0;
+  const bool starting =
+      READ_ALOUD.state() == readaloud::State::Loading || READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
+  return 1 | (READ_ALOUD.narrating() ? 2 : 0) | (READ_ALOUD.isPaused() ? 4 : 0) | (starting ? 8 : 0);
+}
+
+const char* EpubReaderMenuActivity::readAloudRowValue(const MenuAction row, const uint8_t key) {
+  if (row != MenuAction::READ_ALOUD_PANEL && row != MenuAction::READ_ALONG_PANEL) return "";
+  if ((key & 1) == 0 || ((key & 2) != 0) != (row == MenuAction::READ_ALONG_PANEL)) return "";
+  if ((key & 8) != 0) return tr(STR_TTS_STARTING);
+  return (key & 4) != 0 ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
 }
 #endif
 
@@ -227,8 +237,12 @@ void EpubReaderMenuActivity::activateIndex(const int index) {
 
 bool EpubReaderMenuActivity::handleCustomInput() {
 #if CROSSPOINT_TTS
-  // The control center or the power button may pause, resume or end reading under the menu.
-  if (readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused()) != shownPlayLabel.load()) requestUpdate();
+  // The control center or the power button may start, pause, resume or end reading under the menu.
+  const uint8_t key = readAloudRowsKey();
+  if (key != readAloudKey.load()) {
+    readAloudKey = key;
+    requestUpdate();
+  }
 #endif
   return optionPopup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
@@ -283,10 +297,8 @@ void EpubReaderMenuActivity::buildScreen(UiScreen& screen) {
     } else if (action == MenuAction::FRONTLIGHT) {
       GUI.setCheckboxRow(menuRowItems[i], Frontlight.isOn());
 #if CROSSPOINT_TTS
-    } else if (action == MenuAction::READ_ALOUD_PLAY) {
-      const StrId label = readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused());
-      shownPlayLabel = label;
-      menuRowItems[i].label = I18N.get(label);
+    } else if (action == MenuAction::READ_ALOUD_PANEL || action == MenuAction::READ_ALONG_PANEL) {
+      menuRowItems[i].value = readAloudRowValue(action, readAloudKey.load());
 #endif
     }
   }

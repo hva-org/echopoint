@@ -34,9 +34,9 @@ class EpubReaderMenuActivity final : public UiListActivity {
     DICTIONARY
 #if CROSSPOINT_TTS
     ,
-    READ_ALOUD_PLAY,
-    READ_ALOUD_GO_TO_POSITION,
-    READ_ALOUD_SETTINGS
+    READ_ALOUD_PANEL,
+    READ_ALONG_PANEL,
+    READ_ALOUD_GO_TO_POSITION
 #endif
   };
 
@@ -60,8 +60,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // As above, plus the read-aloud rows: "Go to reading position" only while reading and not following.
   static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings,
                              ReadAloudState readAloud);
-  // The play row says what it does: start, pause or resume.
-  static StrId readAloudPlayLabel(bool active, bool paused);
+  // What the read-aloud rows' values depend on: whether a session is open, its feature, paused, starting.
+  // Main loop (the service's step).
+  static uint8_t readAloudRowsKey();
+  // The value of the panel row `row` for `key`: the state of a session of that row's feature, or "".
+  static const char* readAloudRowValue(MenuAction row, uint8_t key);
 #endif
 
   explicit EpubReaderMenuActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, const std::string& title,
@@ -121,8 +124,8 @@ class EpubReaderMenuActivity final : public UiListActivity {
   int totalPages = 0;
   int bookProgressPercent = 0;
 #if CROSSPOINT_TTS
-  // Reading goes on under the menu: the play row's label is taken from the session when it is
-  // drawn. This is the label drawn last (render task writes, loop compares).
-  std::atomic<StrId> shownPlayLabel{StrId::STR_TTS_START};
+  // Reading goes on under the menu: the loop updates this from readAloudRowsKey(), the render task draws the
+  // read-aloud rows' values from it.
+  std::atomic<uint8_t> readAloudKey{0};
 #endif
 };

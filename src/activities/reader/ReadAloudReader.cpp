@@ -95,12 +95,26 @@ void showImportProgress(const uint8_t percent, void* user) {
 
 }  // namespace
 
-Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords) {
+HighlightStyle ReadAloudReader::highlightStyle() const { return highlightFor(SETTINGS.readAloud, feature()); }
+
+Feature ReadAloudReader::chooseFeature(const Epub& epub) {
+  if (prepared_) return feature();
+  return narration_.inspect(epub).status == NarrationInfo::Status::Ready ? Feature::Narration : Feature::Voice;
+}
+
+Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords, const Feature feature) {
   const ReadAloudSettings& settings = SETTINGS.readAloud;
-  // A book with narration the player can play is read by it; otherwise the voice reads.
-  narrated_ = narration_.inspect(epub).status == NarrationInfo::Status::Ready;
+  prepared_ = true;
+  narrated_ = feature == Feature::Narration;
+  config_.speedIndex = speedFor(settings, feature);
   if (narrated_) {
-    config_.speedIndex = settings.speedIndex;
+    // Never the voice instead: the panel offers no Start for narration that cannot play.
+    const NarrationInfo::Status status = narration_.inspect(epub).status;
+    if (status != NarrationInfo::Status::Ready) {
+      LOG_ERR("TTS", "The narration cannot play: status %u", static_cast<unsigned>(status));
+      return status == NarrationInfo::Status::AudioUnsupported ? Error::NarrationAudioUnsupported
+                                                               : Error::NarrationUnreadable;
+    }
     READ_ALOUD.prepareNarration();
     return Error::None;
   }
@@ -108,7 +122,6 @@ Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sample
   voice_ = pickVoice(settings.voiceChoice, settings.size, language);
   config_.voice = voice_;
   config_.method = settings.method;
-  config_.speedIndex = settings.speedIndex;
   config_.cores = settings.cores;
   const Error error = READ_ALOUD.prepare(config_);
   if (error != Error::None) LOG_ERR("TTS", "Read aloud is not ready: error %u", static_cast<unsigned>(error));

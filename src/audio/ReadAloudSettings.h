@@ -28,7 +28,6 @@ static_assert(static_cast<uint8_t>(HighlightStyle::ShadeMedium) + 1 == HIGHLIGHT
 enum class Feature : uint8_t { Voice, Narration };
 
 struct ReadAloudSettings {
-  bool enabled = false;  // the reader offers Start; the voice loads at the first Start in a book
   VoiceChoice voiceChoice = VoiceChoice::Auto;
   VoiceSize size = VoiceSize::S;
   Method method = Method::Sonic;
@@ -48,7 +47,7 @@ inline HighlightStyle highlightFor(const ReadAloudSettings& s, const Feature fea
 
 inline void writeJson(const ReadAloudSettings& s, JsonDocument& doc) {
   JsonObject obj = doc["readAloud"].to<JsonObject>();
-  obj["enabled"] = s.enabled;
+  obj["enabled"] = true;  // firmware from before the panels offers Read Aloud only when enabled
   obj["voice"] = static_cast<uint8_t>(s.voiceChoice);
   obj["size"] = static_cast<uint8_t>(s.size);
   obj["method"] = static_cast<uint8_t>(s.method);
@@ -62,7 +61,6 @@ inline void writeJson(const ReadAloudSettings& s, JsonDocument& doc) {
 inline void readJson(ReadAloudSettings& s, JsonVariantConst doc) {
   const JsonVariantConst obj = doc["readAloud"];
   if (obj.isNull()) return;
-  s.enabled = obj["enabled"] | s.enabled;
   const uint8_t voice = obj["voice"] | static_cast<uint8_t>(s.voiceChoice);
   if (voice < VOICE_CHOICE_COUNT) s.voiceChoice = static_cast<VoiceChoice>(voice);
   const uint8_t size = obj["size"] | static_cast<uint8_t>(s.size);

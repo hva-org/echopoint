@@ -60,8 +60,8 @@
 #include <NarrationMemory.h>
 #include <SkipNotice.h>
 
+#include "BookAudioPanelActivity.h"
 #include "ReadAloudPageWords.h"
-#include "ReadAloudSettingsActivity.h"
 #include "audio/AudioOutput.h"
 #endif
 #include "activities/settings/TextSettingsActivity.h"
@@ -1541,14 +1541,14 @@ void EpubReaderActivity::onReaderMenuConfirm(EpubReaderMenuActivity::MenuAction 
       break;
     }
 #if CROSSPOINT_TTS
-    case EpubReaderMenuActivity::MenuAction::READ_ALOUD_PLAY:
-      toggleReadAloud();
+    case EpubReaderMenuActivity::MenuAction::READ_ALOUD_PANEL:
+      openReadAloudPanel(readaloud::Feature::Voice);
+      break;
+    case EpubReaderMenuActivity::MenuAction::READ_ALONG_PANEL:
+      openReadAloudPanel(readaloud::Feature::Narration);
       break;
     case EpubReaderMenuActivity::MenuAction::READ_ALOUD_GO_TO_POSITION:
       goToReadingPosition();
-      break;
-    case EpubReaderMenuActivity::MenuAction::READ_ALOUD_SETTINGS:
-      openReadAloudSettings();
       break;
 #endif
   }
@@ -2903,14 +2903,13 @@ void EpubReaderActivity::showReadAloudError(const readaloud::Error error, const 
   showReadAloudMessage(readaloud::ReadAloudReader::errorText(error, readAloud.voice()), repaint);
 }
 
-// The More panel is open while reading pauses, resumes or ends under it (the control center, the
-// power button): its play row is drawn again with what a press now does.
+// The More panel is open while reading starts, pauses, resumes or ends under it (the control center, the
+// power button): its read-aloud rows are drawn again with the session's state.
 void EpubReaderActivity::refreshMorePlayRow() {
   if (overlay != Overlay::More || readAloudPopup.isActive()) return;
-  if (EpubReaderMenuActivity::readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused()) ==
-      morePlayShown.load()) {
-    return;
-  }
+  const uint8_t key = EpubReaderMenuActivity::readAloudRowsKey();
+  if (key == moreReadAloudKey.load()) return;
+  moreReadAloudKey = key;
   RenderLock lock;  // the render task shares the framebuffer
   settleOverlayRefresh();
   renderOverlay();
@@ -2930,7 +2929,8 @@ void EpubReaderActivity::oweReadAloudClean() {
 // render lock. Under another screen (`stacked`) it never draws: a start that needs the word-list import,
 // or a page that is not loaded, waits until the page is shown again. True when the start goes on with
 // readAloud.takeSpeaker(), outside the lock, then finishReadAloudStart().
-bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool stacked) {
+bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool stacked,
+                                               const readaloud::Feature feature) {
   // Refused by the settings alone (Headphones chosen, none saved): said before anything is stopped.
   const audiocore::OutputCause refusal = OUTPUT_LINK.refusalAtOnce();
   if (refusal != audiocore::OutputCause::None) {
@@ -2944,7 +2944,7 @@ bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool 
   }
   std::vector<readaloud::Word> firstPage;
   if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
-  readaloud::Error error = readAloud.prepare(*epub, firstPage);
+  readaloud::Error error = readAloud.prepare(*epub, firstPage, feature);
   if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
     if (!mayImport) {
       pendingReadAloudStart = true;
@@ -2981,7 +2981,7 @@ void EpubReaderActivity::finishReadAloudStart(const bool stacked) {
   readAloudStepDelayMs = 0;  // a start shows each step
 }
 
-void EpubReaderActivity::startReadAloud() {
+void EpubReaderActivity::startReadAloud(const readaloud::Feature feature) {
   // This start replaces one the control center asked for; a claim that one made is given back first.
   if (readAloudStartPhase != StartPhase::None) READ_ALOUD.releaseSpeakerIfStopped();
   readAloudStartPhase = StartPhase::None;
@@ -2989,7 +2989,7 @@ void EpubReaderActivity::startReadAloud() {
   {
     // The word list copy draws its progress straight onto the frame: the render task must wait.
     RenderLock lock;
-    ready = prepareReadAloudStart(/*mayImport=*/true, /*stacked=*/false);
+    ready = prepareReadAloudStart(/*mayImport=*/true, /*stacked=*/false, feature);
   }
   if (ready) {
     // Stopping an audiobook and opening the audio bus can take seconds: the page keeps painting.
@@ -3000,17 +3000,9 @@ void EpubReaderActivity::startReadAloud() {
   requestUpdate();
 }
 
-// The menu's play row: start, pause or resume. It runs before the paint that closes the menu, so a
-// pause and its clean are one paint.
-void EpubReaderActivity::toggleReadAloud() {
-  if (!SETTINGS.readAloud.enabled) {
-    showReadAloudMessage(tr(STR_TTS_ENABLE_FIRST), true);
-    return;
-  }
-  if (!READ_ALOUD.isActive()) {
-    startReadAloud();
-    return;
-  }
+// A panel's Pause or Resume. It runs before the paint that closes the panel, so a pause and its clean are
+// one paint.
+void EpubReaderActivity::pauseOrResumeReadAloud() {
   if (READ_ALOUD.isPaused()) {
     READ_ALOUD.resume();
     return;
@@ -3035,7 +3027,8 @@ void EpubReaderActivity::restartReadAloud() {
     if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
       if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
     }
-    error = readAloud.prepare(*epub, firstPage);
+    // The session read on goes on with the same feature.
+    error = readAloud.prepare(*epub, firstPage, readAloud.feature());
     if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
       error = readAloud.importWordList(renderer);
     }
@@ -3067,7 +3060,7 @@ void EpubReaderActivity::checkReadAloud() {
     if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
       if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
     }
-    error = readAloud.prepare(*epub, firstPage);
+    error = readAloud.prepare(*epub, firstPage, readaloud::Feature::Voice);
     if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
       error = readAloud.importWordList(renderer);
       imported = true;
@@ -3103,37 +3096,58 @@ void EpubReaderActivity::goToReadingPosition() {
   readAloud.resumeFollowing(spine, -1);  // the page it lands on is learned in the next tick
 }
 
-void EpubReaderActivity::openReadAloudSettings() {
+void EpubReaderActivity::openReadAloudPanel(const readaloud::Feature feature) {
   const readaloud::ReadAloudSettings before = SETTINGS.readAloud;
   readaloud::NarrationInfo narration;
   if (epub) {
     RenderLock lock;  // the first look reads the package document from the card
     narration = readAloud.narrationInfo(*epub);
   }
-  // The reading goes on under the settings. The result does not open the menu again: it stops,
-  // restarts at the sentence being read now, or checks a newly chosen voice.
-  startActivityForResult(std::make_unique<ReadAloudSettingsActivity>(renderer, mappedInput, std::move(narration)),
-                         [this, before](const ActivityResult&) {
-                           const readaloud::ReadAloudSettings& now = SETTINGS.readAloud;
-                           if (!now.enabled) {
-                             if (readAloud.active()) stopReadAloud();
-                             return;
-                           }
-                           const bool voiceChanged = before.voiceChoice != now.voiceChoice || before.size != now.size;
-                           const bool changed = voiceChanged || before.method != now.method ||
-                                                before.speedIndex != now.speedIndex || before.cores != now.cores;
-                           uint16_t spine = 0;
-                           uint32_t offset = 0;
-                           if (readAloud.active()) {
-                             if (changed && readAloud.readingPosition(spine, offset)) {
-                               pendingReadAloudRestart = true;
-                               readAloudRestartSpine = spine;
-                               readAloudRestartOffset = offset;
-                             }
-                           } else if (!before.enabled || voiceChanged) {
-                             pendingReadAloudCheck = true;
-                           }
-                         });
+  // The reading goes on under the panel. Its result runs here, with the reader on top and before the paint
+  // that closes the panel: a start then shows its steps and first highlight on the page.
+  startActivityForResult(
+      std::make_unique<BookAudioPanelActivity>(renderer, mappedInput, feature, std::move(narration)),
+      [this, before, feature](const ActivityResult& result) {
+        using Action = BookAudioPanelActivity::Action;
+        const auto* chosen = std::get_if<MenuResult>(&result.data);
+        const Action action = chosen ? static_cast<Action>(chosen->action) : Action::None;
+        if (action == Action::Start) {
+          // The other feature stops first, so its page gets its clean; a new start reads the new settings.
+          if (readAloud.active()) stopReadAloud();
+          pendingReadAloudRestart = false;
+          pendingReadAloudCheck = false;
+          pendingReadAloudStart = false;
+          startReadAloud(feature);
+          return;
+        }
+        if (action == Action::Stop) {
+          if (readAloud.active()) stopReadAloud();
+          return;
+        }
+        if (action == Action::PauseResume) {
+          if (READ_ALOUD.isActive()) pauseOrResumeReadAloud();
+          return;
+        }
+        // Back: a session of this feature restarts at the sentence being read when its choices changed; a
+        // newly chosen voice is checked (its word list copied) while nothing reads.
+        const readaloud::ReadAloudSettings& now = SETTINGS.readAloud;
+        const bool voiceChanged = before.voiceChoice != now.voiceChoice || before.size != now.size;
+        const bool changed = feature == readaloud::Feature::Narration
+                                 ? before.narrationSpeedIndex != now.narrationSpeedIndex
+                                 : voiceChanged || before.method != now.method || before.speedIndex != now.speedIndex ||
+                                       before.cores != now.cores;
+        uint16_t spine = 0;
+        uint32_t offset = 0;
+        if (readAloud.active()) {
+          if (changed && readAloud.feature() == feature && readAloud.readingPosition(spine, offset)) {
+            pendingReadAloudRestart = true;
+            readAloudRestartSpine = spine;
+            readAloudRestartOffset = offset;
+          }
+        } else if (voiceChanged) {
+          pendingReadAloudCheck = true;
+        }
+      });
 }
 
 // One loop pass without input, also under another screen (`stacked`) or the toolbar: the work
@@ -3150,12 +3164,12 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     }
     if (pendingReadAloudCheck) {
       pendingReadAloudCheck = false;
-      checkReadAloud();
+      if (!readAloud.active()) checkReadAloud();  // a start since then checked the voice itself
       return;
     }
     if (pendingReadAloudStart) {
       pendingReadAloudStart = false;
-      if (!readAloud.active() && SETTINGS.readAloud.enabled) startReadAloud();
+      if (!readAloud.active() && epub) startReadAloud(readAloud.chooseFeature(*epub));
       return;
     }
   }
@@ -3260,7 +3274,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   const Request request = READ_ALOUD.takeRequest();
   if (request == Request::Start) {
-    if (!readAloud.active() && SETTINGS.readAloud.enabled && prepareReadAloudStart(/*mayImport=*/!covered, stacked)) {
+    if (!readAloud.active() && prepareReadAloudStart(/*mayImport=*/!covered, stacked, readAloud.chooseFeature(*epub))) {
       readAloudStartPhase = StartPhase::Claim;
     }
   } else if (request != Request::None && readAloud.active()) {
@@ -3445,7 +3459,7 @@ void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::
                                               const bool stacked) {
   using Show = readaloud::ReadAloudReader::Action::Show;
   // With the style Off no highlight is drawn: each unit the reader moved to needs none.
-  if (SETTINGS.readAloud.highlight == readaloud::HighlightStyle::Off) readAloud.settleShade();
+  if (readAloud.highlightStyle() == readaloud::HighlightStyle::Off) readAloud.settleShade();
   if (action.clean) {
     oweReadAloudClean();
     if (!covered) requestUpdate();
@@ -3480,7 +3494,7 @@ void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::
       section.reset();
     }
     requestUpdate();
-  } else if (action.repaintHighlight && SETTINGS.readAloud.highlight != readaloud::HighlightStyle::Off) {
+  } else if (action.repaintHighlight && readAloud.highlightStyle() != readaloud::HighlightStyle::Off) {
     requestHighlightPaint(/*waitForSpeech=*/!action.jumped);
   }
   // The speech is past the end of a partial cache while the reader is far from it.
@@ -3513,7 +3527,7 @@ bool EpubReaderActivity::canPaintHighlightOnly() const {
 void EpubReaderActivity::drawReadAloudHighlight(const Page& page, const int fontId, const int orientedMarginTop,
                                                 const int orientedMarginLeft) const {
   const auto& mark = readAloud.highlight();
-  const auto style = SETTINGS.readAloud.highlight;
+  const auto style = readAloud.highlightStyle();
   if (!mark.valid || style == readaloud::HighlightStyle::Off || mark.spine != currentSpineIndex) return;
 
   // The gray planes of the EEGO A4 start empty and take set bits for ink, the opposite of B/W.
@@ -4244,6 +4258,9 @@ void EpubReaderActivity::applyReaderTextSettings() {
 // two entries that have their own tool (chapters -> Contents, text -> Text).
 void EpubReaderActivity::buildMoreActions() {
   using MA = EpubReaderMenuActivity::MenuAction;
+#if CROSSPOINT_TTS
+  moreReadAloudKey = EpubReaderMenuActivity::readAloudRowsKey();
+#endif
   EpubReaderMenuActivity::buildMenuItems(moreItems, !currentPageFootnotes.empty(), !cachedBookmarks.empty(),
                                          CLIPPINGS.hasClippings()
 #if CROSSPOINT_TTS
@@ -4259,14 +4276,6 @@ void EpubReaderActivity::buildMoreActions() {
 }
 
 std::string EpubReaderActivity::moreRowName(int row) const {
-#if CROSSPOINT_TTS
-  if (row >= 0 && row < static_cast<int>(moreItems.size()) &&
-      moreItems[row].action == EpubReaderMenuActivity::MenuAction::READ_ALOUD_PLAY) {
-    const StrId label = EpubReaderMenuActivity::readAloudPlayLabel(READ_ALOUD.isActive(), READ_ALOUD.isPaused());
-    morePlayShown = label;
-    return I18N.get(label);
-  }
-#endif
   return row >= 0 && row < static_cast<int>(moreItems.size()) ? I18N.get(moreItems[row].labelId) : "";
 }
 
@@ -4283,6 +4292,11 @@ std::string EpubReaderActivity::moreRowValue(int row) const {
       return (autoTurnOption == 0 || autoTurnOption >= static_cast<int>(std::size(PAGE_TURN_RATES)))
                  ? std::string(tr(STR_STATE_OFF))
                  : std::to_string(PAGE_TURN_RATES[autoTurnOption]);
+#if CROSSPOINT_TTS
+    case MA::READ_ALOUD_PANEL:
+    case MA::READ_ALONG_PANEL:
+      return EpubReaderMenuActivity::readAloudRowValue(moreItems[row].action, moreReadAloudKey.load());
+#endif
     default:
       return "";
   }

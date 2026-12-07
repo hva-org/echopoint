@@ -144,7 +144,7 @@ void FrontlightPanelActivity::onEnter() {
   findRecentAudiobook();
   refreshAudio();
 #if CROSSPOINT_TTS
-  readAloudShown = READ_ALOUD.readerOpen() && SETTINGS.readAloud.enabled;
+  readAloudShown = READ_ALOUD.readerOpen();
   compactAudio = false;
   refreshReadAloud();
 #endif
@@ -453,8 +453,10 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   }
   if (line[0] == '\0') {
     // As the audiobook card: "Playing - 1.25x".
-    snprintf(line, sizeof(line), "%s - %gx", stateText,
-             static_cast<double>(audiobook::playbackSpeed(SETTINGS.readAloud.speedIndex)));
+    snprintf(
+        line, sizeof(line), "%s - %gx", stateText,
+        static_cast<double>(audiobook::playbackSpeed(readaloud::speedFor(
+            SETTINGS.readAloud, READ_ALOUD.narrating() ? readaloud::Feature::Narration : readaloud::Feature::Voice))));
   }
   const bool active = READ_ALOUD.isActive();
   if (play == readAloudPlay && active == readAloudActive && strcmp(line, readAloudLine) == 0) return false;
