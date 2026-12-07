@@ -93,7 +93,7 @@ const char* blockText(const audiocore::RowBlock block) {
 // The saved headphones' state. onSaved: Bluetooth is chosen and the module's link is to the saved address.
 const char* headsetState(const bool onSaved) {
   const auto& link = OUTPUT_LINK;
-  if (link.chosen() == audiocore::OutputKind::Speaker) return tr(STR_AUDIOBOOK_NOT_IN_USE);
+  if (link.chosen() != audiocore::OutputKind::Bluetooth) return tr(STR_AUDIOBOOK_NOT_IN_USE);
   if (onSaved && halAudio.headsetConnected()) return tr(STR_AUDIOBOOK_CONNECTED);
   if (link.state() == audiocore::LinkState::Connecting || (onSaved && halAudio.link() == HalAudio::Link::Connecting)) {
     return tr(STR_CONNECTING);
@@ -282,6 +282,10 @@ bool BtHeadphonesActivity::refresh() {
         headphones.subtitle = tr(STR_AUDIOBOOK_BT_OFF_NOTE);
       } else if (facts.chosen == audiocore::OutputKind::Speaker) {
         headphones.subtitle = tr(STR_AUDIOBOOK_NOT_IN_USE_SPEAKER);
+#if ECHOPOINT_USB_DAC
+      } else if (facts.chosen == audiocore::OutputKind::UsbDac) {
+        headphones.subtitle = tr(STR_AUDIOBOOK_NOT_IN_USE);
+#endif
       }
       if (haveSaved) {
         auto& headset = add(headsetTitle.c_str(), static_cast<int16_t>(MenuRow::Headset));
@@ -497,7 +501,12 @@ void BtHeadphonesActivity::startAct(const audiocore::ScreenAction action) {
     case Ask::UseNow:
       snprintf(heading, sizeof(heading), tr(STR_AUDIOBOOK_ASK_USE), name);
       body = tr(STR_AUDIOBOOK_ASK_USE_BODY);
+#if ECHOPOINT_USB_DAC
+      no =
+          OUTPUT_LINK.chosen() == audiocore::OutputKind::UsbDac ? tr(STR_USB_DAC_KEEP) : tr(STR_AUDIOBOOK_KEEP_SPEAKER);
+#else
       no = tr(STR_AUDIOBOOK_KEEP_SPEAKER);
+#endif
       yes = tr(STR_AUDIOBOOK_USE_HEADPHONES);
       break;
     case Ask::Nothing:
