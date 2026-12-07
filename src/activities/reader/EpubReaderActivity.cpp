@@ -3190,7 +3190,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   if (freeHeap <= RENDER_MIN_FREE_HEAP || largestBlock <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
     // The audio tasks play on while held: the highlight and page turns stop. A long hold pauses the session
     // and says why.
-    if (watchReadAloud(audiocore::readerGateHold(freeHeap, largestBlock), covered)) {
+    if (watchReadAloud(audiocore::readerGateHold(freeHeap, largestBlock), covered) ==
+        audiocore::SyncVerdict::LowMemory) {
       lock.unlock();  // stopping the stream can take a moment
       READ_ALOUD.pauseForMemory(freeHeap, largestBlock);
       RenderLock relock;
@@ -3248,7 +3249,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
 }
 
-bool EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bool covered) {
+audiocore::SyncVerdict EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bool covered) {
   // The highlight need not follow while the page is covered, the reader browses, or the session is paused or
   // starting.
   const bool exempt = covered || !readAloud.active() || !readAloud.following() || READ_ALOUD.isPaused() ||
@@ -3283,7 +3284,7 @@ void EpubReaderActivity::logReadAloudWatch() {
       "TTS",
       "Highlight watch: behind up to %lu ms; held for low free %lu times (longest %lu ms), low largest %lu (%lu ms), "
       "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu; sentences skipped for too little speech %lu",
-      static_cast<unsigned long>(readAloudWatch.longestBehindMs()), static_cast<unsigned long>(lowFree.runs),
+      static_cast<unsigned long>(readAloudWatch.longestOwedMs()), static_cast<unsigned long>(lowFree.runs),
       static_cast<unsigned long>(lowFree.longestMs), static_cast<unsigned long>(lowLargest.runs),
       static_cast<unsigned long>(lowLargest.longestMs), static_cast<unsigned long>(input.runs),
       static_cast<unsigned long>(input.longestMs), static_cast<unsigned long>(render.runs),

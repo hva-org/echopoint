@@ -18,6 +18,13 @@ enum class SyncHold : uint8_t {
   Count,
 };
 
+// What a pass found: nothing, or a reason to pause the session.
+enum class SyncVerdict : uint8_t {
+  None,
+  LowMemory,  // the reader's memory gate held the highlight back
+  Stalled,    // the tick ran, yet the highlight did not reach the unit being read
+};
+
 // The reader's memory gate: which figure holds it, or None.
 constexpr SyncHold readerGateHold(const size_t internalFree, const size_t internalLargest) {
   if (internalFree <= READER_FREE_GATE) return SyncHold::LowFree;
@@ -27,8 +34,8 @@ constexpr SyncHold readerGateHold(const size_t internalFree, const size_t intern
 
 class SyncWatch {
  public:
-  // A memory hold that lasts this long, with the speech ahead of the highlight, pauses the session. Short holds,
-  // such as the dip during a page refresh, pass on their own.
+  // A memory hold, or a stall, that lasts this long with a highlight owed pauses the session. Short holds, such
+  // as the dip during a page refresh, pass on their own; the longest logged Plus render took 2.1 s.
   static constexpr uint32_t PAUSE_AFTER_MS = 5000;
   // Passes further apart than this (a message over the page, another screen, a radio stop) start the count again.
   static constexpr uint32_t FEED_GAP_MS = 1000;
@@ -38,15 +45,19 @@ class SyncWatch {
     uint32_t longestMs = 0;
   };
 
-  // One pass at `nowMs`. `behind`: a newer unit plays than the reader has handled. `exempt`: the highlight need
-  // not follow (the reader does not follow, the page is covered, the session is paused or starting). Returns
-  // true once per memory hold, when it has lasted PAUSE_AFTER_MS with the speech ahead. While the render task
-  // holds the lock, the count stops but is kept; anything else starts it again.
-  bool feed(const uint32_t nowMs, const SyncHold hold, const bool behind, const bool exempt) {
+  // One pass at `nowMs`. `owed`: a unit is read (or, before the sound, the session starts at one) whose
+  // highlight is neither on the page nor known to need none. `exempt`: the highlight need not follow (the
+  // reader does not follow, the page is covered or not loaded, the session is paused or starting).
+  //
+  // LowMemory: once per memory hold that lasts PAUSE_AFTER_MS while owed. A render-busy pass stops the count
+  // and keeps it; any other pass starts it again.
+  // Stalled: once per owed run, after PAUSE_AFTER_MS counted between passes in which the tick ran. Render,
+  // input and memory holds stop that count and keep it.
+  SyncVerdict feed(const uint32_t nowMs, const SyncHold hold, const bool owedNow, const bool exempt) {
     const bool gap = fed_ && nowMs - lastMs_ > FEED_GAP_MS;
     if (gap) {
       endRun(lastMs_);
-      endBehind(lastMs_);
+      endOwed(lastMs_);
     }
     if (runHold_ != hold) {
       endRun(nowMs);
@@ -55,15 +66,15 @@ class SyncWatch {
       if (hold != SyncHold::None) stats_[static_cast<uint8_t>(hold)].runs++;
     }
 
-    const bool owed = behind && !exempt;
+    const bool owed = owedNow && !exempt;
     if (!owed) {
-      endBehind(nowMs);
-    } else if (behindSinceMs_ == NOT_BEHIND) {
-      behindSinceMs_ = nowMs;
+      endOwed(nowMs);
+    } else if (owedSinceMs_ == NOT_OWED) {
+      owedSinceMs_ = nowMs;
     }
 
     const bool lowMemory = hold == SyncHold::LowFree || hold == SyncHold::LowLargest;
-    bool pause = false;
+    SyncVerdict verdict = SyncVerdict::None;
     if (gap || !owed || !(lowMemory || hold == SyncHold::RenderBusy)) {
       heldMs_ = 0;
       fired_ = false;
@@ -73,33 +84,48 @@ class SyncWatch {
       if (heldMs_ >= PAUSE_AFTER_MS && !fired_) {
         fired_ = true;
         pauses_++;
-        pause = true;
+        verdict = SyncVerdict::LowMemory;
       }
     }
     lastLow_ = owed && lowMemory;
+
+    if (gap || !owed) {
+      stallMs_ = 0;
+      stallFired_ = false;
+    } else if (hold == SyncHold::None) {
+      // Only the time between two passes in which the tick ran counts.
+      if (lastRan_) stallMs_ += nowMs - lastMs_;
+      if (stallMs_ >= PAUSE_AFTER_MS && !stallFired_) {
+        stallFired_ = true;
+        stalls_++;
+        verdict = SyncVerdict::Stalled;
+      }
+    }
+    lastRan_ = owed && hold == SyncHold::None;
     fed_ = true;
     lastMs_ = nowMs;
-    return pause;
+    return verdict;
   }
 
   // Closes the open runs at the last pass, for the summary at the end of a session.
   void finish() {
     if (!fed_) return;
     endRun(lastMs_);
-    endBehind(lastMs_);
+    endOwed(lastMs_);
     runHold_ = SyncHold::Count;
   }
 
   bool hasData() const { return fed_; }
   const HoldStats& stats(const SyncHold hold) const { return stats_[static_cast<uint8_t>(hold)]; }
-  uint32_t longestBehindMs() const { return longestBehindMs_; }
-  uint32_t pauses() const { return pauses_; }
+  uint32_t longestOwedMs() const { return longestOwedMs_; }
+  uint32_t pauses() const { return pauses_; }  // LowMemory verdicts
+  uint32_t stalls() const { return stalls_; }  // Stalled verdicts
   uint32_t heldMs() const { return heldMs_; }
 
   void clear() { *this = SyncWatch(); }
 
  private:
-  static constexpr uint32_t NOT_BEHIND = UINT32_MAX;
+  static constexpr uint32_t NOT_OWED = UINT32_MAX;
 
   void endRun(const uint32_t nowMs) {
     if (runHold_ == SyncHold::None || runHold_ == SyncHold::Count || !fed_) return;
@@ -109,23 +135,27 @@ class SyncWatch {
     runHold_ = SyncHold::Count;
   }
 
-  void endBehind(const uint32_t nowMs) {
-    if (behindSinceMs_ == NOT_BEHIND) return;
-    const uint32_t ms = nowMs - behindSinceMs_;
-    if (ms > longestBehindMs_) longestBehindMs_ = ms;
-    behindSinceMs_ = NOT_BEHIND;
+  void endOwed(const uint32_t nowMs) {
+    if (owedSinceMs_ == NOT_OWED) return;
+    const uint32_t ms = nowMs - owedSinceMs_;
+    if (ms > longestOwedMs_) longestOwedMs_ = ms;
+    owedSinceMs_ = NOT_OWED;
   }
 
   bool fed_ = false;
   uint32_t lastMs_ = 0;
   SyncHold runHold_ = SyncHold::Count;  // Count: no run open
   uint32_t runStartMs_ = 0;
-  uint32_t behindSinceMs_ = NOT_BEHIND;
+  uint32_t owedSinceMs_ = NOT_OWED;
   uint32_t heldMs_ = 0;
+  uint32_t stallMs_ = 0;
   bool lastLow_ = false;
   bool fired_ = false;
+  bool lastRan_ = false;
+  bool stallFired_ = false;
   uint32_t pauses_ = 0;
-  uint32_t longestBehindMs_ = 0;
+  uint32_t stalls_ = 0;
+  uint32_t longestOwedMs_ = 0;
   HoldStats stats_[static_cast<uint8_t>(SyncHold::Count)] = {};
 };
 

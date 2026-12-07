@@ -317,7 +317,7 @@ class EpubReaderActivity final : public ReaderActivity {
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
   // Feeds the highlight watch one pass; true when it asks for the memory pause.
-  bool watchReadAloud(audiocore::SyncHold hold, bool covered);
+  audiocore::SyncVerdict watchReadAloud(audiocore::SyncHold hold, bool covered);
   // The watch's figures for the session that ended, once.
   void logReadAloudWatch();
   // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while
