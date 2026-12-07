@@ -8,6 +8,7 @@
 #include <I18n.h>
 #include <Logging.h>
 #include <MediaOverlay.h>
+#include <PcmPipeline.h>
 #include <Txt.h>
 
 #include <algorithm>
@@ -250,6 +251,13 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
   // The output's own reason, in full.
   text[0] = '\0';
   OUTPUT_LINK.causeText(READ_ALOUD.outputCause(), audiobook::TextForm::Long, text, sizeof(text));
+  return text;
+}
+
+std::string ReadAloudReader::voiceNoteText() const {
+  char text[200];
+  snprintf(text, sizeof(text), isVoiceSizeM(voice_) ? tr(STR_TTS_NOTE_VOICE_M) : tr(STR_TTS_NOTE_VOICE_S),
+           static_cast<double>(audiobook::playbackSpeed(config_.speedIndex)));
   return text;
 }
 

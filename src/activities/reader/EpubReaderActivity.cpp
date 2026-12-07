@@ -58,6 +58,7 @@
 #include "activities/network/WifiSelectionActivity.h"
 #if CROSSPOINT_TTS
 #include <NarrationMemory.h>
+#include <SkipNotice.h>
 
 #include "ReadAloudPageWords.h"
 #include "ReadAloudSettingsActivity.h"
@@ -72,6 +73,14 @@
 #include "util/BookmarkUtil.h"
 #include "util/ButtonNavigator.h"
 #include "util/ScreenshotUtil.h"
+
+#if CROSSPOINT_TTS
+namespace {
+// Sentences the voice left without a highlight because too little speech was ready. It lasts until a restart,
+// not only while the book is open, so a note shown once does not come back when the book is opened again.
+audiocore::SkipNotice readAloudSkips;
+}  // namespace
+#endif
 
 namespace {
 // The X4 Pro and X4 Classic carry the X4's panel but sit outside isXteinkDevice()
@@ -861,8 +870,17 @@ void EpubReaderActivity::loop() {
   }
 #if CROSSPOINT_TTS
   if (readAloudPopup.isActive()) {
-    readAloudPopup.handleInput(mappedInput, [this] { requestUpdate(); });
-    return;
+    // Play from the power button or the control center: a pause message closes and reading goes on.
+    if (!readAloudPopupEndsOnPlay || !READ_ALOUD.isActive() || READ_ALOUD.isPaused()) {
+      readAloudPopup.handleInput(mappedInput, [this] { requestUpdate(); });
+      return;
+    }
+    {
+      RenderLock lock;
+      readAloudPopup.dismiss();
+      oweReadAloudClean();  // a full paint, not a highlight-only one over the message
+    }
+    requestUpdate();
   }
 #endif
 
@@ -2862,6 +2880,7 @@ EpubReaderMenuActivity::ReadAloudState EpubReaderActivity::readAloudMenuState() 
 }
 
 void EpubReaderActivity::showReadAloudMessage(const std::string& text, const bool repaint) {
+  readAloudPopupEndsOnPlay = false;
   const char* options[1] = {I18N.get(StrId::STR_OK_BUTTON)};
   readAloudPopup.showMessage("", text.c_str(), options, 1, 0, [this](int) { requestUpdate(); });
   if (repaint) requestUpdate();
@@ -3177,6 +3196,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
       RenderLock relock;
       if (readAloud.takeHighlightRepaints() > 0) oweReadAloudClean();
       showReadAloudError(readaloud::Error::LowMemory, true);
+      readAloudPopupEndsOnPlay = true;
       return;
     }
     const uint32_t now = millis();
@@ -3221,6 +3241,11 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
       requestUpdate();
     }
   }
+  // A pause, once the reader has seen it: nothing is read while the note is up.
+  if (!covered && READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::None &&
+      !readAloudPopup.isActive()) {
+    showVoiceNote();
+  }
 }
 
 bool EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bool covered) {
@@ -3232,8 +3257,22 @@ bool EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bo
   return readAloudWatch.feed(millis(), hold, readAloud.behindSpeech(), exempt);
 }
 
+void EpubReaderActivity::showVoiceNote() {
+  static_assert(readaloud::VOICE_COUNT <= audiocore::SkipNotice::MAX_VOICES &&
+                    audiobook::PLAYBACK_SPEED_COUNT <= audiocore::SkipNotice::MAX_SPEEDS,
+                "a bit for each voice and speed");
+  if (!readAloudSkips.take(static_cast<uint8_t>(readAloud.voice()), readAloud.speedIndex())) return;
+  LOG_INF("TTS", "Voice note shown: %u sentences without a highlight so far",
+          static_cast<unsigned>(readAloudSkips.skipped()));
+  showReadAloudMessage(readAloud.voiceNoteText(), true);
+  readAloudPopupEndsOnPlay = true;
+}
+
 void EpubReaderActivity::logReadAloudWatch() {
-  if (!readAloudWatch.hasData()) return;
+  if (!readAloudWatch.hasData()) {
+    readAloudSkips.endSession();
+    return;
+  }
   readAloudWatch.finish();
   using audiocore::SyncHold;
   const auto& lowFree = readAloudWatch.stats(SyncHold::LowFree);
@@ -3243,13 +3282,15 @@ void EpubReaderActivity::logReadAloudWatch() {
   LOG_INF(
       "TTS",
       "Highlight watch: behind up to %lu ms; held for low free %lu times (longest %lu ms), low largest %lu (%lu ms), "
-      "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu",
+      "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu; sentences skipped for too little speech %lu",
       static_cast<unsigned long>(readAloudWatch.longestBehindMs()), static_cast<unsigned long>(lowFree.runs),
       static_cast<unsigned long>(lowFree.longestMs), static_cast<unsigned long>(lowLargest.runs),
       static_cast<unsigned long>(lowLargest.longestMs), static_cast<unsigned long>(input.runs),
       static_cast<unsigned long>(input.longestMs), static_cast<unsigned long>(render.runs),
-      static_cast<unsigned long>(render.longestMs), static_cast<unsigned long>(readAloudWatch.pauses()));
+      static_cast<unsigned long>(render.longestMs), static_cast<unsigned long>(readAloudWatch.pauses()),
+      static_cast<unsigned long>(readAloudSkips.skipped()));
   readAloudWatch.clear();
+  readAloudSkips.endSession();
 }
 
 // What a start or a resume waits for, over the page, and a pause because the output did not come up.
@@ -3266,6 +3307,7 @@ void EpubReaderActivity::showReadAloudStatus(const bool covered) {
     // After a running output change or search: the message says how it ended.
     readAloudOutputFailureShown = cause;
     showReadAloudError(readaloud::Error::OutputFailed, true);
+    readAloudPopupEndsOnPlay = true;
     return;
   }
 
@@ -3331,6 +3373,9 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
   if (waitForSpeech && highlightPaintDeferred) {
     LOG_DBG("ERS", "Highlight skipped a sentence: under %lu ms of speech ready",
             static_cast<unsigned long>(HIGHLIGHT_MIN_READY_MS));
+    if (!readAloud.narrated()) {
+      readAloudSkips.skip(millis(), static_cast<uint8_t>(readAloud.voice()), readAloud.speedIndex());
+    }
   }
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
@@ -3355,7 +3400,11 @@ void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::
     overlaySpeechMoved = true;
   }
   if (action.stopped) {
-    if (action.error != readaloud::Error::None) showReadAloudError(action.error, !stacked);
+    if (action.error != readaloud::Error::None) {
+      showReadAloudError(action.error, !stacked);
+    } else if (!covered) {
+      showVoiceNote();
+    }
     if (!covered) requestUpdate();  // paints the page without the highlight
     return;
   }

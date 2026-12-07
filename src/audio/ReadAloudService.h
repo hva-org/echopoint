@@ -49,6 +49,10 @@ namespace readaloud {
 
 enum class VoiceId : uint8_t { EnS, EnM, ViS, ViM, ViEnS, ViEnM };
 inline constexpr uint8_t VOICE_COUNT = 6;
+// The larger voice of each language: Voice size M.
+inline constexpr bool isVoiceSizeM(const VoiceId voice) {
+  return voice == VoiceId::EnM || voice == VoiceId::ViM || voice == VoiceId::ViEnM;
+}
 
 struct Config {
   VoiceId voice = VoiceId::EnS;
