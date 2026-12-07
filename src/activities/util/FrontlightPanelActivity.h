@@ -54,6 +54,7 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
   freeink::ui::SliderRowProps rowProps;
 
 #if CROSSPOINT_AUDIOBOOK
+  bool interactionOverflowLogged = false;
   uint8_t volume = 0;
   bool volumeChanged = false;
   uint32_t shownBookRevision = 0;
