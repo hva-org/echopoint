@@ -99,3 +99,7 @@ add_test(NAME now_playing_wiring
 # The log lines of the read-aloud code, so a move between files cannot change, add or drop one unnoticed.
 add_test(NAME log_inventory
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_log_inventory.py)
+
+# The voice and the narration engines share only the session and its output: neither names the other.
+add_test(NAME engine_separation
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_engine_separation.py)

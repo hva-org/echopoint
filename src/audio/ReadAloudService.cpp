@@ -221,10 +221,7 @@ ReadAloudService& ReadAloudService::instance() {
 }
 
 ReadAloudService::ReadAloudService()
-    : out_(READ_ALOUD.out_),
-      quit_(READ_ALOUD.quit_),
-      revision_(READ_ALOUD.revision_),
-      outputUp_(READ_ALOUD.outputUp_) {}
+    : out_(READ_ALOUD.out_), quit_(READ_ALOUD.quit_), revision_(READ_ALOUD.revision_) {}
 
 void ReadAloudService::logBoot() {
   LOG_INF("TTS", "Read-aloud build: kernels %s, parallel runner %s", vtts_port_name(), vtts_par_name());
@@ -421,11 +418,12 @@ void ReadAloudService::freeSession() {
   engine_ = nullptr;
   arena_ = nullptr;
   model_ = nullptr;
-  // A narration session never opens the model file, and close() asserts on a file never opened.
+  // Open only while the model loads; close() asserts on a file never opened.
   if (modelFile_) modelFile_.close();
   if (loadBuffer_) heap_caps_free(loadBuffer_);
   loadBuffer_ = nullptr;
-  OUTPUT_LINK.releaseChannel(userOf(feature()));  // also after a failed start; the session's tasks have stopped
+  OUTPUT_LINK.releaseChannel(
+      audiocore::AudioUser::ReadAloud);  // also after a failed start; the session's tasks have stopped
 }
 
 Error ReadAloudService::start(const Config& requested) {
@@ -454,7 +452,6 @@ Error ReadAloudService::startTts(const Config& requested) {
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAloud);
-  mode_ = Mode::Tts;
   READ_ALOUD.open(*this);
 
   const VoiceInfo& voice = VOICES[static_cast<uint8_t>(config.voice)];
@@ -650,24 +647,15 @@ bool ReadAloudService::startTasks() {
 }
 
 void ReadAloudService::release() {
-  if (mode_ == Mode::Narration) {
-    freeNarration();
-  } else {
-    vtts_set_fast_scratch(nullptr, 0);
-    vtts_set_out_stage(nullptr, 0);
-    if (parOk_) vtts_par_deinit();
-    parOk_ = false;
-    vtts_runtime_bind(nullptr, 0);
-  }
+  vtts_set_fast_scratch(nullptr, 0);
+  vtts_set_out_stage(nullptr, 0);
+  if (parOk_) vtts_par_deinit();
+  parOk_ = false;
+  vtts_runtime_bind(nullptr, 0);
   freeSession();
-  mode_ = Mode::Tts;
 }
 
 void ReadAloudService::logEnd() {
-  if (mode_ == Mode::Narration) {
-    logNarrationEnd();
-    return;
-  }
   LOG_INF("TTS",
           "Stop: %lu s, %u utterances, engine %u ms, synth %u ms, underruns %u, stack free min synth %u out %u B, "
           "battery %u%% (start %u%%)",
@@ -678,17 +666,7 @@ void ReadAloudService::logEnd() {
           static_cast<unsigned>(batteryAtStart_));
 }
 
-void ReadAloudService::forgetTasks() {
-  synthTask_ = nullptr;
-  narrReaderTask_ = nullptr;
-}
-
-void ReadAloudService::onOutputUp() {
-  if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
-}
-
 Step ReadAloudService::waitStep() const {
-  if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
   // The model loads once; later the voice waits only for its next sentence.
   return READ_ALOUD.state() == State::Loading ? Step::Voice : Step::None;
 }
@@ -697,7 +675,7 @@ Step ReadAloudService::waitStep() const {
 // Queue
 
 bool ReadAloudService::enqueue(const SpeechItem& utterance) {
-  if (READ_ALOUD.state() == State::Idle || !slotMutex_ || mode_ == Mode::Narration) return false;
+  if (READ_ALOUD.state() == State::Idle || !slotMutex_ || READ_ALOUD.narrating()) return false;
   const char* text = utterance.text ? utterance.text : "";
   bool queued = false;
   const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
@@ -726,7 +704,6 @@ bool ReadAloudService::enqueue(const SpeechItem& utterance) {
 }
 
 uint32_t ReadAloudService::flush() {
-  if (mode_ == Mode::Narration) return narrate(nullptr, 0);
   if (!slotMutex_) return out_.generation.load();
   const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
   xSemaphoreTake(mutex, portMAX_DELAY);
@@ -1015,7 +992,7 @@ void ReadAloudService::runSelfTest() {
 }
 
 void ReadAloudService::selfTestRequest() {
-  if (READ_ALOUD.state() != State::Active || mode_ == Mode::Narration) {
+  if (READ_ALOUD.state() != State::Active || READ_ALOUD.narrating()) {
     LOG_INF("TTS", "Selftest: start read-aloud first");
     return;
   }

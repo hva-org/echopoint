@@ -199,6 +199,7 @@ class ReadAloudSession {
 
  private:
   friend class ReadAloudService;
+  friend class ReadAlongService;
   ReadAloudSession() = default;
 
   // --- for the engines, main loop ---

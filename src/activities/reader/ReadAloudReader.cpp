@@ -113,7 +113,6 @@ Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sample
       return status == NarrationInfo::Status::AudioUnsupported ? Error::NarrationAudioUnsupported
                                                                : Error::NarrationUnreadable;
     }
-    READ_ALONG.prepareNarration();
     return Error::None;
   }
   const Voice language = settings.voiceChoice == VoiceChoice::Auto ? chooseLanguage(epub, sampleWords) : Voice::Unknown;

@@ -8,7 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
-// Shared by the read-aloud engines (ReadAloudService.cpp, ReadAloudNarrationPlayer.cpp) and their output
+// Shared by the read-aloud engines (ReadAloudService.cpp, ReadAlongService.cpp) and their output
 // (MarkedPcmOutput.cpp): the voice and the narration feed the same message buffer and output task.
 namespace readaloud {
 

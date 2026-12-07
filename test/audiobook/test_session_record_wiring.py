@@ -16,7 +16,7 @@ or precede, and fails when the call moves to the wrong side or disappears.
 (8) In storeRtc(), the copy of the first SESSION_CRC_OFFSET bytes comes before the copy at
     audioSessionRtc + SESSION_CRC_OFFSET, with a compiler fence between them.
 (9) sampleSessionNow() is called in AudiobookService::open(), ReadAloudService::finishLoading() and
-    ReadAloudService::startNarrationSession().
+    ReadAlongService::startNarrationSession().
 (10) The AUDIO_FAULT serial command in src/main.cpp, and the definitions of isSessionFault() and
     injectSessionFault(), are inside #ifdef CROSSPOINT_SERIAL_TEST_HOOKS.
 (11) closeAll() in src/audio/AudioOwner.cpp calls AUDIOBOOK.close(), and READ_ALOUD.stop() inside
@@ -24,7 +24,7 @@ or precede, and fails when the call moves to the wrong side or disappears.
 (12) silenceForSleep() in src/audio/AudioOwner.cpp calls AUDIOBOOK.pause(), and READ_ALOUD.stop() inside
     #if CROSSPOINT_TTS, so no session plays through the sleep screen.
 (13) Each feature claims the speaker as its own user: ReadAloudService::startTts() claims
-    AudioUser::ReadAloud and not ReadAlong, and ReadAloudService::startNarrationSession() claims
+    AudioUser::ReadAloud and not ReadAlong, and ReadAlongService::startNarrationSession() claims
     AudioUser::ReadAlong and not ReadAloud (the pairs are in START_CHECKS).
 (14) Each of those starts stops an open session before its first AUDIO_OWNER.claim(), so the two features never
     hold the speaker together: it calls READ_ALOUD.closeForStart() (STOP_OPEN_SESSION) before the claim, and
@@ -46,7 +46,7 @@ OWNER = "src/audio/AudioOwner.cpp"
 RECORD = "src/audio/AudioSessionRecord.cpp"
 AUDIOBOOK = "src/audio/AudiobookService.cpp"
 READ_ALOUD = "src/audio/ReadAloudService.cpp"
-NARRATION = "src/audio/ReadAloudNarrationPlayer.cpp"
+NARRATION = "src/audio/ReadAlongService.cpp"
 SESSION = "src/audio/ReadAloudSession.cpp"
 FILES = (MAIN, OWNER, RECORD, AUDIOBOOK, READ_ALOUD, NARRATION, SESSION)
 
@@ -427,7 +427,7 @@ def check_9(files):
     for rel, function in (
         (AUDIOBOOK, "AudiobookService::open"),
         (READ_ALOUD, "ReadAloudService::finishLoading"),
-        (NARRATION, "ReadAloudService::startNarrationSession"),
+        (NARRATION, "ReadAlongService::startNarrationSession"),
     ):
         src = files[rel]
         span = src.body(function, 9, problems)
@@ -492,7 +492,7 @@ def check_12(files):
 # (file, function, the user it claims for, the other feature's user). Point a row at a moved function here.
 START_CHECKS = (
     (READ_ALOUD, "ReadAloudService::startTts", "ReadAloud", "ReadAlong"),
-    (NARRATION, "ReadAloudService::startNarrationSession", "ReadAlong", "ReadAloud"),
+    (NARRATION, "ReadAlongService::startNarrationSession", "ReadAlong", "ReadAloud"),
 )
 # The call in a start that stops the session that is open.
 STOP_OPEN_SESSION = r"\bREAD_ALOUD\.closeForStart\s*\(\s*\)"
@@ -792,7 +792,7 @@ void ReadAloudService::finishLoading() {
 }
 """,
     NARRATION: """\
-Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
+Error ReadAlongService::startNarrationSession(const NarrationConfig& requested) {
   const Error closed = READ_ALOUD.closeForStart();
   if (closed != Error::None) return closed;
   LOG_INF("TTS", "Narration start");

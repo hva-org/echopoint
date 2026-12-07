@@ -1,5 +1,5 @@
-// Narration sessions of ReadAloudService: a book's recorded narration (EPUB 3 Media Overlays)
-// plays through the read-aloud output, one clip per utterance.
+// Read-along sessions: a book's recorded narration (EPUB 3 Media Overlays) plays through the
+// read-aloud output, one clip per utterance.
 //
 // The reader task walks the clips (ClipWalker) and copies their packets from the EPUB into a PSRAM
 // ring, as the audiobook reader task does. The decoder task decodes them, applies the speed, and
@@ -7,7 +7,7 @@
 // waits for the next clip's start: only then is it known whether the pipeline must be drained
 // first (a seek) or the audio runs on (the next clip follows).
 
-#include "ReadAloudService.h"
+#include "ReadAlongService.h"
 
 #if CROSSPOINT_TTS
 
@@ -247,11 +247,11 @@ NarrationSpine::~NarrationSpine() {
   if (clips) heap_caps_free(clips);
 }
 
-struct ReadAloudService::NarrationShared {
+struct ReadAlongService::NarrationShared {
   NarrationConfig config;
   std::atomic<uint32_t> signal{0};  // bumped by narrate() and queueNextSpine()
 
-  // Under slotMutex_.
+  // Under runMutex_.
   NarrationSpinePtr request;  // a new run; null stops the walk
   uint32_t requestClip = 0;
   uint32_t requestGeneration = 0;
@@ -277,7 +277,18 @@ struct ReadAloudService::NarrationShared {
 // ---------------------------------------------------------------------------
 // Main loop
 
-bool ReadAloudService::allocateNarration() {
+ReadAlongService& ReadAlongService::instance() {
+  static ReadAlongService service;
+  return service;
+}
+
+ReadAlongService::ReadAlongService()
+    : out_(READ_ALOUD.out_),
+      quit_(READ_ALOUD.quit_),
+      revision_(READ_ALOUD.revision_),
+      outputUp_(READ_ALOUD.outputUp_) {}
+
+bool ReadAlongService::allocateNarration() {
   const auto internal = HalMemory::getInternalHeap();
   const auto psram = HalMemory::getPsramHeap();
   const size_t psramNeeded = RING_BYTES + MESSAGE_BYTES + MarkedPcmOutput::receiveBytes() + RING_PACKET_BYTES +
@@ -313,9 +324,9 @@ bool ReadAloudService::allocateNarration() {
   narr_->pcm = allocatePsramArray<int16_t>(audiobook::MAX_DECODED_SAMPLES);
   narr_->mono = allocatePsramArray<int16_t>(SAMPLES_PER_MESSAGE);
   narr_->readerPacket = allocatePsramArray<uint8_t>(RING_PACKET_BYTES);
-  slotMutex_ = xSemaphoreCreateMutex();
+  runMutex_ = xSemaphoreCreateMutex();
   if (!out_.allocated() || !narr_->ringStorage || !narr_->decoderPacket || !narr_->pcm || !narr_->mono ||
-      !narr_->readerPacket || !slotMutex_) {
+      !narr_->readerPacket || !runMutex_) {
     LOG_ERR("TTS", "OOM: narration buffers");
     return false;
   }
@@ -324,7 +335,7 @@ bool ReadAloudService::allocateNarration() {
   return opened && narr_->ring;
 }
 
-void ReadAloudService::freeNarration() {
+void ReadAlongService::freeNarration() {
   if (!narr_) return;
   if (narr_->ring) vMessageBufferDelete(narr_->ring);
   heap_caps_free(narr_->readerPacket);
@@ -337,14 +348,31 @@ void ReadAloudService::freeNarration() {
   narrWantAfter_ = -1;
 }
 
-Error ReadAloudService::startNarration(const NarrationConfig& requested) {
+void ReadAlongService::release() {
+  freeNarration();
+  if (runMutex_) vSemaphoreDelete(static_cast<SemaphoreHandle_t>(runMutex_));
+  runMutex_ = nullptr;
+  out_.free();
+  OUTPUT_LINK.releaseChannel(audiocore::AudioUser::ReadAlong);  // also after a failed start; its tasks have stopped
+}
+
+void ReadAlongService::forgetTasks() {
+  decoderTask_ = nullptr;
+  narrReaderTask_ = nullptr;
+}
+
+void ReadAlongService::onOutputUp() {
+  if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);  // it may read now
+}
+
+Error ReadAlongService::startNarration(const NarrationConfig& requested) {
   const Error error = startNarrationSession(requested);
   // A session that did not open gives the speaker back.
   if (error != Error::None) READ_ALOUD.releaseSpeakerIfStopped();
   return error;
 }
 
-Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) {
+Error ReadAlongService::startNarrationSession(const NarrationConfig& requested) {
   const Error closed = READ_ALOUD.closeForStart();
   if (closed != Error::None) return closed;
   narrationShortfall_ = {};
@@ -355,7 +383,6 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
 
   // The audiobook stops first: the two never play together.
   AUDIO_OWNER.claim(audiocore::AudioUser::ReadAlong);
-  mode_ = Mode::Narration;
   READ_ALOUD.open(*this);
   const Error output = READ_ALOUD.holdOutput();
   if (output != Error::None) {
@@ -372,7 +399,10 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
   }
 
   batteryAtStart_ = static_cast<uint8_t>(powerManager.getBatteryPercentage());
-  resetSessionCounters();
+  clipsLeft_ = false;
+  totalClips_ = 0;
+  decoderStackFree_ = 0;
+  READ_ALOUD.resetSession();
   narrWantAfter_ = -1;
   if (!startNarrationTasks()) {
     // Tasks that started see quit_ and exit.
@@ -390,21 +420,21 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
   return Error::None;
 }
 
-bool ReadAloudService::startNarrationTasks() {
-  synthAlive_ = true;
+bool ReadAlongService::startNarrationTasks() {
+  decoderAlive_ = true;
   narrReaderAlive_ = true;
   if (!out_.startTask()) {
-    synthAlive_ = false;
+    decoderAlive_ = false;
     narrReaderAlive_ = false;
   } else if (xTaskCreatePinnedToCoreWithCaps(narrationDecoderEntry, "narr_dec", DECODER_STACK, this, DECODER_PRIORITY,
-                                             &synthTask_, AUDIO_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
-    synthAlive_ = false;
+                                             &decoderTask_, AUDIO_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
+    decoderAlive_ = false;
     narrReaderAlive_ = false;
   } else if (xTaskCreatePinnedToCore(narrationReaderEntry, "narr_rd", READER_STACK, this, READER_PRIORITY,
                                      &narrReaderTask_, AUDIO_CORE) != pdPASS) {
     narrReaderAlive_ = false;
   }
-  if (!out_.taskAlive() || !synthAlive_ || !narrReaderAlive_) {
+  if (!out_.taskAlive() || !decoderAlive_ || !narrReaderAlive_) {
     LOG_ERR("TTS", "Could not start the narration tasks");
     quit_ = true;
     return false;
@@ -412,9 +442,9 @@ bool ReadAloudService::startNarrationTasks() {
   return true;
 }
 
-uint32_t ReadAloudService::narrate(const NarrationSpinePtr& spine, const uint32_t clip) {
-  if (mode_ != Mode::Narration || !narr_ || !slotMutex_) return out_.generation.load();
-  const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+uint32_t ReadAlongService::narrate(const NarrationSpinePtr& spine, const uint32_t clip) {
+  if (!READ_ALOUD.narrating() || !narr_ || !runMutex_) return out_.generation.load();
+  const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
   xSemaphoreTake(mutex, portMAX_DELAY);
   // A new generation makes both tasks drop the old run and the output task what it buffered.
   const uint32_t generation = ++out_.generation;
@@ -425,7 +455,7 @@ uint32_t ReadAloudService::narrate(const NarrationSpinePtr& spine, const uint32_
   narr_->next.reset();
   narr_->nextReady = false;
   narrWantAfter_ = -1;
-  synthWorking_ = narr_->request != nullptr;
+  clipsLeft_ = narr_->request != nullptr;
   narr_->signal++;
   if (narrReaderAlive_.load() && narrReaderTask_) xTaskNotifyGive(narrReaderTask_);
   xSemaphoreGive(mutex);
@@ -433,9 +463,9 @@ uint32_t ReadAloudService::narrate(const NarrationSpinePtr& spine, const uint32_
   return generation;
 }
 
-void ReadAloudService::queueNextSpine(const uint32_t generation, const int32_t after, const NarrationSpinePtr& next) {
-  if (mode_ != Mode::Narration || !narr_ || !slotMutex_) return;
-  const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+void ReadAlongService::queueNextSpine(const uint32_t generation, const int32_t after, const NarrationSpinePtr& next) {
+  if (!READ_ALOUD.narrating() || !narr_ || !runMutex_) return;
+  const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
   xSemaphoreTake(mutex, portMAX_DELAY);
   if (generation == out_.generation.load() && after == narrWantAfter_.load()) {
     narr_->next = next;
@@ -449,13 +479,13 @@ void ReadAloudService::queueNextSpine(const uint32_t generation, const int32_t a
   xSemaphoreGive(mutex);
 }
 
-void ReadAloudService::logNarrationEnd() {
+void ReadAlongService::logEnd() {
   LOG_INF("TTS",
           "Narration stop: %lu s, %u clips, %u seeks, underruns %u, stack free min dec %u rd %u out %u B, "
           "battery %u%% (start %u%%)",
-          (millis() - READ_ALOUD.sessionStartedMs()) / 1000, static_cast<unsigned>(totalUtterances_.load()),
+          (millis() - READ_ALOUD.sessionStartedMs()) / 1000, static_cast<unsigned>(totalClips_.load()),
           static_cast<unsigned>(narr_ ? narr_->seeks.load() : 0), static_cast<unsigned>(out_.underruns.load()),
-          static_cast<unsigned>(synthStackFree_.load()),
+          static_cast<unsigned>(decoderStackFree_.load()),
           static_cast<unsigned>(narr_ ? narr_->readerStackFree.load() : 0),
           static_cast<unsigned>(out_.stackFree.load()), static_cast<unsigned>(powerManager.getBatteryPercentage()),
           static_cast<unsigned>(batteryAtStart_));
@@ -464,14 +494,14 @@ void ReadAloudService::logNarrationEnd() {
 // ---------------------------------------------------------------------------
 // Reader task: clips -> ring
 
-void ReadAloudService::narrationReaderEntry(void* self) { static_cast<ReadAloudService*>(self)->narrationReaderLoop(); }
+void ReadAlongService::narrationReaderEntry(void* self) { static_cast<ReadAlongService*>(self)->narrationReaderLoop(); }
 
-void ReadAloudService::narrationReaderLoop() {
+void ReadAlongService::narrationReaderLoop() {
   NarrationShared& shared = *narr_;
   {
     // Scoped so the destructors run before vTaskDelete, which never returns.
     struct Walk {
-      ReadAloudService* service;
+      ReadAlongService* service;
       uint32_t generation;
       TickType_t lastYield;
     } walk{this, 0, 0};
@@ -501,7 +531,7 @@ void ReadAloudService::narrationReaderLoop() {
       const uint32_t signal = shared.signal.load();
       if (signal != seenSignal) {
         seenSignal = signal;
-        const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+        const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
         xSemaphoreTake(mutex, portMAX_DELAY);
         if (shared.requestNew) {
           shared.requestNew = false;
@@ -581,8 +611,8 @@ void ReadAloudService::narrationReaderLoop() {
     shared.readerStackFree = uxTaskGetStackHighWaterMark(nullptr);
   }
   {
-    // Under the slot mutex, so a notify from the main loop never reaches a deleted task.
-    const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+    // Under the run mutex, so a notify from the main loop never reaches a deleted task.
+    const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
     xSemaphoreTake(mutex, portMAX_DELAY);
     narrReaderAlive_ = false;
     xSemaphoreGive(mutex);
@@ -593,11 +623,11 @@ void ReadAloudService::narrationReaderLoop() {
 // ---------------------------------------------------------------------------
 // Decoder task: ring -> PCM -> output messages
 
-void ReadAloudService::narrationDecoderEntry(void* self) {
-  static_cast<ReadAloudService*>(self)->narrationDecoderLoop();
+void ReadAlongService::narrationDecoderEntry(void* self) {
+  static_cast<ReadAlongService*>(self)->narrationDecoderLoop();
 }
 
-void ReadAloudService::narrationDecoderLoop() {
+void ReadAlongService::narrationDecoderLoop() {
   NarrationShared& shared = *narr_;
   {
     // Scoped so the destructors run before vTaskDeleteWithCaps, which never returns.
@@ -643,16 +673,16 @@ void ReadAloudService::narrationDecoderLoop() {
       }
       if (sent && out_.send(MessageType::End, openGeneration, openId, nullptr, 0, nullptr)) {
         out_.sentEnds++;
-        totalUtterances_++;
+        totalClips_++;
         open = false;
       } else {
         retire();
       }
     };
     const auto runOver = [&](const uint32_t generation) {
-      const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+      const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
       xSemaphoreTake(mutex, portMAX_DELAY);
-      if (generation == out_.generation.load()) synthWorking_ = false;
+      if (generation == out_.generation.load()) clipsLeft_ = false;
       xSemaphoreGive(mutex);
       revision_++;
     };
@@ -772,13 +802,13 @@ void ReadAloudService::narrationDecoderLoop() {
     }
     if (open) out_.pending--;
     decoder.end();
-    synthStackFree_ = uxTaskGetStackHighWaterMark(nullptr);
+    decoderStackFree_ = uxTaskGetStackHighWaterMark(nullptr);
   }
   out_.producerBlocked = false;
   {
-    const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(slotMutex_);
+    const SemaphoreHandle_t mutex = static_cast<SemaphoreHandle_t>(runMutex_);
     xSemaphoreTake(mutex, portMAX_DELAY);
-    synthAlive_ = false;
+    decoderAlive_ = false;
     xSemaphoreGive(mutex);
   }
   // A short-lived ESP-IDF helper task deletes this one and frees its stack.

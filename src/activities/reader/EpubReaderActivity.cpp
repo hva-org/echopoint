@@ -2945,7 +2945,7 @@ bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool 
   std::vector<readaloud::Word> firstPage;
   if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
   readaloud::Error error = readAloud.prepare(*epub, firstPage, feature);
-  if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+  if (error == readaloud::Error::None && readAloud.needsImport()) {
     if (!mayImport) {
       pendingReadAloudStart = true;
       return false;
@@ -3029,7 +3029,7 @@ void EpubReaderActivity::restartReadAloud() {
     }
     // The session read on goes on with the same feature.
     error = readAloud.prepare(*epub, firstPage, readAloud.feature());
-    if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+    if (error == readaloud::Error::None && readAloud.needsImport()) {
       error = readAloud.importWordList(renderer);
     }
     if (error == readaloud::Error::None) {
@@ -3061,7 +3061,7 @@ void EpubReaderActivity::checkReadAloud() {
       if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
     }
     error = readAloud.prepare(*epub, firstPage, readaloud::Feature::Voice);
-    if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+    if (error == readaloud::Error::None && readAloud.needsImport()) {
       error = readAloud.importWordList(renderer);
       imported = true;
     }

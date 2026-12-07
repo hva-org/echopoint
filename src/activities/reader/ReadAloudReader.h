@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "ReadAloudNarration.h"
+#include "audio/ReadAlongService.h"
 #include "audio/ReadAloudService.h"
 #include "audio/ReadAloudSettings.h"
 
@@ -108,7 +109,7 @@ class ReadAloudReader {
   // choices, whose files it checks. `sampleWords` are the words of the displayed page, for choosing the
   // language of an untagged book. Then needsImport() may ask for importWordList() before start().
   Error prepare(const Epub& epub, const std::vector<Word>& sampleWords, Feature feature);
-  static bool needsImport() { return READ_ALOUD_VOICE.needsImport(); }
+  bool needsImport() const { return !narrated_ && READ_ALOUD_VOICE.needsImport(); }
   // Copies the English word list into flash with a progress popup drawn straight onto the frame. It
   // blocks the loop for about 20 s: the caller holds the render lock for it.
   Error importWordList(GfxRenderer& renderer);
