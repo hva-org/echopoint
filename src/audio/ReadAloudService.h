@@ -39,6 +39,7 @@
 #include <string>
 #include <vector>
 
+#include "MarkedPcmOutput.h"
 #include "ReadAloudSettings.h"
 
 namespace audiobook {
@@ -254,13 +255,13 @@ class ReadAloudService {
   // True when changing `path` (a file or folder) changes the book being read.
   bool isAffectedBy(const std::string& path) const;
   bool isPaused() const { return userPaused_.load(); }
-  uint32_t generation() const { return generation_.load(); }
+  uint32_t generation() const { return out_.generation.load(); }
   // The utterance whose audio started last. Valid only for the current generation.
   Playing playing() const;
   // The id of the utterance that was played to its end last.
-  uint32_t finishedId() const { return finishedId_.load(); }
+  uint32_t finishedId() const { return out_.finishedId.load(); }
   // Queued, being synthesized, or buffered utterances; with narration, also while clips remain.
-  int outstanding() const { return pending_.load() + (mode_ == Mode::Narration && synthWorking_.load() ? 1 : 0); }
+  int outstanding() const { return out_.pending.load() + (mode_ == Mode::Narration && synthWorking_.load() ? 1 : 0); }
   // Writing PCM, or synthesizing; false while paused with a full buffer.
   bool isSynthesizingOrPlaying() const;
   // Synthesis is working or has sentences queued, and less than `ms` of speech is ready to play.
@@ -290,19 +291,10 @@ class ReadAloudService {
   ReadAloudService() = default;
 
   enum class Mode : uint8_t { Tts, Narration };
-  enum class MessageType : uint8_t { Marker, Pcm, End };
-  struct MessageHeader {
-    MessageType type;
-    uint8_t reserved;
-    uint16_t samples;  // Pcm: 16-bit samples that follow
-    uint32_t generation;
-    uint32_t id;
-  };
+  using MessageType = MarkedPcmOutput::MessageType;
   struct Slot;
   struct Engine;
   struct UtteranceRun;
-  // The output task's copy of one message.
-  static size_t receiveBytes();
 
   // --- main loop ---
   bool allocateSession();
@@ -322,14 +314,11 @@ class ReadAloudService {
   Error holdOutput();
   void tickOutput();
   void pauseForOutput(audiocore::OutputCause cause);
-  void stopStream();
   void setError(Error error);
   void logSessionEnd();
 
   static void synthEntry(void* self);
-  static void outputEntry(void* self);
   void synthLoop();
-  void outputLoop();
 
   // --- narration (ReadAloudNarrationPlayer.cpp) ---
   struct NarrationShared;
@@ -345,9 +334,6 @@ class ReadAloudService {
   // --- synthesis task ---
   bool takeSlot(Slot*& slot);
   void releaseSlot();
-  bool stale(uint32_t generation) const;
-  bool sendMessage(MessageType type, uint32_t generation, uint32_t id, const int16_t* samples, size_t count,
-                   UtteranceRun* run);
   bool sendSamples(const int16_t* samples, size_t count, UtteranceRun& run);
   bool feedEngine(const float* pcm, size_t count, UtteranceRun& run);
   bool feedSilence(uint32_t engineSamples, UtteranceRun& run);
@@ -373,7 +359,6 @@ class ReadAloudService {
   bool heldForShade_ = false;  // the sound is ready and waits only for that
   unsigned long drainedSinceMs_ = 0;
   unsigned long shadeHeldSinceMs_ = 0;
-  uint32_t endsAtStreamOff_ = 0;  // sentEnds_ when the stream last stopped
   unsigned long sessionStartedMs_ = 0;
   unsigned long loadStartedMs_ = 0;
   unsigned long loadChunkMaxMs_ = 0;  // the slowest voice chunk of this load
@@ -400,42 +385,30 @@ class ReadAloudService {
   bool readerOpen_ = false;                      // main loop only
   ReaderRequest request_ = ReaderRequest::None;  // main loop only
   uint8_t silentFailures_ = 0;                   // synth task only: utterances in a row that failed with no sound
-  std::atomic<uint32_t> generation_{0};
-  // Utterances queued, being synthesized, or buffered. Each enqueue is retired exactly once: by
-  // flush() (still queued), by the synthesis task (stale or stopped), or by the output task
-  // (its End message, of any generation).
-  std::atomic<int32_t> pending_{0};
-  std::atomic<uint64_t> playing_{UINT64_MAX};  // generation << 32 | id
-  std::atomic<uint32_t> finishedId_{0};
   std::atomic<uint8_t> lastError_{static_cast<uint8_t>(Error::None)};
   std::atomic<audiocore::OutputCause> outputCause_{audiocore::OutputCause::None};
   audiocore::Shortfall narrationShortfall_;  // main loop
   LowMemoryFigures lowMemory_;               // main loop
   std::atomic<uint32_t> revision_{0};
   std::atomic<bool> quit_{false};
-  std::atomic<bool> streamOn_{false};
   // The output came up in this session. Until then nothing loads: the voice model waits, and the
   // narration reader task reads nothing.
   std::atomic<bool> outputUp_{false};
-  std::atomic<bool> outBusy_{false};
   std::atomic<bool> synthAlive_{false};  // the synthesis task, or the narration decoder
-  std::atomic<bool> outAlive_{false};
   std::atomic<bool> narrReaderAlive_{false};
   // Holds a slot; with narration, clips remain in this generation (narrate() sets it, the decoder
   // clears it after the last clip, under slotMutex_).
   std::atomic<bool> synthWorking_{false};
-  std::atomic<bool> synthBlocked_{false};  // waiting for room in the message buffer
   std::atomic<bool> selfTest_{false};
-  std::atomic<int32_t> bufferedSamples_{0};  // 16 kHz samples sent and not yet written or dropped
-  std::atomic<int32_t> lowWaterSamples_{INT32_MAX};
-  std::atomic<uint32_t> underruns_{0};
-  std::atomic<uint32_t> sentEnds_{0};
   std::atomic<uint32_t> totalUtterances_{0};
   std::atomic<uint32_t> totalEngineMs_{0};
   std::atomic<uint32_t> totalSynthMs_{0};
   std::atomic<uint32_t> synthStackFree_{0};
-  std::atomic<uint32_t> outStackFree_{0};
   uint32_t loggedUnderruns_ = 0;  // synthesis task only
+  // Utterances queued, being synthesized or buffered are counted in its `pending`. Each enqueue is
+  // retired exactly once: by flush() (still queued), by the synthesis task (stale or stopped), or by the
+  // output task (its End message, of any generation).
+  MarkedPcmOutput out_{quit_, revision_};
 
   // Slot ring, under slotMutex_.
   uint8_t slotRead_ = 0;
@@ -446,17 +419,12 @@ class ReadAloudService {
   Engine* engine_ = nullptr;
   uint8_t* model_ = nullptr;
   uint8_t* arena_ = nullptr;
-  uint8_t* messageStorage_ = nullptr;
-  uint8_t* receive_ = nullptr;  // output task
   uint8_t* runtime_ = nullptr;
   uint8_t* fast_ = nullptr;
   uint8_t* stage_ = nullptr;
   Slot* slots_ = nullptr;
-  StaticMessageBuffer_t messageControl_{};
-  MessageBufferHandle_t messages_ = nullptr;
   void* slotMutex_ = nullptr;  // SemaphoreHandle_t
   TaskHandle_t synthTask_ = nullptr;
-  TaskHandle_t outTask_ = nullptr;
 
   // Narration: what narrate() and queueNextSpine() hand the reader task, under slotMutex_.
   NarrationShared* narr_ = nullptr;
