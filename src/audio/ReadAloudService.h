@@ -23,6 +23,7 @@
 #error "CROSSPOINT_TTS needs CROSSPOINT_AUDIOBOOK (read-aloud shares the audio output)"
 #endif
 
+#include <AudioOwnerCore.h>
 #include <HalStorage.h>
 #include <NarrationMemory.h>
 #include <OutputPolicy.h>
@@ -38,6 +39,8 @@
 #include <string>
 #include <vector>
 
+#include "ReadAloudSettings.h"
+
 namespace audiobook {
 class PcmPipeline;
 }
@@ -52,6 +55,11 @@ inline constexpr uint8_t VOICE_COUNT = 6;
 // The larger voice of each language: Voice size M.
 inline constexpr bool isVoiceSizeM(const VoiceId voice) {
   return voice == VoiceId::EnM || voice == VoiceId::ViM || voice == VoiceId::ViEnM;
+}
+
+// The speaker user a feature plays as.
+constexpr audiocore::AudioUser userOf(const Feature feature) {
+  return feature == Feature::Narration ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
 }
 
 struct Config {

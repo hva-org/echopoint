@@ -2,6 +2,7 @@
 
 #if CROSSPOINT_AUDIOBOOK
 
+#include <I18n.h>
 #include <Logging.h>
 
 #include "AudioSessionRecord.h"
@@ -106,6 +107,20 @@ void togglePlayback() {
   }
 #endif
   if (AUDIOBOOK.isOpen()) AUDIOBOOK.toggle();
+}
+
+const char* userName(const AudioUser user) {
+  switch (user) {
+    case AudioUser::Audiobook:
+      return tr(STR_AUDIOBOOK_NAME_AUDIOBOOK);
+    case AudioUser::ReadAloud:
+      return tr(STR_AUDIOBOOK_NAME_READ_ALOUD);
+    case AudioUser::ReadAlong:
+      return tr(STR_AUDIOBOOK_NAME_NARRATION);
+    case AudioUser::None:
+      break;
+  }
+  return "";
 }
 
 }  // namespace audiobook

@@ -34,6 +34,8 @@ void tickFeatures();
 bool tickUnattended(unsigned long msSinceInput);
 // The power button's play/pause: the feature with an open session takes it.
 void togglePlayback();
+// A feature's name as the screens show it: "Audiobook", "Read Aloud" or "Book narration"; empty for None.
+const char* userName(audiocore::AudioUser user);
 
 }  // namespace audiobook
 

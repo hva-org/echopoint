@@ -93,24 +93,6 @@ std::string shortened(const std::string& text, const size_t maxChars) {
   }
   return text;
 }
-
-audiocore::AudioUser userOf(const Feature feature) {
-  return feature == Feature::Narration ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
-}
-
-const char* userName(const audiocore::AudioUser user) {
-  switch (user) {
-    case audiocore::AudioUser::Audiobook:
-      return tr(STR_AUDIOBOOK_NAME_AUDIOBOOK);
-    case audiocore::AudioUser::ReadAloud:
-      return tr(STR_AUDIOBOOK_NAME_READ_ALOUD);
-    case audiocore::AudioUser::ReadAlong:
-      return tr(STR_AUDIOBOOK_NAME_NARRATION);
-    case audiocore::AudioUser::None:
-      break;
-  }
-  return "";
-}
 }  // namespace
 
 BookAudioPanelActivity::BookAudioPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
@@ -133,7 +115,7 @@ void BookAudioPanelActivity::onExit() {
   UiListActivity::onExit();
 }
 
-const char* BookAudioPanelActivity::headerTitle() const { return userName(userOf(feature)); }
+const char* BookAudioPanelActivity::headerTitle() const { return audiobook::userName(readaloud::userOf(feature)); }
 
 BookAudioPanelActivity::Shown BookAudioPanelActivity::currentShown() const {
   if (!READ_ALOUD.isActive()) return Shown::Idle;
@@ -306,12 +288,13 @@ void BookAudioPanelActivity::finishWith(const Action action) {
 // A start stops whatever feature holds the speaker (an open audiobook holds it also while paused): ask first.
 void BookAudioPanelActivity::askThenStart() {
   const audiocore::AudioUser holder = AUDIO_OWNER.holder();
-  if (!audiocore::startNeedsConfirm(holder, userOf(feature))) {
+  if (!audiocore::startNeedsConfirm(holder, readaloud::userOf(feature))) {
     finishWith(Action::Start);
     return;
   }
   char text[160];
-  snprintf(text, sizeof(text), tr(STR_TTS_START_STOPS_OTHER), userName(holder), userName(userOf(feature)));
+  snprintf(text, sizeof(text), tr(STR_TTS_START_STOPS_OTHER), audiobook::userName(holder),
+           audiobook::userName(readaloud::userOf(feature)));
   const char* options[2] = {tr(STR_TTS_PANEL_START), tr(STR_CANCEL)};
   {
     RenderLock lock;  // the render task draws an active popup
