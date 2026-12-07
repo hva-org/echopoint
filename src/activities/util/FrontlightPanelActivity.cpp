@@ -31,6 +31,9 @@
 #include "activities/settings/BtHeadphonesActivity.h"
 #include "audio/AudioOutput.h"
 #if CROSSPOINT_TTS
+#include <NowPlaying.h>
+
+#include "audio/AudioOwner.h"
 #include "audio/ReadAloudService.h"
 #include "components/icons/readAloudIcons.h"
 #endif
@@ -69,7 +72,7 @@ enum class AudioControl : int16_t {
 #endif
 };
 // Most touch targets each panel section can add, one per button or slider. render() checks that their sum fits
-// UiAppHost::MAX_INTERACTIONS; targets past it get no touch input.
+// UiAppHost::MAX_INTERACTIONS (an upper bound: one audio card shows); targets past it get no touch input.
 constexpr int LIGHT_ROW_HITS = 4 + 3;      // brightness: lamp, -, slider, +; warmth: -, slider, +
 constexpr int READ_ALOUD_HITS = 1 + 3;     // X; previous paragraph, play, next paragraph
 constexpr int AUDIOBOOK_HITS = 1 + 6 + 4;  // card; chapter slider and 5 transport buttons; volume -, slider, +, output
@@ -90,6 +93,20 @@ int16_t sectionGap(const fui::ThemeTokens& theme) { return static_cast<int16_t>(
 // mirrors it.
 constexpr int16_t kReadAloudRowHeight = kPanelTransport.play;
 constexpr int16_t kCloseTouchSize = 48;
+
+// What the card choice reads (lib/AudioCore/NowPlaying.h), field for field.
+audiocore::NowPlayingFacts nowPlayingFacts() {
+  const audiobook::PlayerSnapshot book = AUDIOBOOK.snapshot();
+  audiocore::NowPlayingFacts facts;
+  facts.readAloudSession = READ_ALOUD.isActive();
+  facts.readerOpen = READ_ALOUD.readerOpen();
+  facts.audiobookOpen = AUDIOBOOK.isOpen() && book.open;
+  facts.audiobookPlaying = book.playing;
+  facts.audiobookWaiting = book.waitingForOutput;
+  facts.audiobookOutputCause = book.outputCause != audiocore::OutputCause::None;
+  facts.audiobookProblem = book.problem != audiobook::PlaybackProblem::None;
+  return facts;
+}
 #endif
 #endif
 
@@ -144,9 +161,11 @@ void FrontlightPanelActivity::onEnter() {
   findRecentAudiobook();
   refreshAudio();
 #if CROSSPOINT_TTS
-  readAloudShown = READ_ALOUD.readerOpen();
+  // One card, chosen now: its layout does not change while the panel is up.
+  readAloudShown = audiocore::nowPlayingCard(nowPlayingFacts()) == audiocore::NowPlayingCard::ReadAloud;
   compactAudio = false;
-  refreshReadAloud();
+  cardLogged = false;
+  if (readAloudShown) refreshReadAloud();
 #endif
 #endif
 
@@ -332,6 +351,12 @@ void FrontlightPanelActivity::runAudioControl(const int control, const int16_t d
         READ_ALOUD.toggle();
       } else {
         READ_ALOUD.request(readaloud::ReadAloudService::ReaderRequest::Start);
+        // Another feature holds the speaker: the page asks before the start stops it, so the panel makes way.
+        if (AUDIO_OWNER.holder() != audiocore::AudioUser::None) {
+          app.clearTapFlash();
+          close();
+          return;
+        }
       }
       requestUpdate();
       return;
@@ -401,10 +426,14 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
   }
   shownBookRevision = AUDIOBOOK.revision();
   shownOutputRevision = OUTPUT_LINK.revision();
-  const bool changed = bookOpen != audioBookOpen || badge != outputBadge || title != cardTitle ||
-                       strcmp(line, cardLine) != 0 || chapterBar.stale(next) ||
-                       AudioControls::playState(next) != AudioControls::playState(shown) ||
-                       next.chapterLengthMs != shown.chapterLengthMs;
+  bool changed = bookOpen != audioBookOpen || badge != outputBadge || title != cardTitle ||
+                 strcmp(line, cardLine) != 0 || chapterBar.stale(next) ||
+                 AudioControls::playState(next) != AudioControls::playState(shown) ||
+                 next.chapterLengthMs != shown.chapterLengthMs;
+#if CROSSPOINT_TTS
+  // Under the read-aloud card only the volume row's output button shows any of this.
+  if (readAloudShown) changed = badge != outputBadge;
+#endif
   shown = next;
   chapterBar.show(next);
   audioBookOpen = bookOpen;
@@ -414,36 +443,58 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
   return changed;
 }
 
+bool FrontlightPanelActivity::audiobookCardShown() const {
+#if CROSSPOINT_TTS
+  return !readAloudShown;
+#else
+  return true;
+#endif
+}
+
 bool FrontlightPanelActivity::showAudioRows() const {
 #if CROSSPOINT_TTS
-  return audioBookOpen && !compactAudio;
+  return audiobookCardShown() && audioBookOpen && !compactAudio;
 #else
   return audioBookOpen;
 #endif
+}
+
+int FrontlightPanelActivity::shownPlayControl() const {
+#if CROSSPOINT_TTS
+  if (readAloudShown) return static_cast<int>(AudioControl::ReadAloudPlayPause);
+#endif
+  return AUDIOBOOK.isOpen() ? static_cast<int>(AudioControl::PlayPause) : -1;
 }
 
 #if CROSSPOINT_TTS
 bool FrontlightPanelActivity::refreshReadAloud() {
   shownReadAloudRevision = READ_ALOUD.revision();
   shownReadAloudOutputRevision = OUTPUT_LINK.revision();
+  const bool active = READ_ALOUD.isActive();
+  // The phase the panels and the menu show: a session paused while it loads is Paused.
+  const bool starting = READ_ALOUD.isStarting();
+  const bool paused = active && READ_ALOUD.isPaused();
   AudioControls::PlayState play = AudioControls::PlayState::Paused;
   const char* stateText = tr(STR_AUDIOBOOK_NOT_PLAYING);
-  const readaloud::State state = READ_ALOUD.state();
-  const readaloud::ReadAloudService::Step step = READ_ALOUD.step();
-  const bool paused = state != readaloud::State::Idle && READ_ALOUD.isPaused();
-  if (step != readaloud::ReadAloudService::Step::None) {
+  if (starting) {
     play = AudioControls::PlayState::Waiting;
-  } else if (state != readaloud::State::Idle) {
+  } else if (active) {
     play = paused ? AudioControls::PlayState::Paused : AudioControls::PlayState::Playing;
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
   }
+  // A session names its feature. The idle card names none: its Play starts the one the reader picks.
+  const audiocore::AudioUser user =
+      READ_ALOUD.narrating() ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
+  const char* title = active ? audiobook::userName(user) : tr(STR_TTS_LISTEN_BOOK);
   char line[sizeof(readAloudLine)];
   line[0] = '\0';
   // A step, or the reason a session paused or a start was refused, fills the line without the speed.
   const audiocore::OutputCause cause = READ_ALOUD.outputCause();
-  if (step != readaloud::ReadAloudService::Step::None) {
-    readaloud::ReadAloudService::stepText(step, line, sizeof(line));
-  } else if ((state == readaloud::State::Idle || paused) && READ_ALOUD.lastError() == readaloud::Error::OutputFailed &&
+  if (starting) {
+    if (readaloud::ReadAloudService::stepText(READ_ALOUD.step(), line, sizeof(line)) == 0) {
+      snprintf(line, sizeof(line), "%s", tr(STR_TTS_STARTING));
+    }
+  } else if ((!active || paused) && READ_ALOUD.lastError() == readaloud::Error::OutputFailed &&
              cause != audiocore::OutputCause::None) {
     OUTPUT_LINK.causeText(cause, audiobook::TextForm::Short, line, sizeof(line));
   } else if (paused && READ_ALOUD.lastError() == readaloud::Error::LowMemory) {
@@ -451,18 +502,23 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   } else if (paused && READ_ALOUD.lastError() == readaloud::Error::ShadingStalled) {
     snprintf(line, sizeof(line), "%s", tr(STR_TTS_PAUSED_SHADING));
   }
-  if (line[0] == '\0') {
-    // As the audiobook card: "Playing - 1.25x".
+  if (line[0] == '\0' && active) {
+    // As the audiobook card: "Playing - 1.25x", at the session's own speed.
     snprintf(
         line, sizeof(line), "%s - %gx", stateText,
         static_cast<double>(audiobook::playbackSpeed(readaloud::speedFor(
             SETTINGS.readAloud, READ_ALOUD.narrating() ? readaloud::Feature::Narration : readaloud::Feature::Voice))));
+  } else if (line[0] == '\0') {
+    snprintf(line, sizeof(line), "%s", stateText);
   }
-  const bool active = READ_ALOUD.isActive();
-  if (play == readAloudPlay && active == readAloudActive && strcmp(line, readAloudLine) == 0) return false;
+  if (play == readAloudPlay && active == readAloudActive && title == readAloudTitle &&
+      strcmp(line, readAloudLine) == 0) {
+    return false;
+  }
   RenderLock lock(*this);
   readAloudPlay = play;
   readAloudActive = active;
+  readAloudTitle = title;
   memcpy(readAloudLine, line, sizeof(readAloudLine));
   return true;
 }
@@ -626,16 +682,14 @@ void FrontlightPanelActivity::loop() {
     requestUpdate();
     return;
   }
-  if (!Frontlight.present() && AUDIOBOOK.isOpen() && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    runAudioControl(static_cast<int>(AudioControl::PlayPause), -1);
-    return;
+  // Without a light, Confirm plays or pauses the card shown.
+  if (!Frontlight.present() && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
+    const int control = shownPlayControl();
+    if (control >= 0) {
+      runAudioControl(control, -1);
+      return;
+    }
   }
-#if CROSSPOINT_TTS
-  if (!Frontlight.present() && readAloudShown && mappedInput.wasReleased(MappedInputManager::Button::Confirm)) {
-    runAudioControl(static_cast<int>(AudioControl::ReadAloudPlayPause), -1);
-    return;
-  }
-#endif
   // Repaint for a changed play state, output or shown minute, not for every
   // module reply.
   if ((AUDIOBOOK.revision() != shownBookRevision || OUTPUT_LINK.revision() != shownOutputRevision ||
@@ -688,13 +742,15 @@ int FrontlightPanelActivity::computePanelBottom() const {
   if (readAloudShown) audio += kCardHeight + tokens.spaceMd + kReadAloudRowHeight + sectionGap(tokens);
 #endif
   // Mirrors buildAudioSection(): card, then chapter and transport rows while
-  // a book is open, then the volume row.
-  audio += kCardHeight + (showAudioRows() ? tokens.spaceMd : sectionGap(tokens));
-  if (showAudioRows()) {
-    audio += kAudioRowHeight + tokens.spaceSm;
-    audio += kPanelTransport.play + sectionGap(tokens);
+  // a book is open.
+  if (audiobookCardShown()) {
+    audio += kCardHeight + (showAudioRows() ? tokens.spaceMd : sectionGap(tokens));
+    if (showAudioRows()) {
+      audio += kAudioRowHeight + tokens.spaceSm;
+      audio += kPanelTransport.play + sectionGap(tokens);
+    }
   }
-  audio += kAudioRowHeight + sectionGap(tokens);
+  audio += kAudioRowHeight + sectionGap(tokens);  // buildVolumeRow()
 #endif
   // Icons are touch targets, so a buttons-only board gets no row and the
   // sheet is exactly the frontlight controls.
@@ -791,20 +847,14 @@ void FrontlightPanelActivity::buildPanelScreen(UiScreen& screen) {
     buildQuickTiles(screen);
     layOutIn(fui::Rect{static_cast<int16_t>(area.x + leftWidth + gap), area.y,
                        static_cast<int16_t>(area.width - leftWidth - gap), area.height});
-#if CROSSPOINT_TTS
-    if (readAloudShown) buildReadAloudSection(screen);
-#endif
-    buildAudioSection(screen);
+    buildNowPlaying(screen);
     return;
   }
 #endif
 
   buildLightRows(screen);
 #if CROSSPOINT_AUDIOBOOK
-#if CROSSPOINT_TTS
-  if (readAloudShown) buildReadAloudSection(screen);
-#endif
-  buildAudioSection(screen);
+  buildNowPlaying(screen);
 #endif
   buildQuickTiles(screen);
 }
@@ -880,6 +930,14 @@ void FrontlightPanelActivity::buildQuickTiles(UiScreen& screen) {
 }
 
 #if CROSSPOINT_AUDIOBOOK
+void FrontlightPanelActivity::buildNowPlaying(UiScreen& screen) {
+#if CROSSPOINT_TTS
+  if (readAloudShown) buildReadAloudSection(screen);
+#endif
+  if (audiobookCardShown()) buildAudioSection(screen);
+  buildVolumeRow(screen);
+}
+
 void FrontlightPanelActivity::buildCard(UiScreen& screen) {
   // [book] Title                         >
   //        Chapter 3 / 12 - Playing
@@ -967,7 +1025,7 @@ void FrontlightPanelActivity::buildReadAloudSection(UiScreen& screen) {
   const int16_t textW = static_cast<int16_t>(textRight - theme.spaceSm - textX);
   const int16_t top = static_cast<int16_t>(card.y + (card.height - 2 * lineHeight) / 2);
   style.bold = true;
-  screen.target().text(fui::Rect{textX, top, textW, lineHeight}, tr(STR_TTS_READ_ALOUD), style);
+  screen.target().text(fui::Rect{textX, top, textW, lineHeight}, readAloudTitle, style);
   style.bold = false;
   screen.target().text(fui::Rect{textX, static_cast<int16_t>(top + lineHeight), textW, lineHeight}, readAloudLine,
                        style);
@@ -1007,11 +1065,14 @@ void FrontlightPanelActivity::buildAudioSection(UiScreen& screen) {
          value(AudioControl::Forward30), value(AudioControl::NextChapter)},
         AudioControls::playState(shown));
   }
+}
 
+void FrontlightPanelActivity::buildVolumeRow(UiScreen& screen) {
+  const auto value = [](const AudioControl control) { return static_cast<int16_t>(control); };
   // [vol-] ======o------ [vol+] [output]
-  const fui::Rect row = screen.takeTop(kAudioRowHeight, sectionGap(theme));
+  const fui::Rect row = screen.takeTop(kAudioRowHeight, sectionGap(screen.theme()));
   const int16_t size = row.height;
-  const int16_t gap = theme.spaceMd;
+  const int16_t gap = screen.theme().spaceMd;
   const fui::Rect output{static_cast<int16_t>(row.right() - size), row.y, size, size};
   const fui::Rect up{static_cast<int16_t>(output.x - gap - size), row.y, size, size};
   const fui::Rect down{row.x, row.y, size, size};
@@ -1026,12 +1087,19 @@ void FrontlightPanelActivity::buildAudioSection(UiScreen& screen) {
 
 void FrontlightPanelActivity::render(RenderLock&&) {
 #if CROSSPOINT_TTS
-  // A short screen cannot hold read aloud and the whole audiobook player: keep
-  // the card and the volume row, and drop the chapter and transport rows.
+  // A safety net: if the audiobook card does not fit a short screen (the E-Ink 4 in landscape is
+  // unmeasured), keep the card and the volume row and drop the chapter and transport rows.
   compactAudio = false;
-  if (readAloudShown && audioBookOpen && computePanelBottom() > renderer.getScreenHeight()) compactAudio = true;
+  if (audiobookCardShown() && audioBookOpen && computePanelBottom() > renderer.getScreenHeight()) compactAudio = true;
 #endif
   panelBottom = computePanelBottom();
+#if CROSSPOINT_TTS
+  if (!cardLogged) {
+    cardLogged = true;
+    LOG_INF("PANEL", "Card: %s%s; panel bottom %d of %d px", readAloudShown ? "read aloud" : "audiobook",
+            compactAudio ? " (compact)" : "", panelBottom, renderer.getScreenHeight());
+  }
+#endif
 
   // fui::sheet draws the card body, its bottom rule, and the grabber during
   // renderUi(); the battery band at the card's top is part of the screen build.

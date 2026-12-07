@@ -16,12 +16,14 @@
 // the frontlight brightness/warmth sliders (on boards with a light), and a row
 // of quick-setting icons — night mode, ghost-cleanup refresh, reading
 // orientation, reader touch controls, and Bluetooth. Audiobook builds add,
-// above the icons, a card that opens the player, the chapter slider and
-// transport while a book is open, and the volume and audio output. With
-// read aloud, a matching card above the audiobook one has its state, a close
-// button and the paragraph transport. In landscape on a board with a light
-// (the 4 Plus), the light rows and icons form a left column and the audio
-// sections a right one.
+// above the icons, one audio card and the volume and audio output row. The
+// audiobook card opens the player and has the chapter slider and transport
+// while a book is open. With read aloud, the card is chosen when the panel
+// opens (lib/AudioCore/NowPlaying.h): an open read-aloud session, else a
+// playing audiobook, else the open EPUB book's start, else the audiobook.
+// The read-aloud card has its state, a close button and the paragraph
+// transport. In landscape on a board with a light (the 4 Plus), the light
+// rows and icons form a left column and the audio section a right one.
 // Enabled toggles have filled
 // rounded squares; all other controls are outlined. The grabber sits
 // along the panel's bottom edge, the edge the sheet is dragged from.
@@ -75,8 +77,15 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
 
   static void onAudioEvent(const freeink::ui::ActionEvent& event, void* user);
   void findRecentAudiobook();
+  // The audio card shown, then the volume row.
+  void buildNowPlaying(UiScreen& screen);
+  // The audiobook card, with the chapter and transport rows while a book is open.
   void buildAudioSection(UiScreen& screen);
   void buildCard(UiScreen& screen);
+  void buildVolumeRow(UiScreen& screen);
+  bool audiobookCardShown() const;
+  // The play control of the card shown, for the Confirm key: -1 when it has none (no audiobook open).
+  int shownPlayControl() const;
   void setVolume(int value);
   void runAudioControl(int control, int16_t dragPermille);
   // Rebuilds the card text and time labels; true when they changed. endDrag
@@ -88,19 +97,21 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
 #endif
 
 #if CROSSPOINT_TTS
-  // Decided in onEnter(): the open reader does not change while the panel
-  // is up.
+  // The read-aloud card shows in place of the audiobook one. Chosen in
+  // onEnter() and kept while the panel is up.
   bool readAloudShown = false;
   // Short screens: leave out the audiobook's chapter and transport rows so the
   // sheet fits. Set in render().
   bool compactAudio = false;
+  bool cardLogged = false;  // the card and the panel's height are logged once per open
   uint32_t shownReadAloudRevision = 0;
   // OUTPUT_LINK.revision() the Read Aloud card shows; the audiobook card keeps its own.
   uint32_t shownReadAloudOutputRevision = 0;
   // Written on the main loop under the render lock, read by the section build.
   AudioControls::PlayState readAloudPlay = AudioControls::PlayState::Paused;
-  bool readAloudActive = false;  // a session is open: the skips and the close button work
-  char readAloudLine[48] = {};   // "Playing - 1.25x"
+  bool readAloudActive = false;     // a session is open: the skips and the close button work
+  const char* readAloudTitle = "";  // the feature of a session, or the idle card's title
+  char readAloudLine[48] = {};      // "Playing - 1.25x"
 
   void buildReadAloudSection(UiScreen& screen);
   // Takes the read-aloud state to show; true when it changed.
