@@ -2452,6 +2452,89 @@ TEST(OutputPolicyTest, UsbPlayDuringTeardownWaitsThenStartsAgain) {
   EXPECT_EQ(r.count(Action::UsbMode, from), 1u);
 }
 
+// OutputLink stops a Starting or Waiting session once working() is false, so working() has to hold for the whole
+// start-up. Steps until the request ends; every tick before that must still be working().
+struct UsbStartup {
+  bool usbModeIssued = false;
+  bool sawStarting = false;
+  bool sawWaiting = false;
+  bool droppedEarly = false;  // working() was false before the request reached Ready or a latch
+  uint32_t waitingAt = 0;
+  uint32_t endedAt = 0;
+};
+
+UsbStartup runUsbStartup(Rig& r, const uint32_t maxMs) {
+  UsbStartup u;
+  const size_t from = r.mark();
+  const uint32_t end = r.now + maxMs;
+  while (earlier(r.now, end)) {
+    r.step();
+    u.usbModeIssued = r.count(Action::UsbMode, from) > 0;
+    if (!r.policy.working()) {
+      u.droppedEarly = !(r.policy.leaseHeld() || r.policy.latched() || r.policy.readyShown());
+      u.endedAt = r.now;
+      return u;
+    }
+    if (r.facts.usbStage == UsbStage::Starting) u.sawStarting = true;
+    if (r.facts.usbStage == UsbStage::Waiting) {
+      u.sawWaiting = true;
+      if (!u.waitingAt) u.waitingAt = r.now;
+    }
+  }
+  return u;
+}
+
+TEST(OutputPolicyTest, UsbUserChoiceStaysWorkingThroughStartup) {
+  Rig r;
+  r.usbSettled();
+  // The Audio Output screen's choice: a user request with no feature behind it.
+  r.request(AudioUser::None, RequestKind::Play);
+  ASSERT_TRUE(r.policy.working());
+  const UsbStartup u = runUsbStartup(r, 10000);
+  EXPECT_TRUE(u.usbModeIssued);
+  EXPECT_TRUE(u.sawStarting);
+  EXPECT_TRUE(u.sawWaiting);
+  EXPECT_FALSE(u.droppedEarly);
+  ASSERT_NE(u.endedAt, 0u);
+  EXPECT_EQ(r.facts.usbStage, UsbStage::Streaming);
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::None), Verdict::Ready));
+  EXPECT_FALSE(r.policy.working());
+}
+
+TEST(OutputPolicyTest, UsbFeatureRequestStaysWorkingThroughStartup) {
+  Rig r;
+  r.usbSettled();
+  r.request(AudioUser::Audiobook, RequestKind::Play);
+  ASSERT_TRUE(r.policy.working());
+  const UsbStartup u = runUsbStartup(r, 10000);
+  EXPECT_TRUE(u.usbModeIssued);
+  EXPECT_TRUE(u.sawStarting);
+  EXPECT_TRUE(u.sawWaiting);
+  EXPECT_FALSE(u.droppedEarly);
+  ASSERT_NE(u.endedAt, 0u);
+  EXPECT_EQ(r.facts.usbStage, UsbStage::Streaming);
+  EXPECT_TRUE(r.policy.leaseHeld());
+  EXPECT_FALSE(r.policy.working());
+}
+
+TEST(OutputPolicyTest, UsbWorkingEndsOnTheTickNotFoundIsLatched) {
+  for (const AudioUser who : {AudioUser::None, AudioUser::Audiobook}) {
+    Rig r;
+    r.usbSettled();
+    r.usbDevice = false;
+    r.request(who, RequestKind::Play);
+    const UsbStartup u = runUsbStartup(r, 20000);
+    ASSERT_NE(u.endedAt, 0u) << "user " << static_cast<unsigned>(who);
+    EXPECT_FALSE(u.droppedEarly);
+    ASSERT_NE(u.waitingAt, 0u);
+    // Not before the limit, and the same tick the request fails.
+    EXPECT_GE(u.endedAt - u.waitingAt, OutputPolicy::USB_WAIT_MS);
+    EXPECT_EQ(r.policy.state(), LinkState::Failed);
+    EXPECT_EQ(r.policy.cause(), OutputCause::UsbDacNotFound);
+    EXPECT_FALSE(r.policy.working());
+  }
+}
+
 #endif  // ECHOPOINT_USB_DAC
 
 }  // namespace
