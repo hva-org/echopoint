@@ -18,6 +18,7 @@ using audiobook::ChoiceEdit;
 
 constexpr uint8_t SPEAKER = AudioSettings::OUTPUT_SPEAKER;
 constexpr uint8_t BLUETOOTH = AudioSettings::OUTPUT_HEADPHONES;
+constexpr uint8_t USB_DAC = AudioSettings::OUTPUT_USB_DAC;
 constexpr char ADDRESS[] = "AABBCCDDEEFF";
 constexpr char NAME[] = "Buds";
 constexpr bool BOTH[] = {false, true};
@@ -276,8 +277,8 @@ void randomFile(JsonDocument& doc, XorShift& rng, int& offAtBluetoothLoads) {
     return;
   }
   JsonObject audio = doc["audio"].to<JsonObject>();
-  const uint32_t output = rng.below(4);  // 2 is out of range, 3 leaves the key out
-  if (output < 3) audio["output"] = output;
+  const uint32_t output = rng.below(5);  // 3 is out of range, 4 leaves the key out
+  if (output < 4) audio["output"] = output == 3 ? 7 : output;
   const uint32_t btOn = rng.below(5);
   switch (btOn) {
     case 0:
@@ -311,19 +312,20 @@ void randomFile(JsonDocument& doc, XorShift& rng, int& offAtBluetoothLoads) {
 }
 
 TEST(AudioSettingsJsonTest, InvariantUnderAnyEdits) {
-  constexpr ChoiceEdit EDITS[] = {ChoiceEdit::ChooseSpeaker, ChoiceEdit::ChooseBluetooth, ChoiceEdit::HeadphonesOn,
-                                  ChoiceEdit::HeadphonesOff, ChoiceEdit::Forget};
+  constexpr ChoiceEdit EDITS[] = {ChoiceEdit::ChooseSpeaker, ChoiceEdit::ChooseBluetooth, ChoiceEdit::ChooseUsbDac,
+                                  ChoiceEdit::HeadphonesOn,  ChoiceEdit::HeadphonesOff,   ChoiceEdit::Forget};
   XorShift rng(0x9E3779B9u);
   AudioSettings s;
   // Both counts must be well above zero, or the two repairs were never exercised.
   int offAtBluetoothEdits = 0;
   int offAtBluetoothLoads = 0;
   int bluetoothSteps = 0;
+  int usbSteps = 0;
   for (int i = 0; i < 20000; i++) {
     switch (rng.below(3)) {
       case 0: {
         const AudioSettings before = s;
-        const ChoiceEdit edit = EDITS[rng.below(5)];
+        const ChoiceEdit edit = EDITS[rng.below(6)];
         if (edit == ChoiceEdit::HeadphonesOff && s.output == BLUETOOTH) offAtBluetoothEdits++;
         const ChoiceChange change = audiobook::applyChoiceEdit(s, edit);
         EXPECT_EQ(change.outputChanged, s.output != before.output) << "step " << i;
@@ -345,10 +347,83 @@ TEST(AudioSettingsJsonTest, InvariantUnderAnyEdits) {
     }
     ASSERT_TRUE(valid(s)) << "step " << i << ": " << describe(s);
     if (s.output == BLUETOOTH) bluetoothSteps++;
+    if (s.output == USB_DAC) usbSteps++;
   }
+  EXPECT_GT(usbSteps, 1000);
   EXPECT_GT(offAtBluetoothEdits, 50);
   EXPECT_GT(offAtBluetoothLoads, 50);
   EXPECT_GT(bluetoothSteps, 1000);
+}
+
+TEST(AudioSettingsJsonTest, ClampOutputKeepsUsbOnlyWhenTheBuildHasIt) {
+  using audiobook::clampOutput;
+  for (const bool hasUsb : BOTH) {
+    EXPECT_EQ(clampOutput(SPEAKER, hasUsb), SPEAKER) << "usb " << hasUsb;
+    EXPECT_EQ(clampOutput(BLUETOOTH, hasUsb), BLUETOOTH) << "usb " << hasUsb;
+    EXPECT_EQ(clampOutput(3, hasUsb), SPEAKER) << "usb " << hasUsb;
+    EXPECT_EQ(clampOutput(255, hasUsb), SPEAKER) << "usb " << hasUsb;
+  }
+  EXPECT_EQ(clampOutput(USB_DAC, true), USB_DAC);
+  EXPECT_EQ(clampOutput(USB_DAC, false), SPEAKER);
+}
+
+TEST(AudioSettingsJsonTest, ReadJsonKeepsUsbWhenTheBuildHasIt) {
+  // The host build defines ECHOPOINT_USB_DAC.
+  ASSERT_TRUE(audiocore::HAS_USB_DAC);
+  EXPECT_EQ(load(R"({"audio":{"output":2}})").output, USB_DAC);
+  EXPECT_EQ(load(R"({"audio":{"output":3}})", settings(true, BLUETOOTH, true)).output, SPEAKER);
+  EXPECT_EQ(load(R"({"audio":{"speed":1}})", settings(false, USB_DAC, false)).output, USB_DAC);
+}
+
+TEST(AudioSettingsJsonTest, UsbNeedsNoSwitchOrHeadset) {
+  // Off with USB-C: kept, unlike Bluetooth.
+  const AudioSettings s = load(R"({"audio":{"btOn":false,"output":2}})");
+  EXPECT_FALSE(s.btOn);
+  EXPECT_EQ(s.output, USB_DAC);
+
+  AudioSettings kept = settings(false, USB_DAC, false);
+  audiobook::keepChoiceValid(kept);
+  EXPECT_EQ(kept.output, USB_DAC);
+  AudioSettings bluetooth = settings(false, BLUETOOTH, false);
+  audiobook::keepChoiceValid(bluetooth);
+  EXPECT_EQ(bluetooth.output, SPEAKER);
+
+  EXPECT_TRUE(same(roundTrip(settings(false, USB_DAC, false)), settings(false, USB_DAC, false)));
+}
+
+TEST(AudioSettingsJsonTest, ChooseUsbDac) {
+  for (const AudioSettings& before : {settings(false, SPEAKER, false), settings(true, BLUETOOTH, true)}) {
+    AudioSettings s = before;
+    const ChoiceChange change = audiobook::applyChoiceEdit(s, ChoiceEdit::ChooseUsbDac);
+    EXPECT_EQ(s.output, USB_DAC) << describe(before);
+    EXPECT_TRUE(change.outputChanged) << describe(before);
+    EXPECT_TRUE(change.saved) << describe(before);
+    EXPECT_EQ(s.btOn, before.btOn);
+  }
+  AudioSettings s = settings(false, USB_DAC, false);
+  const ChoiceChange again = audiobook::applyChoiceEdit(s, ChoiceEdit::ChooseUsbDac);
+  EXPECT_FALSE(again.saved);
+  EXPECT_FALSE(again.outputChanged);
+}
+
+TEST(AudioSettingsJsonTest, UsbSurvivesSwitchAndForgetEdits) {
+  AudioSettings s = settings(true, USB_DAC, true);
+  ChoiceChange change = audiobook::applyChoiceEdit(s, ChoiceEdit::HeadphonesOff);
+  EXPECT_EQ(s.output, USB_DAC);
+  EXPECT_FALSE(s.btOn);
+  EXPECT_TRUE(change.saved);
+  EXPECT_FALSE(change.outputChanged);
+
+  change = audiobook::applyChoiceEdit(s, ChoiceEdit::Forget);
+  EXPECT_EQ(s.output, USB_DAC);
+  EXPECT_STREQ(s.headsetAddress, "");
+  EXPECT_TRUE(change.saved);
+  EXPECT_FALSE(change.outputChanged);
+
+  // Leaving USB-C for the speaker is a normal change.
+  change = audiobook::applyChoiceEdit(s, ChoiceEdit::ChooseSpeaker);
+  EXPECT_EQ(s.output, SPEAKER);
+  EXPECT_TRUE(change.outputChanged);
 }
 
 }  // namespace

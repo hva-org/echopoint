@@ -14,7 +14,17 @@ enum class OutputBadge : uint8_t {
   Headphones,         // chosen and not linked: Play connects them
   HeadphonesLinked,   // a dot: linked to the saved headphones
   HeadphonesWorking,  // gray background: being connected or searched
+  UsbDac,             // USB-C DAC chosen
+  UsbDacWorking,      // gray background: the USB session is being started
 };
+
+// The USB session powers off after this long with no stream, a paused book included.
+inline constexpr uint32_t USB_IDLE_MS = 30000;
+
+// Wrap-safe like the policy's clock: true when nothing streams and the last stream ended USB_IDLE_MS ago.
+inline bool usbIdleExpired(const bool streaming, const uint32_t lastStreamEndMs, const uint32_t now) {
+  return !streaming && static_cast<int32_t>(now - lastStreamEndMs) >= static_cast<int32_t>(USB_IDLE_MS);
+}
 
 // Work the icon shows: a search or restore, a request from the Audio Output screen, or a feature's
 // request while it switches modes or connects. A feature's clock check is left out: Read Aloud makes one
@@ -32,6 +42,8 @@ inline OutputBadge outputBadge(const OutputKind chosen, const bool working, cons
     case OutputKind::Bluetooth:
       if (working) return OutputBadge::HeadphonesWorking;
       return linkedToSaved ? OutputBadge::HeadphonesLinked : OutputBadge::Headphones;
+    case OutputKind::UsbDac:
+      return working ? OutputBadge::UsbDacWorking : OutputBadge::UsbDac;
   }
   return OutputBadge::Speaker;
 }
@@ -39,6 +51,7 @@ inline OutputBadge outputBadge(const OutputKind chosen, const bool working, cons
 enum class ScreenAction : uint8_t {
   ChooseSpeaker,
   ChooseBluetooth,
+  ChooseUsbDac,
   HeadphonesOn,
   HeadphonesOff,
   Forget,
@@ -50,7 +63,7 @@ enum class ScreenAction : uint8_t {
 enum class Ask : uint8_t {
   Nothing,
   SpeakerTakesOver,  // Off or Forget with Bluetooth as the output: Speaker is set, playback stays paused
-  ForgetOnly,        // Forget with the speaker as the output
+  ForgetOnly,        // Forget with the speaker or USB-C as the output
   PlaybackPauses,    // an output change pauses what plays
   SearchPauses,      // a search pauses what plays until it ends
   UseNow,            // a pick saved new headphones while the speaker is the output
@@ -63,6 +76,7 @@ inline Ask askBefore(const ScreenAction action, const OutputKind chosen, const b
     case ScreenAction::HeadphonesOff:
       switch (chosen) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:  // the output is not affected
           return Ask::Nothing;
         case OutputKind::Bluetooth:
           return Ask::SpeakerTakesOver;
@@ -71,6 +85,7 @@ inline Ask askBefore(const ScreenAction action, const OutputKind chosen, const b
     case ScreenAction::Forget:
       switch (chosen) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:
           return Ask::ForgetOnly;
         case OutputKind::Bluetooth:
           return Ask::SpeakerTakesOver;
@@ -78,6 +93,7 @@ inline Ask askBefore(const ScreenAction action, const OutputKind chosen, const b
       return Ask::ForgetOnly;
     case ScreenAction::ChooseSpeaker:
     case ScreenAction::ChooseBluetooth:
+    case ScreenAction::ChooseUsbDac:
       return somethingPlays ? Ask::PlaybackPauses : Ask::Nothing;
     case ScreenAction::Search:
       return somethingPlays ? Ask::SearchPauses : Ask::Nothing;
@@ -92,6 +108,7 @@ enum class ScreenStep : uint8_t {
   None,
   ChooseSpeaker,
   ChooseBluetooth,
+  ChooseUsbDac,
   HeadphonesOn,
   HeadphonesOff,
   Forget,
@@ -107,6 +124,8 @@ inline ScreenStep stepFor(const ScreenAction action, const bool yes) {
     case ScreenAction::ChooseBluetooth:
     case ScreenAction::UsePick:
       return ScreenStep::ChooseBluetooth;
+    case ScreenAction::ChooseUsbDac:
+      return ScreenStep::ChooseUsbDac;
     case ScreenAction::HeadphonesOn:
       return ScreenStep::HeadphonesOn;
     case ScreenAction::HeadphonesOff:
@@ -130,6 +149,7 @@ inline AfterPick afterPick(const LinkState state, const PairPhase phase, const O
   if (phase != PairPhase::PickSaved) return AfterPick::Done;
   switch (chosen) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       break;
     case OutputKind::Bluetooth:  // the new headphones are the output already
       return AfterPick::EndPairing;
@@ -161,8 +181,11 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
     case ScreenRow::Output:
       if (!f.busOpen) return RowBlock::NoBus;
       if (f.pairingBusy) return RowBlock::Busy;
+      // With USB-C available the list always offers the speaker and USB-C.
+      if constexpr (HAS_USB_DAC) return RowBlock::None;
       switch (f.chosen) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:
           if (!f.switchOn) return RowBlock::HeadphonesOff;
           if (!f.haveHeadset) return RowBlock::NoHeadset;
           return RowBlock::None;
@@ -178,6 +201,7 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
       if (!f.busOpen) return RowBlock::NoBus;
       switch (f.chosen) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:
           return RowBlock::SpeakerChosen;
         case OutputKind::Bluetooth:
           break;
@@ -189,6 +213,7 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
       if (f.somethingPlays) return RowBlock::Playing;
       switch (f.chosen) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:
           break;
         case OutputKind::Bluetooth:
           if (!f.haveHeadset) return RowBlock::NoHeadset;
@@ -208,6 +233,7 @@ inline bool restoreAtBoot(const OutputKind chosen, const LinkState state, const 
     case OutputKind::Speaker:
       return (headphonesOn || haveHeadset) && state == LinkState::Closed;
     case OutputKind::Bluetooth:
+    case OutputKind::UsbDac:  // the port is never powered at boot
       return false;
   }
   return false;
@@ -220,6 +246,7 @@ inline bool parkBeforeSleep(const OutputKind driverOutput, const bool modeKnown,
   bool driverInHeadsetMode = false;
   switch (driverOutput) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:  // the USB mode parks the module in speaker mode
       break;
     case OutputKind::Bluetooth:
       driverInHeadsetMode = true;
@@ -235,6 +262,7 @@ inline ParkStep parkStep(const OutputKind driverOutput) {
     case OutputKind::Speaker:
       return ParkStep::RenewSpeaker;
     case OutputKind::Bluetooth:
+    case OutputKind::UsbDac:  // leaves USB mode
       return ParkStep::SelectSpeaker;
   }
   return ParkStep::RenewSpeaker;

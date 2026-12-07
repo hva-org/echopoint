@@ -59,14 +59,40 @@ constexpr char RESTORE_BUSY[] = "restore: module still busy";
 static_assert(sizeof(STATE_NAMES) / sizeof(STATE_NAMES[0]) == static_cast<size_t>(LinkState::Restoring) + 1,
               "one name per LinkState");
 
+// The USB-C causes are named only in builds that have the output; other builds never see them.
 [[maybe_unused]] constexpr const char* CAUSE_NAMES[] = {
-    "None",           "NoBus",         "NoHeadset",     "HeadphonesOff", "HeadsetNotFound", "NoAnswer",
-    "ModuleSilent",   "NoClock",       "NoDmaMemory",   "AmpFailed",     "WriterBusy",      "ModuleBusy",
-    "HeadphonesLost", "OutputStalled", "OutputChanged", "SpeakerReset",  "Pairing"};
+    "None",
+    "NoBus",
+    "NoHeadset",
+    "HeadphonesOff",
+    "HeadsetNotFound",
+    "NoAnswer",
+    "ModuleSilent",
+    "NoClock",
+    "NoDmaMemory",
+    "AmpFailed",
+    "WriterBusy",
+    "ModuleBusy",
+    "HeadphonesLost",
+    "OutputStalled",
+    "OutputChanged",
+    "SpeakerReset",
+    "Pairing",
+#if ECHOPOINT_USB_DAC
+    "UsbDacNotFound",
+    "UsbDacUnsupported",
+    "UsbPortPowered",
+    "UsbDacLost",
+    "UsbRestartNeeded",
+    "UsbNoMemory",
+#endif
+};
+constexpr size_t CAUSE_COUNT = sizeof(CAUSE_NAMES) / sizeof(CAUSE_NAMES[0]);
 [[maybe_unused]] constexpr const char* PROBE_NAMES[] = {"Ok", "NoClock", "NoChannel", "WriterBusy"};
 static_assert(sizeof(PROBE_NAMES) / sizeof(PROBE_NAMES[0]) == static_cast<size_t>(ProbeResult::WriterBusy) + 1,
               "one name per ProbeResult");
-static_assert(sizeof(CAUSE_NAMES) / sizeof(CAUSE_NAMES[0]) == static_cast<size_t>(OutputCause::Pairing) + 1,
+static_assert(CAUSE_COUNT ==
+                  static_cast<size_t>(audiocore::HAS_USB_DAC ? OutputCause::UsbNoMemory : OutputCause::Pairing) + 1,
               "one name per OutputCause");
 
 CmdResult toResult(const HalAudio::Cmd cmd) {
@@ -201,6 +227,7 @@ const char* restoringText(const PairPhase phase, const OutputKind chosen) {
   if (phase == PairPhase::None) return tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE);
   switch (chosen) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       return tr(STR_AUDIOBOOK_OUT_RETURNING);
     case OutputKind::Bluetooth:
       return tr(STR_AUDIOBOOK_OUT_WAIT_MODULE);
@@ -222,6 +249,7 @@ bool headsetSwitch(const Action last, const OutputKind chosen) {
   }
   switch (chosen) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       return false;
     case OutputKind::Bluetooth:
       return true;
@@ -354,6 +382,9 @@ void OutputLink::chooseOutput(const UserChoice token, const OutputKind output) {
     case OutputKind::Speaker:
       applyChoice(token, ChoiceEdit::ChooseSpeaker);
       break;
+    case OutputKind::UsbDac:
+      applyChoice(token, ChoiceEdit::ChooseUsbDac);
+      break;
     case OutputKind::Bluetooth:
       applyChoice(token, ChoiceEdit::ChooseBluetooth);
       break;
@@ -429,6 +460,7 @@ bool OutputLink::canTestTone() const {
   if (busy()) return false;
   switch (chosen()) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       return true;
     case OutputKind::Bluetooth:
       return haveHeadset();
@@ -494,6 +526,7 @@ size_t OutputLink::statusText(char* out, const size_t cap) const {
   }
   switch (chosen()) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       out[0] = '\0';
       return 0;
     case OutputKind::Bluetooth:
@@ -568,6 +601,12 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
     case OutputCause::None:
       break;
     case OutputCause::NoBus:
+    case OutputCause::UsbDacNotFound:
+    case OutputCause::UsbDacUnsupported:
+    case OutputCause::UsbPortPowered:
+    case OutputCause::UsbDacLost:
+    case OutputCause::UsbRestartNeeded:
+    case OutputCause::UsbNoMemory:
       return copyText(out, cap, tr(STR_AUDIOBOOK_START_FAILED));
     case OutputCause::NoHeadset:
     case OutputCause::HeadphonesOff:
@@ -589,6 +628,7 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
     case OutputCause::NoClock:
       switch (chosen()) {
         case OutputKind::Speaker:
+        case OutputKind::UsbDac:
           break;
         case OutputKind::Bluetooth:
           return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_NO_SOUND_SHORT, StrId::STR_AUDIOBOOK_OUT_NO_SOUND));
@@ -642,6 +682,7 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
 const char* OutputLink::outputName() const {
   switch (chosen()) {
     case OutputKind::Speaker:
+    case OutputKind::UsbDac:
       return tr(STR_AUDIOBOOK_SPEAKER);
     case OutputKind::Bluetooth:
       return headsetName();
@@ -816,6 +857,9 @@ void OutputLink::perform(const Action action, const uint32_t now, const bool sto
       policy_.onTone(cause, now);
       return;
     }
+    case Action::UsbMode:
+      result = CmdResult::Refused;
+      break;
     case Action::SavePick:
       // USB Drive owns the card meanwhile; the policy asks again on the next tick.
       if (!storageFree) return;
@@ -838,7 +882,8 @@ void OutputLink::logChange(const uint32_t now) {
   if (state == loggedState_ && cause == loggedCause_ && step == loggedCheckStep_) return;
   [[maybe_unused]] const uint32_t ms = now - requestAt_;
   LOG_INF("OUT", "%s -> %s cause %s %u.%u s rx %u B %u lines", STATE_NAMES[static_cast<size_t>(loggedState_)],
-          STATE_NAMES[static_cast<size_t>(state)], CAUSE_NAMES[static_cast<size_t>(cause)],
+          STATE_NAMES[static_cast<size_t>(state)],
+          static_cast<size_t>(cause) < CAUSE_COUNT ? CAUSE_NAMES[static_cast<size_t>(cause)] : "?",
           static_cast<unsigned>(ms / 1000), static_cast<unsigned>(ms % 1000 / 100),
           static_cast<unsigned>(halAudio.rxBytes()), static_cast<unsigned>(halAudio.rxLines()));
   loggedState_ = state;
@@ -891,6 +936,7 @@ void OutputLink::noteProbe(const ProbeResult result, const uint8_t stepBefore) {
     const bool later = policy_.checkStep() >= 2;
     switch (chosen()) {
       case OutputKind::Speaker:
+      case OutputKind::UsbDac:
         text = later ? "no clock: waiting" : "no clock: speaker mode again";
         break;
       case OutputKind::Bluetooth:
