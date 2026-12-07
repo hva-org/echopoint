@@ -89,11 +89,12 @@ The menus on the device still say "CrossPoint".
   the output; the output buttons in the player and the control center show its
   state and open it. If the headphones drop out, playback pauses until you
   press Play.
-- **Control center**: swipe down from the top edge for the audiobook card and,
-  while an EPUB book is open, the read-aloud card above it.
-  Each card shows what is playing and has its play, pause and skip buttons
-  below it. You can also move in the chapter, change the volume and open the
-  output settings.
+- **Control center**: swipe down from the top edge for one audio card: read
+  aloud while it reads or while an EPUB book is open and no audiobook plays,
+  else the audiobook. The card shows what is playing and has its play, pause
+  and skip buttons below it. You can also move in the chapter, change the
+  volume and open the output settings. Play on the read-aloud card asks first
+  when it would stop an open audiobook.
 - **Power button**: set a short click or a double click to play or pause the
   open book, or reading aloud, from any screen.
 - **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
@@ -206,7 +207,8 @@ the details.
    The same panel then has **Pause** or **Resume**, and **Stop**.
 4. Swipe down from the top edge for the control center: previous paragraph,
    play/pause, next paragraph, and **×** to stop reading. The volume slider is
-   below.
+   below. While an audiobook plays, the control center shows the audiobook
+   instead.
 5. The Read Aloud panel also has the voice, the voice size (S starts faster, M
    sounds better), the speed and the highlight style. The **Book narration**
    panel plays a book's own recording, with its own speed and highlight.
