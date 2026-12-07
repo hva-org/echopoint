@@ -991,7 +991,7 @@ void EpubReaderActivity::loop() {
 #if CROSSPOINT_TTS
       if (overlay != Overlay::None) {
         readAloudTick(/*stacked=*/false);  // reading goes on under the panel
-        refreshMorePlayRow();
+        refreshMoreReadAloudRows();
       }
 #endif
       return;
@@ -2905,7 +2905,7 @@ void EpubReaderActivity::showReadAloudError(const readaloud::Error error, const 
 
 // The More panel is open while reading starts, pauses, resumes or ends under it (the control center, the
 // power button): its read-aloud rows are drawn again with the session's state.
-void EpubReaderActivity::refreshMorePlayRow() {
+void EpubReaderActivity::refreshMoreReadAloudRows() {
   if (overlay != Overlay::More || readAloudPopup.isActive()) return;
   const uint8_t key = EpubReaderMenuActivity::readAloudRowsKey();
   if (key == moreReadAloudKey.load()) return;
@@ -3049,8 +3049,8 @@ void EpubReaderActivity::restartReadAloud() {
   requestUpdate();
 }
 
-// Read aloud was just enabled, or its voice changed: the voice files are checked and the word list
-// copied now, so a problem shows while the user sets it up rather than at the first Start.
+// The voice or its size changed while nothing reads: the voice files are checked and the word list copied
+// now, so a problem shows while the user sets it up rather than at the next Start.
 void EpubReaderActivity::checkReadAloud() {
   readaloud::Error error = readaloud::Error::None;
   bool imported = false;
@@ -3079,7 +3079,8 @@ void EpubReaderActivity::stopReadAloud() {
     if (readAloud.takeHighlightRepaints() > 0) oweReadAloudClean();
     readAloud.stop();
   }
-  requestUpdate();  // paints the page without the highlight
+  logReadAloudWatch();  // the session's summary now: a start of the other feature may follow at once
+  requestUpdate();      // paints the page without the highlight
 }
 
 // The menu item "Go to reading position": the view returns to the sentence being read and follows it.
@@ -3099,7 +3100,7 @@ void EpubReaderActivity::goToReadingPosition() {
 void EpubReaderActivity::openReadAloudPanel(const readaloud::Feature feature) {
   const readaloud::ReadAloudSettings before = SETTINGS.readAloud;
   readaloud::NarrationInfo narration;
-  if (epub) {
+  if (epub && feature == readaloud::Feature::Narration) {
     RenderLock lock;  // the first look reads the package document from the card
     narration = readAloud.narrationInfo(*epub);
   }
@@ -3112,24 +3113,19 @@ void EpubReaderActivity::openReadAloudPanel(const readaloud::Feature feature) {
         const auto* chosen = std::get_if<MenuResult>(&result.data);
         const Action action = chosen ? static_cast<Action>(chosen->action) : Action::None;
         if (action == Action::Start) {
-          // The other feature stops first, so its page gets its clean; a new start reads the new settings.
-          if (readAloud.active()) stopReadAloud();
+          // The other feature stops first, so its page gets its clean; a start the output settings refuse
+          // stops nothing. A new start reads the new settings.
+          if (readAloud.active() && OUTPUT_LINK.refusalAtOnce() == audiocore::OutputCause::None) stopReadAloud();
           pendingReadAloudRestart = false;
           pendingReadAloudCheck = false;
           pendingReadAloudStart = false;
           startReadAloud(feature);
           return;
         }
-        if (action == Action::Stop) {
-          if (readAloud.active()) stopReadAloud();
-          return;
-        }
-        if (action == Action::PauseResume) {
-          if (READ_ALOUD.isActive()) pauseOrResumeReadAloud();
-          return;
-        }
-        // Back: a session of this feature restarts at the sentence being read when its choices changed; a
-        // newly chosen voice is checked (its word list copied) while nothing reads.
+        if (action == Action::Stop && readAloud.active()) stopReadAloud();
+        if (action == Action::PauseResume && READ_ALOUD.isActive()) pauseOrResumeReadAloud();
+        // Choices changed in the panel: a session of this feature restarts at the sentence being read (a paused
+        // one stays paused); a newly chosen voice is checked (its word list copied) while nothing reads.
         const readaloud::ReadAloudSettings& now = SETTINGS.readAloud;
         const bool voiceChanged = before.voiceChoice != now.voiceChoice || before.size != now.size;
         const bool changed = feature == readaloud::Feature::Narration

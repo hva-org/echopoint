@@ -141,16 +141,15 @@ void EpubReaderMenuActivity::buildMenuItems(std::vector<MenuItem>& items, const 
 
 uint8_t EpubReaderMenuActivity::readAloudRowsKey() {
   if (!READ_ALOUD.isActive()) return 0;
-  const bool starting =
-      READ_ALOUD.state() == readaloud::State::Loading || READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
-  return 1 | (READ_ALOUD.narrating() ? 2 : 0) | (READ_ALOUD.isPaused() ? 4 : 0) | (starting ? 8 : 0);
+  return ROWS_OPEN | (READ_ALOUD.narrating() ? ROWS_NARRATION : 0) | (READ_ALOUD.isPaused() ? ROWS_PAUSED : 0) |
+         (READ_ALOUD.isStarting() ? ROWS_STARTING : 0);
 }
 
 const char* EpubReaderMenuActivity::readAloudRowValue(const MenuAction row, const uint8_t key) {
   if (row != MenuAction::READ_ALOUD_PANEL && row != MenuAction::READ_ALONG_PANEL) return "";
-  if ((key & 1) == 0 || ((key & 2) != 0) != (row == MenuAction::READ_ALONG_PANEL)) return "";
-  if ((key & 8) != 0) return tr(STR_TTS_STARTING);
-  return (key & 4) != 0 ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
+  if ((key & ROWS_OPEN) == 0 || ((key & ROWS_NARRATION) != 0) != (row == MenuAction::READ_ALONG_PANEL)) return "";
+  if ((key & ROWS_STARTING) != 0) return tr(STR_TTS_STARTING);
+  return (key & ROWS_PAUSED) != 0 ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
 }
 #endif
 

@@ -76,8 +76,8 @@ class ReadAloudReader {
   // The last prepare() was for the book's narration, not the voice.
   bool narrated() const { return narrated_; }
   Feature feature() const { return narrated_ ? Feature::Narration : Feature::Voice; }
-  // The feature a start that names none uses (the control center's Play): the one started last in this
-  // book, else the book's narration when it plays, else the voice. Reads the package once per book.
+  // The feature a start that names none uses (the control center's Play): readaloud::defaultFeature() for
+  // this book. Reads the package once per book.
   Feature chooseFeature(const Epub& epub);
   // The highlight style of the last prepare()'s feature.
   HighlightStyle highlightStyle() const;
@@ -250,7 +250,8 @@ class ReadAloudReader {
 
   NarrationBook narration_;
   bool narrated_ = false;
-  bool prepared_ = false;  // a prepare() ran in this book: chooseFeature() keeps its feature
+  bool started_ = false;  // a session started in this book: chooseFeature() keeps its feature
+  Feature lastStarted_ = Feature::Voice;
   // The chapters the narration may still play: the one playing up to the last one queued.
   std::vector<NarrationSpinePtr> held_;
   int32_t answeredAfter_ = -1;  // the service's last request for a next chapter, answered

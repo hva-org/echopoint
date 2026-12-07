@@ -36,7 +36,16 @@ struct ReadAloudSettings {
   HighlightStyle highlight = HighlightStyle::Underline;  // the voice's
   uint8_t narrationSpeedIndex = audiobook::DEFAULT_SPEED_INDEX;
   HighlightStyle narrationHighlight = HighlightStyle::Underline;
+
+  bool operator==(const ReadAloudSettings&) const = default;
 };
+
+// The feature a start that names none uses (the control center's Play): the one started last in this book
+// while it can still play, else the book's narration when it plays, else the voice.
+constexpr Feature defaultFeature(const bool started, const Feature lastStarted, const bool narrationPlays) {
+  if (started && lastStarted == Feature::Voice) return Feature::Voice;
+  return narrationPlays ? Feature::Narration : Feature::Voice;
+}
 
 inline uint8_t speedFor(const ReadAloudSettings& s, const Feature feature) {
   return feature == Feature::Narration ? s.narrationSpeedIndex : s.speedIndex;

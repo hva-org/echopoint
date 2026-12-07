@@ -1,5 +1,5 @@
-"""The calls that tie each read-aloud panel to its feature, in src/activities/reader/EpubReaderActivity.cpp.
-Each check fails when its call disappears from its function:
+"""The calls that tie each read-aloud panel to its feature, in the reader. Each check fails when its call
+disappears from its function:
 
 (1) onReaderMenuConfirm() opens the Read Aloud panel for the voice and the Book narration panel for the
     narration: swapped, each panel would start the other feature.
@@ -7,8 +7,10 @@ Each check fails when its call disappears from its function:
 (3) prepareReadAloudStart() readies the feature it was given, not one of its own choosing.
 (4) restartReadAloud() keeps the session's feature: a settings change never switches the voice and the
     narration.
+(5) ReadAloudReader::prepare() takes the feature it is given: deciding by the book's narration again would let
+    the voice read in place of a narration that cannot play.
 
-A function is read from its column-0 definition line to the next column-0 closing brace, so the file must
+A function is read from its column-0 definition line to the next column-0 closing brace, so the files must
 stay clang-formatted. Comments are ignored.
 """
 
@@ -18,21 +20,25 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 READER = "src/activities/reader/EpubReaderActivity.cpp"
+FOLLOWER = "src/activities/reader/ReadAloudReader.cpp"
+FILES = (READER, FOLLOWER)
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
-# (check, function, required patterns, what is missing)
+# (check, file, function, required patterns, what is missing)
 CHECKS = (
-    (1, "EpubReaderActivity::onReaderMenuConfirm",
+    (1, READER, "EpubReaderActivity::onReaderMenuConfirm",
      (r"MenuAction::READ_ALOUD_PANEL\s*:\s*openReadAloudPanel\s*\(\s*readaloud::Feature::Voice\s*\)",
       r"MenuAction::READ_ALONG_PANEL\s*:\s*openReadAloudPanel\s*\(\s*readaloud::Feature::Narration\s*\)"),
      "does not open each panel with its own feature"),
-    (2, "EpubReaderActivity::openReadAloudPanel", (r"\bstartReadAloud\s*\(\s*feature\s*\)",),
+    (2, READER, "EpubReaderActivity::openReadAloudPanel", (r"\bstartReadAloud\s*\(\s*feature\s*\)",),
      "does not start the panel's feature (startReadAloud(feature))"),
-    (3, "EpubReaderActivity::prepareReadAloudStart", (r"\breadAloud\.prepare\s*\([^;]*,\s*feature\s*\)",),
+    (3, READER, "EpubReaderActivity::prepareReadAloudStart", (r"\breadAloud\.prepare\s*\([^;]*,\s*feature\s*\)",),
      "does not prepare the feature it was given"),
-    (4, "EpubReaderActivity::restartReadAloud", (r"\breadAloud\.prepare\s*\([^;]*,\s*readAloud\.feature\s*\(\s*\)\s*\)",),
+    (4, READER, "EpubReaderActivity::restartReadAloud", (r"\breadAloud\.prepare\s*\([^;]*,\s*readAloud\.feature\s*\(\s*\)\s*\)",),
      "does not keep the session's feature"),
+    (5, FOLLOWER, "ReadAloudReader::prepare", (r"\bnarrated_\s*=\s*feature\s*==\s*Feature::Narration\s*;",),
+     "does not take the feature it is given"),
 )
 
 
@@ -52,37 +58,40 @@ def body(text, name):
     return found[0] if len(found) == 1 else None
 
 
-def check_text(text):
-    """Every broken rule in the reader's source; empty when the wiring holds."""
-    clean = _COMMENTS.sub("", text)
-    problems = []
-    for number, function, patterns, missing in CHECKS:
-        span = body(clean, function)
+def check_files(texts):
+    """Every broken rule in `texts` (path -> source); empty when the wiring holds."""
+    problems = [f"{rel} is missing" for rel in FILES if rel not in texts]
+    if problems:
+        return problems
+    clean = {rel: _COMMENTS.sub("", texts[rel]) for rel in FILES}
+    for number, rel, function, patterns, missing in CHECKS:
+        span = body(clean[rel], function)
         if span is None:
-            problems.append(f"({number}) no single definition of {function}()")
+            problems.append(f"({number}) {rel}: no single definition of {function}()")
             continue
         if not all(re.search(p, span) for p in patterns):
-            problems.append(f"({number}) {function}() {missing}")
+            problems.append(f"({number}) {rel}: {function}() {missing}")
     return problems
 
 
 def repository():
-    return (ROOT / READER).read_text(encoding="utf-8")
+    return {rel: (ROOT / rel).read_text(encoding="utf-8") for rel in FILES if (ROOT / rel).is_file()}
 
 
 class RepositoryTest(unittest.TestCase):
     def test_the_panels_are_wired(self):
-        problems = check_text(repository())
+        problems = check_files(repository())
         self.assertEqual(problems, [], "\n" + "\n".join(problems))
 
 
 class RevertTest(unittest.TestCase):
     """Each rule's line changed in the real source fails that rule alone."""
 
-    def assertOnly(self, number, pattern, replacement=""):
-        text, count = re.subn(pattern, replacement, repository())
-        self.assertEqual(count, 1, f"the pattern for check {number} must match once")
-        problems = check_text(text)
+    def assertOnly(self, number, pattern, replacement="", rel=READER):
+        texts = repository()
+        texts[rel], count = re.subn(pattern, replacement, texts[rel])
+        self.assertEqual(count, 1, f"the pattern for check {number} must match once in {rel}")
+        problems = check_files(texts)
         self.assertTrue(problems, f"check {number} passed without its line")
         self.assertEqual([p for p in problems if not p.startswith(f"({number})")], [], problems)
 
@@ -100,6 +109,10 @@ class RevertTest(unittest.TestCase):
     def test_4_restart_switches_feature(self):
         self.assertOnly(4, r"readAloud\.prepare\(\*epub, firstPage, readAloud\.feature\(\)\)",
                         "readAloud.prepare(*epub, firstPage, readAloud.chooseFeature(*epub))")
+
+    def test_5_prepare_decides_by_the_book(self):
+        self.assertOnly(5, r"narrated_ = feature == Feature::Narration;",
+                        "narrated_ = narration_.inspect(epub).status == NarrationInfo::Status::Ready;", rel=FOLLOWER)
 
 
 if __name__ == "__main__":

@@ -231,6 +231,9 @@ class ReadAloudService {
   // The step as the status popup and the control center say it; Output is the output's progress
   // with its seconds left. Returns the length written.
   static size_t stepText(Step step, char* out, size_t cap);
+  // A session waits for its first audio (the voice loads, the output comes up) and is not paused: the panels
+  // offer no start then. A session paused while loading is paused, not starting. Main loop.
+  bool isStarting() const { return isActive() && !isPaused() && (state() == State::Loading || step() != Step::None); }
 
   // --- status, readable from any task ---
   State state() const { return state_.load(); }

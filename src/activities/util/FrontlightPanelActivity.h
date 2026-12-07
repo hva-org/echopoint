@@ -88,8 +88,8 @@ class FrontlightPanelActivity final : public Activity, private UiAppHost {
 #endif
 
 #if CROSSPOINT_TTS
-  // Decided in onEnter(): neither the open reader nor the setting changes
-  // while the panel is up.
+  // Decided in onEnter(): the open reader does not change while the panel
+  // is up.
   bool readAloudShown = false;
   // Short screens: leave out the audiobook's chapter and transport rows so the
   // sheet fits. Set in render().

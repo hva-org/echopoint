@@ -8,6 +8,7 @@
 #include <Memory.h>
 
 #include <cstdio>
+#include <cstring>
 #include <vector>
 
 #include "CrossPointSettings.h"
@@ -63,7 +64,7 @@ std::string speedText(const uint8_t index) {
   return text;
 }
 
-// The state, play and stop rows take their labels from the state; ROW_NAMES has none for them.
+// The play row's label follows the state (playLabel()); its entry here only keeps the count.
 constexpr StrId ROW_NAMES[] = {StrId::STR_TTS_STATUS,
                                StrId::STR_TTS_PANEL_START,
                                StrId::STR_TTS_PANEL_STOP,
@@ -114,16 +115,21 @@ const char* userName(const audiocore::AudioUser user) {
 
 BookAudioPanelActivity::BookAudioPanelActivity(GfxRenderer& renderer, MappedInputManager& mappedInput,
                                                const Feature feature, NarrationInfo narrationInfo)
-    : UiListActivity("BookAudioPanel", renderer, mappedInput), feature(feature), narration(std::move(narrationInfo)) {
+    : UiListActivity("BookAudioPanel", renderer, mappedInput),
+      feature(feature),
+      opened(SETTINGS.readAloud),
+      narration(std::move(narrationInfo)) {
   static_assert(sizeof(ROW_NAMES) / sizeof(ROW_NAMES[0]) == ROW_COUNT, "row names");
   shown = currentShown();
-  layoutRows(shown);
-  refreshLines();
+  layoutRows(shown, RowState);
+  shownRevision = READ_ALOUD.revision() + OUTPUT_LINK.revision();
+  lineTexts(shown, stateLine, outputLine);
 }
 
 void BookAudioPanelActivity::onExit() {
   popup.dismiss();
-  SETTINGS.saveToFile();
+  // A Start, Pause or Stop also closes the panel: the card is written only for a changed choice.
+  if (!(SETTINGS.readAloud == opened)) SETTINGS.saveToFile();
   UiListActivity::onExit();
 }
 
@@ -131,15 +137,15 @@ const char* BookAudioPanelActivity::headerTitle() const { return userName(userOf
 
 BookAudioPanelActivity::Shown BookAudioPanelActivity::currentShown() const {
   if (!READ_ALOUD.isActive()) return Shown::Idle;
-  const bool starting = READ_ALOUD.state() == State::Loading || READ_ALOUD.step() != ReadAloudService::Step::None;
+  const bool starting = READ_ALOUD.isStarting();
   if (READ_ALOUD.narrating() != (feature == Feature::Narration)) return starting ? Shown::OtherStarting : Shown::Idle;
   if (starting) return Shown::Starting;
   return READ_ALOUD.isPaused() ? Shown::Paused : Shown::Playing;
 }
 
 // Main loop; the render lock is held once the panel is on screen. One start at a time: no Start while
-// either feature starts.
-void BookAudioPanelActivity::layoutRows(const Shown now) {
+// either feature starts. The selection stays on `keep` when that row is still shown.
+void BookAudioPanelActivity::layoutRows(const Shown now, const Row keep) {
   rowCount = 0;
   const auto add = [this](const Row row) { rowOrder[rowCount++] = row; };
   const bool playable = feature == Feature::Voice || narration.status == NarrationInfo::Status::Ready;
@@ -167,7 +173,19 @@ void BookAudioPanelActivity::layoutRows(const Shown now) {
     add(RowCores);
   }
   add(RowHighlight);
-  if (nav.selected >= rowCount) nav.selected = rowCount - 1;
+  const int kept = indexOf(keep);
+  if (kept >= 0) {
+    nav.selected = kept;
+  } else if (nav.selected >= rowCount) {
+    nav.selected = rowCount - 1;
+  }
+}
+
+int BookAudioPanelActivity::indexOf(const Row row) const {
+  for (int i = 0; i < rowCount; ++i) {
+    if (rowOrder[i] == row) return i;
+  }
+  return -1;
 }
 
 const char* BookAudioPanelActivity::playLabel() const {
@@ -176,24 +194,28 @@ const char* BookAudioPanelActivity::playLabel() const {
   return tr(STR_TTS_PANEL_START);
 }
 
-std::string BookAudioPanelActivity::stateText() const {
-  switch (shown) {
-    case Shown::Starting: {
-      char text[64];
-      if (ReadAloudService::stepText(READ_ALOUD.step(), text, sizeof(text)) > 0) return text;
-      return tr(STR_TTS_STARTING);
-    }
+// Main loop: the state line for `now` and the output line, as the card reads them.
+void BookAudioPanelActivity::lineTexts(const Shown now, char (&state)[LINE_CAP], char (&output)[LINE_CAP]) {
+  const char* text = tr(STR_STATE_OFF);
+  switch (now) {
+    case Shown::Starting:
+      text = tr(STR_TTS_STARTING);
+      if (ReadAloudService::stepText(READ_ALOUD.step(), state, LINE_CAP) > 0) text = nullptr;
+      break;
     case Shown::Playing:
-      return tr(STR_AUDIOBOOK_PLAYING);
+      text = tr(STR_AUDIOBOOK_PLAYING);
+      break;
     case Shown::Paused:
-      if (READ_ALOUD.lastError() == Error::LowMemory) return tr(STR_TTS_PAUSED_LOW_MEMORY);
-      if (READ_ALOUD.lastError() == Error::ShadingStalled) return tr(STR_TTS_PAUSED_SHADING);
-      return tr(STR_AUDIOBOOK_PAUSED);
+      text = tr(STR_AUDIOBOOK_PAUSED);
+      if (READ_ALOUD.lastError() == Error::LowMemory) text = tr(STR_TTS_PAUSED_LOW_MEMORY);
+      if (READ_ALOUD.lastError() == Error::ShadingStalled) text = tr(STR_TTS_PAUSED_SHADING);
+      break;
     case Shown::Idle:
     case Shown::OtherStarting:
       break;
   }
-  return tr(STR_STATE_OFF);
+  if (text) snprintf(state, LINE_CAP, "%s", text);
+  audiobook::outputStatus(output, LINE_CAP);
 }
 
 std::string BookAudioPanelActivity::narrationText(const Row row) const {
@@ -246,15 +268,6 @@ std::string BookAudioPanelActivity::narrationText(const Row row) const {
   }
 }
 
-// Main loop: the lines that follow the session and the output, read where the card reads them.
-void BookAudioPanelActivity::refreshLines() {
-  shownRevision = READ_ALOUD.revision() + OUTPUT_LINK.revision();
-  stateLine = stateText();
-  char text[64];
-  audiobook::outputStatus(text, sizeof(text));
-  outputLine = text;
-}
-
 // Render task.
 std::string BookAudioPanelActivity::valueText(const Row row) const {
   const ReadAloudSettings& s = SETTINGS.readAloud;
@@ -300,13 +313,16 @@ void BookAudioPanelActivity::askThenStart() {
   char text[160];
   snprintf(text, sizeof(text), tr(STR_TTS_START_STOPS_OTHER), userName(holder), userName(userOf(feature)));
   const char* options[2] = {tr(STR_TTS_PANEL_START), tr(STR_CANCEL)};
-  popup.showMessage("", text, options, 2, 0, [this](const int choice) {
-    if (choice == 0) {
-      finishWith(Action::Start);
-    } else {
-      requestUpdate();
-    }
-  });
+  {
+    RenderLock lock;  // the render task draws an active popup
+    popup.showMessage("", text, options, 2, 0, [this](const int choice) {
+      if (choice == 0) {
+        finishWith(Action::Start);
+      } else {
+        requestUpdate();
+      }
+    });
+  }
   requestUpdate();
 }
 
@@ -389,20 +405,39 @@ void BookAudioPanelActivity::activateIndex(const int index) {
 
 // The session may start, pause or end under the panel (the control center, the power button): the
 // state, play and stop rows follow it.
+// Each model chunk and each sentence moves a revision: only a changed look repaints, as on the card.
 bool BookAudioPanelActivity::handleCustomInput() {
   const Shown now = currentShown();
-  if (now != shown || READ_ALOUD.revision() + OUTPUT_LINK.revision() != shownRevision) {
-    {
-      RenderLock lock;  // the render task reads the rows and their lines
-      if (now != shown) {
-        shown = now;
-        layoutRows(now);
+  const uint32_t revision = READ_ALOUD.revision() + OUTPUT_LINK.revision();
+  if (now != shown || revision != shownRevision) {
+    shownRevision = revision;
+    char state[LINE_CAP];
+    char output[LINE_CAP];
+    lineTexts(now, state, output);
+    if (now != shown || strcmp(state, stateLine) != 0 || strcmp(output, outputLine) != 0) {
+      {
+        RenderLock lock;  // the render task reads the rows and their lines
+        if (now != shown) {
+          const Row selected = nav.selected >= 0 && nav.selected < rowCount ? rowOrder[nav.selected] : RowState;
+          shown = now;
+          layoutRows(now, selected);
+        }
+        memcpy(stateLine, state, LINE_CAP);
+        memcpy(outputLine, output, LINE_CAP);
       }
-      refreshLines();
+      requestUpdate();
     }
-    requestUpdate();
   }
   return popup.handleInput(mappedInput, [this] { requestUpdate(); });
+}
+
+// A tap names the row drawn under it: rows may have moved since that frame.
+void BookAudioPanelActivity::onRowAction(const fui::ActionEvent& event) {
+  if (event.longPress) return;
+  const int index = indexOf(static_cast<Row>(event.value));
+  if (index < 0) return;  // that row is gone
+  nav.selected = index;
+  activateIndex(index);
 }
 
 void BookAudioPanelActivity::buildScreen(UiScreen& screen) {
@@ -417,7 +452,7 @@ void BookAudioPanelActivity::buildScreen(UiScreen& screen) {
     fui::ListItem item;
     item.label = row == RowPlay ? playLabel() : I18N.get(ROW_NAMES[row]);
     item.value = values[i].c_str();
-    item.actionValue = static_cast<int16_t>(i);
+    item.actionValue = static_cast<int16_t>(row);  // onRowAction() finds its place now
     rows[i] = item;
   }
 

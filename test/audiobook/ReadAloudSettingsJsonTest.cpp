@@ -94,3 +94,31 @@ TEST(ReadAloudSettingsJsonTest, EnabledIsAlwaysWrittenForOlderFirmware) {
   EXPECT_TRUE(doc["readAloud"]["enabled"].is<bool>());
   EXPECT_TRUE(doc["readAloud"]["enabled"].as<bool>());
 }
+
+// The control center's Play names no feature.
+TEST(ReadAloudFeatureTest, WithNoStartTheNarrationWhenItPlaysElseTheVoice) {
+  EXPECT_EQ(readaloud::defaultFeature(false, Feature::Voice, true), Feature::Narration);
+  EXPECT_EQ(readaloud::defaultFeature(false, Feature::Voice, false), Feature::Voice);
+}
+
+TEST(ReadAloudFeatureTest, TheFeatureStartedLastWhileItCanPlay) {
+  EXPECT_EQ(readaloud::defaultFeature(true, Feature::Voice, true), Feature::Voice);
+  EXPECT_EQ(readaloud::defaultFeature(true, Feature::Narration, true), Feature::Narration);
+}
+
+// The narration's audio turned out not to play: the voice, never the same failure again.
+TEST(ReadAloudFeatureTest, ANarrationThatNoLongerPlaysGivesTheVoice) {
+  EXPECT_EQ(readaloud::defaultFeature(true, Feature::Narration, false), Feature::Voice);
+}
+
+// The panel saves settings.json only when a choice changed.
+TEST(ReadAloudSettingsJsonTest, EqualityNoticesEachFeaturesChoices) {
+  const ReadAloudSettings base;
+  ReadAloudSettings changed = base;
+  EXPECT_TRUE(changed == base);
+  changed.narrationSpeedIndex = 4;
+  EXPECT_FALSE(changed == base);
+  changed = base;
+  changed.highlight = HighlightStyle::Off;
+  EXPECT_FALSE(changed == base);
+}

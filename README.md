@@ -68,7 +68,8 @@ The menus on the device still say "CrossPoint".
     in the control center.
   - The voices are AI-generated (vtts models), not recordings of real people.
   - A book with its own narration (EPUB 3 Media Overlays with MP3, M4A or M4B
-    audio) plays that recording instead, with the same highlight and page turns.
+    audio) can play that recording from its **Book narration** panel, with the
+    same highlight and page turns. A voice can still read it.
 - **Audiobook player** for `.mp3`, `.m4b` and `.m4a` files (MP3, AAC-LC and
   HE-AAC; mono or stereo).
   - A folder of MP3 files is one book. Its files play in name order, with
@@ -89,7 +90,7 @@ The menus on the device still say "CrossPoint".
   state and open it. If the headphones drop out, playback pauses until you
   press Play.
 - **Control center**: swipe down from the top edge for the audiobook card and,
-  while a book is open and read aloud is enabled, the read-aloud card above it.
+  while an EPUB book is open, the read-aloud card above it.
   Each card shows what is playing and has its play, pause and skip buttons
   below it. You can also move in the chapter, change the volume and open the
   output settings.
@@ -198,17 +199,17 @@ the details.
 
 1. Copy the `voices` folder to the SD card (see [Install](#install)).
 2. Open an EPUB book and open the reader menu (**Confirm**, or tap the middle
-   of the page). Choose **Read Aloud Settings**, turn on **Enable Read Aloud**,
-   and go back. The first time, the firmware copies the English word list into
-   its flash memory, which takes about 20 seconds.
-3. In the reader menu, choose **Start Read Aloud**. The voice loads in a few
-   seconds and reading starts at the page shown. The same menu row then pauses
-   and resumes.
+   of the page). Choose **Read Aloud** to open its panel.
+3. Choose **Start**. The panel closes, the voice loads in a few seconds and
+   reading starts at the page shown. The first time, the firmware first copies
+   the English word list into its flash memory, which takes about 20 seconds.
+   The same panel then has **Pause** or **Resume**, and **Stop**.
 4. Swipe down from the top edge for the control center: previous paragraph,
    play/pause, next paragraph, and **×** to stop reading. The volume slider is
    below.
-5. Read Aloud Settings also has the voice, the voice size (S starts faster, M
-   sounds better), the speed and the highlight style.
+5. The Read Aloud panel also has the voice, the voice size (S starts faster, M
+   sounds better), the speed and the highlight style. A book with its own
+   narration has a **Book narration** panel with the same controls.
 
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.

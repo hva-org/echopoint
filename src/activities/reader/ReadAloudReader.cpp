@@ -98,13 +98,11 @@ void showImportProgress(const uint8_t percent, void* user) {
 HighlightStyle ReadAloudReader::highlightStyle() const { return highlightFor(SETTINGS.readAloud, feature()); }
 
 Feature ReadAloudReader::chooseFeature(const Epub& epub) {
-  if (prepared_) return feature();
-  return narration_.inspect(epub).status == NarrationInfo::Status::Ready ? Feature::Narration : Feature::Voice;
+  return defaultFeature(started_, lastStarted_, narration_.inspect(epub).status == NarrationInfo::Status::Ready);
 }
 
 Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords, const Feature feature) {
   const ReadAloudSettings& settings = SETTINGS.readAloud;
-  prepared_ = true;
   narrated_ = feature == Feature::Narration;
   config_.speedIndex = speedFor(settings, feature);
   if (narrated_) {
@@ -164,6 +162,8 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
   }
 
   READ_ALOUD.setBookPath(epub->getPath());
+  started_ = true;  // the control center's Play keeps this feature
+  lastStarted_ = feature();
   epub_ = epub;
   renderer_ = &renderer;
   active_ = true;

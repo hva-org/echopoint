@@ -60,23 +60,27 @@ class BookAudioPanelActivity final : public UiListActivity {
   bool handleCustomInput() override;
   const char* headerTitle() const override;
 
+  static constexpr size_t LINE_CAP = 64;
+
   Shown currentShown() const;
-  void layoutRows(Shown now);
+  void layoutRows(Shown now, Row keep);
+  int indexOf(Row row) const;
+  void onRowAction(const freeink::ui::ActionEvent& event) override;
   void finishWith(Action action);
   void askThenStart();
   std::string valueText(Row row) const;
   std::string narrationText(Row row) const;
-  std::string stateText() const;
-  void refreshLines();
+  static void lineTexts(Shown now, char (&state)[LINE_CAP], char (&output)[LINE_CAP]);
   const char* playLabel() const;
 
   const readaloud::Feature feature;
+  const readaloud::ReadAloudSettings opened;  // the choices when the panel opened
   readaloud::NarrationInfo narration;
   // Main loop; changed under the render lock, which the render task holds while it reads them.
   Shown shown = Shown::Idle;
   uint32_t shownRevision = 0;  // READ_ALOUD's and OUTPUT_LINK's revisions, summed
-  std::string stateLine;
-  std::string outputLine;
+  char stateLine[LINE_CAP] = "";
+  char outputLine[LINE_CAP] = "";
   Row rowOrder[ROW_COUNT]{};  // the rows on screen, in order
   int rowCount = 0;
   OptionPopup popup;

@@ -60,8 +60,11 @@ class EpubReaderMenuActivity final : public UiListActivity {
   // As above, plus the read-aloud rows: "Go to reading position" only while reading and not following.
   static void buildMenuItems(std::vector<MenuItem>& items, bool hasFootnotes, bool hasBookmarks, bool hasClippings,
                              ReadAloudState readAloud);
-  // What the read-aloud rows' values depend on: whether a session is open, its feature, paused, starting.
-  // Main loop (the service's step).
+  // What the read-aloud rows' values depend on, as ROWS_ bits. Main loop (the service's step).
+  static constexpr uint8_t ROWS_OPEN = 1;  // a session is open
+  static constexpr uint8_t ROWS_NARRATION = 2;
+  static constexpr uint8_t ROWS_PAUSED = 4;
+  static constexpr uint8_t ROWS_STARTING = 8;
   static uint8_t readAloudRowsKey();
   // The value of the panel row `row` for `key`: the state of a session of that row's feature, or "".
   static const char* readAloudRowValue(MenuAction row, uint8_t key);

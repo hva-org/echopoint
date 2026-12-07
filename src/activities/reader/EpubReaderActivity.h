@@ -344,7 +344,7 @@ class EpubReaderActivity final : public ReaderActivity {
   void openReadAloudPanel(readaloud::Feature feature);
   void showReadAloudMessage(const std::string& text, bool repaint);
   void showReadAloudError(readaloud::Error error, bool repaint);
-  void refreshMorePlayRow();
+  void refreshMoreReadAloudRows();
   bool canPaintHighlightOnly() const;
   void drawReadAloudHighlight(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
 #endif
