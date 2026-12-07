@@ -91,6 +91,7 @@ add_test(NAME shade_watch_wiring
 add_test(NAME panel_wiring
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_panel_wiring.py)
 
-# The control center's one audio card: which card shows, and what Confirm acts on.
+# The control center's one audio card: which card shows, what Confirm acts on, and why no audiobook opens
+# under the read-aloud card.
 add_test(NAME now_playing_wiring
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_now_playing_wiring.py)

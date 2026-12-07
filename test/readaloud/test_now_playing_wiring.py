@@ -8,10 +8,13 @@ idle read-aloud card from stopping an audiobook. Each check fails when its call 
     names no play control itself.
 (4) shownPlayControl() gives the read-aloud play control when that card is shown.
 (5) Only AudiobookPlayerActivity::onEnter() opens an audiobook: no other file in src/ or lib/ calls
-    AUDIOBOOK.open().
+    AUDIOBOOK.open(), the player calls it once, only AudiobookService::open() marks the book open, and the
+    service never calls open() itself (so no other service method opens a book).
 (6) Only ActivityManager::goToAudiobookPlayer() makes the player, and it replaces the whole stack with it. So
     no audiobook opens while a reader is open, and the idle read-aloud card, shown only while none is open,
-    cannot stop one. An alias of the service (auto& a = AUDIOBOOK; a.open(...)) is not caught.
+    cannot stop one.
+
+Not caught: a call through an alias or a pointer to the service (auto& a = AUDIOBOOK; a.open(...)).
 
 A function is read from its column-0 definition line to the next column-0 closing brace, so the files must
 stay clang-formatted. Comments are ignored.
@@ -25,13 +28,18 @@ ROOT = Path(__file__).resolve().parents[2]
 CENTER = "src/activities/util/FrontlightPanelActivity.cpp"
 PLAYER = "src/activities/audio/AudiobookPlayerActivity.cpp"
 MANAGER = "src/activities/ActivityManager.cpp"
-FILES = (CENTER, PLAYER, MANAGER)
+SERVICE = "src/audio/AudiobookService.cpp"
+FILES = (CENTER, PLAYER, MANAGER, SERVICE)
 SCAN_DIRS = ("src", "lib")
 EXTENSIONS = {".c", ".cc", ".cpp", ".h", ".hpp", ".ino"}
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 _OPENER = re.compile(r"\b(?:AUDIOBOOK|AudiobookService::instance\(\))\s*\.\s*open\s*\(")
-_PLAYER_MADE = re.compile(r"<\s*AudiobookPlayerActivity\s*>\s*\(|\bnew\s+AudiobookPlayerActivity\b")
+# make_unique-style templates, and new with or without a placement such as (std::nothrow).
+_PLAYER_MADE = re.compile(r"<\s*AudiobookPlayerActivity\s*>\s*\(|\bnew\b\s*(?:\([^()]*\)\s*)?AudiobookPlayerActivity\b")
+_MARKED_OPEN = re.compile(r"\bopen_\s*=\s*true\b")
+# An unqualified open( or this->open( inside the service: the service opening a book itself.
+_SELF_OPEN = re.compile(r"(?<![\w.>:])open\s*\(|\bthis\s*->\s*open\s*\(")
 
 # (check, file, function, required patterns, forbidden patterns, what is wrong)
 CHECKS = (
@@ -52,15 +60,22 @@ CHECKS = (
      (r"\bif\s*\(\s*readAloudShown\s*\)\s*return\s+static_cast<int>\(\s*AudioControl::ReadAloudPlayPause\s*\)\s*;",),
      (), "does not give the read-aloud play control under the read-aloud card"),
     (5, PLAYER, "AudiobookPlayerActivity::onEnter", (r"\bAUDIOBOOK\.open\s*\(",), (), "does not open the audiobook"),
+    (5, SERVICE, "AudiobookService::open", (_MARKED_OPEN.pattern,), (), "does not mark the book open"),
     (6, MANAGER, "ActivityManager::goToAudiobookPlayer",
-     (r"\breplaceActivity\s*\(\s*std::move\s*\(\s*player\s*\)\s*\)\s*;",), (r"\bpushActivity\b",),
-     "does not replace the whole stack with the player"),
+     (_PLAYER_MADE.pattern, r"\breplaceActivity\s*\(\s*std::move\s*\(\s*player\s*\)\s*\)\s*;"),
+     (r"\bpushActivity\b",), "does not make the player and replace the whole stack with it"),
 )
 
 # (check, pattern, the one file allowed to match it, once, what is wrong)
 ONLY_IN = (
-    (5, _OPENER, PLAYER, "an audiobook is opened outside the player"),
-    (6, _PLAYER_MADE, MANAGER, "the audiobook player is made outside goToAudiobookPlayer()"),
+    (5, _OPENER, PLAYER, "AUDIOBOOK.open() is called outside the player, or more than once in it"),
+    (6, _PLAYER_MADE, MANAGER, "the audiobook player is made outside goToAudiobookPlayer(), or twice"),
+)
+
+# (check, pattern, file, how often it must match there, what is wrong); other files may match.
+COUNT_IN = (
+    (5, _MARKED_OPEN, SERVICE, 1, "marks the book open outside AudiobookService::open(), or twice"),
+    (5, _SELF_OPEN, SERVICE, 0, "calls open() itself"),
 )
 
 
@@ -97,6 +112,9 @@ def check_files(texts):
         found = sorted((rel, len(pattern.findall(text))) for rel, text in clean.items() if pattern.search(text))
         if found != [(allowed, 1)]:
             problems.append(f"({number}) {wrong}: {found}")
+    for number, pattern, rel, count, wrong in COUNT_IN:
+        if len(pattern.findall(clean[rel])) != count:
+            problems.append(f"({number}) {rel} {wrong}")
     return problems
 
 
@@ -156,9 +174,28 @@ class RevertTest(unittest.TestCase):
         self.assertOnly(5, r"void FrontlightPanelActivity::onEnter\(\) \{",
                         'void FrontlightPanelActivity::onEnter() {\n  AUDIOBOOK.open("/a.m4b");')
 
+    def test_5_the_service_opens_a_book_itself(self):
+        self.assertOnly(5, r"bool AudiobookService::open\(const std::string& path\) \{",
+                        "bool AudiobookService::openLatest() { return open(openedPath_); }\n\n"
+                        "bool AudiobookService::open(const std::string& path) {", rel=SERVICE)
+
     def test_6_the_player_is_pushed(self):
         self.assertOnly(6, r"replaceActivity\(std::move\(player\)\);", "pushActivity(std::move(player));",
                         rel=MANAGER)
+
+    def test_6_the_player_made_in_a_helper(self):
+        self.assertOnly(6, r"(void ActivityManager::goToAudiobookPlayer\(std::string path, const bool autoPlay\) \{\n)"
+                        r"  auto player = makeUniqueNoThrow<AudiobookPlayerActivity>\(renderer, mappedInput, "
+                        r"std::move\(path\), autoPlay\);",
+                        "std::unique_ptr<Activity> ActivityManager::makePlayer(std::string path, bool autoPlay) {\n"
+                        "  return makeUniqueNoThrow<AudiobookPlayerActivity>(renderer, mappedInput, path, autoPlay);\n"
+                        "}\n\n"
+                        "\\1  auto player = makePlayer(std::move(path), autoPlay);", rel=MANAGER)
+
+    def test_6_a_placement_new_player(self):
+        self.assertOnly(6, r"void FrontlightPanelActivity::onEnter\(\) \{",
+                        "void FrontlightPanelActivity::onEnter() {\n"
+                        "  auto* p = new (std::nothrow) AudiobookPlayerActivity(renderer, mappedInput, path, true);")
 
     def test_6_a_second_player(self):
         self.assertOnly(6, r"void FrontlightPanelActivity::onEnter\(\) \{",
