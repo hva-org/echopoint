@@ -738,9 +738,9 @@ bool ReadAloudService::joinTasks() {
 }
 
 void ReadAloudService::stop() {
-  // A stopped session keeps no output reason: a paused one ends with no error.
+  // A stopped session keeps no pause reason: a paused one ends with no error.
   outputCause_ = audiocore::OutputCause::None;
-  if (lastError() == Error::OutputFailed) lastError_ = static_cast<uint8_t>(Error::None);
+  if (isPauseReason(lastError())) lastError_ = static_cast<uint8_t>(Error::None);
   if (state_.load() == State::Idle && !tasksStuck_) {
     releaseSpeakerIfStopped();
     return;
@@ -812,7 +812,7 @@ void ReadAloudService::pause() {
 void ReadAloudService::resume() {
   if (state_.load() == State::Idle) return;
   userPaused_ = false;
-  if (lastError() == Error::OutputFailed) lastError_ = static_cast<uint8_t>(Error::None);
+  if (isPauseReason(lastError())) lastError_ = static_cast<uint8_t>(Error::None);
   outputCause_ = audiocore::OutputCause::None;
   // A press may connect and re-link; before the output first came up, the speaker is set up again.
   nextKind_ = outputUp_.load() ? audiocore::RequestKind::Play : audiocore::RequestKind::Start;
@@ -835,6 +835,15 @@ void ReadAloudService::pauseFor(const audiocore::OutputCause cause) {
   pause();
   outputCause_ = cause;
   setError(Error::OutputFailed);
+}
+
+void ReadAloudService::pauseForMemory(const size_t internalFree, const size_t internalLargest) {
+  if (state_.load() == State::Idle || userPaused_.load()) return;
+  LOG_INF("TTS", "Paused for low memory: internal free %u largest %u", static_cast<unsigned>(internalFree),
+          static_cast<unsigned>(internalLargest));
+  pause();
+  lowMemory_ = {static_cast<uint16_t>(internalFree / 1024), static_cast<uint16_t>(internalLargest / 1024)};
+  setError(Error::LowMemory);
 }
 
 void ReadAloudService::noteRefusedStart(const audiocore::OutputCause cause) {
@@ -1028,7 +1037,7 @@ void ReadAloudService::tick() {
   }
 
   const Error error = lastError();
-  if (error != Error::None && error != Error::OutputFailed) {
+  if (error != Error::None && !isPauseReason(error)) {
     stop();  // the engine failed in a task
     return;
   }

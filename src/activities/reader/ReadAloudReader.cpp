@@ -236,6 +236,12 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
       return tr(STR_TTS_ERR_NARRATION_UNREADABLE);
     case Error::NarrationAudioUnsupported:
       return tr(STR_TTS_ERR_NARRATION_AUDIO);
+    case Error::LowMemory: {
+      const auto held = READ_ALOUD.lowMemoryFigures();
+      snprintf(text, sizeof(text), tr(STR_TTS_ERR_LOW_MEMORY), static_cast<unsigned>(held.freeKb),
+               static_cast<unsigned>(held.largestKb));
+      return text;
+    }
     case Error::NarrationEnded:
       return tr(STR_TTS_ERR_NARRATION_ENDED);
     case Error::OutputFailed:
@@ -245,6 +251,12 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
   text[0] = '\0';
   OUTPUT_LINK.causeText(READ_ALOUD.outputCause(), audiobook::TextForm::Long, text, sizeof(text));
   return text;
+}
+
+bool ReadAloudReader::behindSpeech() const {
+  if (!active_) return false;
+  const Playing playing = READ_ALOUD.playing();
+  return playing.valid && playing.gen == generation_ && playing.id != lastPlayingId_;
 }
 
 uint16_t ReadAloudReader::takeHighlightRepaints() {
@@ -381,7 +393,7 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
   if (!READ_ALOUD.isActive()) {
     action.stopped = true;
     action.clean = takeHighlightRepaints() > 0;
-    action.error = READ_ALOUD.lastError() == Error::OutputFailed ? Error::None : READ_ALOUD.lastError();
+    action.error = isPauseReason(READ_ALOUD.lastError()) ? Error::None : READ_ALOUD.lastError();
     if (narrated_ && action.error == Error::NarrationAudioUnsupported) narration_.markAudioUnsupported();
     LOG_INF("TTS", "The session ended outside the reader (error %u)", static_cast<unsigned>(action.error));
     finish();
@@ -855,7 +867,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
   // The last clip of the last chapter was heard, or the narration failed (its error is shown).
   if (READ_ALOUD.outstanding() == 0) {
     const Error error = READ_ALOUD.lastError();
-    if (error != Error::None && error != Error::OutputFailed) {
+    if (error != Error::None && !isPauseReason(error)) {
       action.error = error;
       if (error == Error::NarrationAudioUnsupported) narration_.markAudioUnsupported();
     }

@@ -77,6 +77,8 @@ class ReadAloudReader {
   // The view stays where the user put it (a restart after a settings change while browsing).
   void stopFollowing() { following_ = false; }
   const Highlight& highlight() const { return highlight_; }
+  // A newer unit is playing than the last tick handled: its highlight and page turn are still owed.
+  bool behindSpeech() const;
   VoiceId voice() const { return voice_; }
 
   // Picks the book's narration, or the voice for `epub` and the saved choices and checks its files.

@@ -145,6 +145,14 @@ target_link_libraries(NarrationMemoryTest PRIVATE
 )
 gtest_discover_tests(NarrationMemoryTest)
 
+add_executable(SyncWatchTest SyncWatchTest.cpp)
+target_include_directories(SyncWatchTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(SyncWatchTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(SyncWatchTest)
+
 add_executable(OutputPolicyTest OutputPolicyTest.cpp)
 target_include_directories(OutputPolicyTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
 target_link_libraries(OutputPolicyTest PRIVATE

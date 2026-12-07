@@ -316,6 +316,7 @@ void EpubReaderActivity::onExit() {
   // for the speech tasks, which never use it.
   READ_ALOUD.setReaderOpen(false);
   readAloud.stop();
+  logReadAloudWatch();
   // A start that claimed the speaker but did not open a session gives it back.
   if (readAloudStartPhase != StartPhase::None) READ_ALOUD.releaseSpeakerIfStopped();
   readAloudStartPhase = StartPhase::None;
@@ -2997,6 +2998,7 @@ void EpubReaderActivity::restartReadAloud() {
     const bool wasPaused = readAloud.active() && READ_ALOUD.isPaused();
     const uint16_t repaints = readAloud.takeHighlightRepaints();
     readAloud.stop();
+    logReadAloudWatch();
     std::vector<readaloud::Word> firstPage;
     if (section && section->currentPage >= 0 && section->currentPage < section->pageCount) {
       if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
@@ -3134,12 +3136,14 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
     readAloudHeldSinceMs = 0;  // a hold ends with its session
     readAloudHeldLogged = false;
+    logReadAloudWatch();
     return;
   }
   float touchX = 0.0f;
   float touchY = 0.0f;
   if (buttonContactClosed() || anyButtonPressed() || pendingManualTurn != 0 ||
       (gpio.hasTouch() && gpio.isTouchHeldAt(touchX, touchY))) {
+    watchReadAloud(audiocore::SyncHold::InputHeld, covered);
     return;
   }
   // A control-center start claims the speaker here, without the render lock: stopping an audiobook can
@@ -3150,7 +3154,10 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     return;
   }
   RenderLock lock(RenderLock::Mode::Try);
-  if (!lock.ownsLock()) return;
+  if (!lock.ownsLock()) {
+    watchReadAloud(audiocore::SyncHold::RenderBusy, covered);
+    return;
+  }
   // Before the low-memory return: a start that waits, or an output that failed, is said even then.
   showReadAloudStatus(covered);
   // The session's own memory checks decide whether it starts.
@@ -3159,15 +3166,26 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     if (!readAloud.active()) finishReadAloudStart(stacked);
     return;
   }
-  if (ESP.getFreeHeap() <= RENDER_MIN_FREE_HEAP || ESP.getMaxAllocHeap() <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
-    // The audio tasks play on while held: the highlight and page turns stop, so say so once.
+  const size_t freeHeap = ESP.getFreeHeap();
+  const size_t largestBlock = ESP.getMaxAllocHeap();
+  if (freeHeap <= RENDER_MIN_FREE_HEAP || largestBlock <= BACKGROUND_BUILD_MIN_MAX_ALLOC) {
+    // The audio tasks play on while held: the highlight and page turns stop. A long hold pauses the session
+    // and says why.
+    if (watchReadAloud(audiocore::readerGateHold(freeHeap, largestBlock), covered)) {
+      lock.unlock();  // stopping the stream can take a moment
+      READ_ALOUD.pauseForMemory(freeHeap, largestBlock);
+      RenderLock relock;
+      if (readAloud.takeHighlightRepaints() > 0) oweReadAloudClean();
+      showReadAloudError(readaloud::Error::LowMemory, true);
+      return;
+    }
     const uint32_t now = millis();
     if (readAloudHeldSinceMs == 0) readAloudHeldSinceMs = now == 0 ? 1 : now;  // 0 means not held
     if (!readAloudHeldLogged &&
         static_cast<int32_t>(now - readAloudHeldSinceMs) >= static_cast<int32_t>(READ_ALOUD_HELD_LOG_MS)) {
       readAloudHeldLogged = true;
       LOG_INF("ERS", "Read aloud held: low memory, free %lu largest %lu B (needs over %u and %u)",
-              static_cast<unsigned long>(ESP.getFreeHeap()), static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+              static_cast<unsigned long>(freeHeap), static_cast<unsigned long>(largestBlock),
               static_cast<unsigned>(RENDER_MIN_FREE_HEAP), static_cast<unsigned>(BACKGROUND_BUILD_MIN_MAX_ALLOC));
     }
     return;
@@ -3178,6 +3196,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   readAloudHeldSinceMs = 0;
   readAloudHeldLogged = false;
+  watchReadAloud(audiocore::SyncHold::None, covered);
   // A session the control center closed (its X) ends here first: the page is owed its clean, and a
   // request made since then acts on a reader without that session.
   if (readAloud.active() && !READ_ALOUD.isActive()) {
@@ -3202,6 +3221,35 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
       requestUpdate();
     }
   }
+}
+
+bool EpubReaderActivity::watchReadAloud(const audiocore::SyncHold hold, const bool covered) {
+  // The highlight need not follow while the page is covered, the reader browses, or the session is paused or
+  // starting.
+  const bool exempt = covered || !readAloud.active() || !readAloud.following() || READ_ALOUD.isPaused() ||
+                      readAloudStartPhase != StartPhase::None ||
+                      READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
+  return readAloudWatch.feed(millis(), hold, readAloud.behindSpeech(), exempt);
+}
+
+void EpubReaderActivity::logReadAloudWatch() {
+  if (!readAloudWatch.hasData()) return;
+  readAloudWatch.finish();
+  using audiocore::SyncHold;
+  const auto& lowFree = readAloudWatch.stats(SyncHold::LowFree);
+  const auto& lowLargest = readAloudWatch.stats(SyncHold::LowLargest);
+  const auto& input = readAloudWatch.stats(SyncHold::InputHeld);
+  const auto& render = readAloudWatch.stats(SyncHold::RenderBusy);
+  LOG_INF(
+      "TTS",
+      "Highlight watch: behind up to %lu ms; held for low free %lu times (longest %lu ms), low largest %lu (%lu ms), "
+      "input %lu (%lu ms), render %lu (%lu ms); memory pauses %lu",
+      static_cast<unsigned long>(readAloudWatch.longestBehindMs()), static_cast<unsigned long>(lowFree.runs),
+      static_cast<unsigned long>(lowFree.longestMs), static_cast<unsigned long>(lowLargest.runs),
+      static_cast<unsigned long>(lowLargest.longestMs), static_cast<unsigned long>(input.runs),
+      static_cast<unsigned long>(input.longestMs), static_cast<unsigned long>(render.runs),
+      static_cast<unsigned long>(render.longestMs), static_cast<unsigned long>(readAloudWatch.pauses()));
+  readAloudWatch.clear();
 }
 
 // What a start or a resume waits for, over the page, and a pause because the output did not come up.
