@@ -137,6 +137,14 @@ target_link_libraries(AudioOwnerCoreTest PRIVATE
 )
 gtest_discover_tests(AudioOwnerCoreTest)
 
+add_executable(NarrationMemoryTest NarrationMemoryTest.cpp)
+target_include_directories(NarrationMemoryTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(NarrationMemoryTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(NarrationMemoryTest)
+
 add_executable(OutputPolicyTest OutputPolicyTest.cpp)
 target_include_directories(OutputPolicyTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
 target_link_libraries(OutputPolicyTest PRIVATE

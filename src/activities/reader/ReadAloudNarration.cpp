@@ -3,6 +3,7 @@
 #if CROSSPOINT_TTS
 
 #include <Arduino.h>
+#include <HalMemory.h>
 #include <Logging.h>
 #include <MediaOverlay.h>
 #include <PackageParser.h>
@@ -169,6 +170,7 @@ NarrationSpinePtr NarrationBook::loadSpine(const Epub& epub, const int spine) co
   if (chapter == chapters_.end()) return nullptr;
 
   const unsigned long startMs = millis();
+  const HalMemory::HeapStats internalBefore = HalMemory::getInternalHeap();
   size_t smilBytes = 0;
   if (!epub.getItemSize(chapter->smilPath, &smilBytes)) return nullptr;
   const size_t capacity = std::min(smilBytes / MIN_PAR_BYTES + 16, static_cast<size_t>(mediaoverlay::MAX_CLIPS));
@@ -216,8 +218,13 @@ NarrationSpinePtr NarrationBook::loadSpine(const Epub& epub, const int spine) co
   NarrationSpinePtr result =
       NarrationSpine::copyOf(static_cast<uint16_t>(spine), clips.get(), static_cast<uint32_t>(clipCount));
   if (!result) return nullptr;
-  LOG_INF("TTS", "Narration: chapter %d: %u clips, %u in the text, %lu ms", spine, static_cast<unsigned>(clipCount),
-          static_cast<unsigned>(found), millis() - startMs);
+  // The parsers use internal RAM. When the heap's lowest point since boot drops during the parse, the parse
+  // probably caused it.
+  const HalMemory::HeapStats internalAfter = HalMemory::getInternalHeap();
+  LOG_INF("TTS", "Narration: chapter %d: %u clips, %u in the text, %lu ms; internal free %u, low %u%s", spine,
+          static_cast<unsigned>(clipCount), static_cast<unsigned>(found), millis() - startMs,
+          static_cast<unsigned>(internalBefore.freeBytes), static_cast<unsigned>(internalAfter.minFreeBytes),
+          internalAfter.minFreeBytes < internalBefore.minFreeBytes ? " (new, during this chapter)" : "");
   return result;
 }
 

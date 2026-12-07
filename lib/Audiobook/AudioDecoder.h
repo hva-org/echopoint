@@ -26,9 +26,14 @@ class AudioDecoder {
   AudioDecoder(const AudioDecoder&) = delete;
   AudioDecoder& operator=(const AudioDecoder&) = delete;
 
+  // Why the last begin() failed.
+  enum class Failure : uint8_t { None, NoMemory, Unsupported };
+
   // `aac` is used only for Codec::Aac. Returns false on allocation failure, too
-  // little PSRAM for faad2, or an AudioSpecificConfig the decoder rejects.
+  // little PSRAM for faad2, or an AudioSpecificConfig the decoder rejects;
+  // failure() then tells memory from format.
   bool begin(Codec codec, const AacConfig& aac);
+  Failure failure() const { return failure_; }
   void end();
   // Clears overlap and bit-reservoir state after a seek. Returns false when
   // no decoder is open.
@@ -45,6 +50,7 @@ class AudioDecoder {
 
   std::unique_ptr<Mp3State> mp3_;
   void* aac_ = nullptr;  // faad2 handle, closed in end()
+  Failure failure_ = Failure::None;
 };
 
 }  // namespace audiobook

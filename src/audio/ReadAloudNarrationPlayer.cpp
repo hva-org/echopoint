@@ -76,6 +76,22 @@ struct RingHeader {
 
 constexpr size_t RING_PACKET_BYTES = sizeof(RingHeader) + audiobook::MAX_PACKET_BYTES;
 
+const char* shortName(const audiocore::MemoryShort which) {
+  switch (which) {
+    case audiocore::MemoryShort::InternalFree:
+      return "internal free";
+    case audiocore::MemoryShort::InternalLargest:
+      return "internal largest";
+    case audiocore::MemoryShort::DmaFree:
+      return "DMA free";
+    case audiocore::MemoryShort::DmaLargest:
+      return "DMA largest";
+    case audiocore::MemoryShort::None:
+      break;
+  }
+  return "none";
+}
+
 template <typename T>
 T* allocatePsramArray(const size_t count) {
   return static_cast<T*>(heap_caps_malloc(count * sizeof(T), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -274,10 +290,18 @@ bool ReadAloudService::allocateNarration() {
       static_cast<unsigned>(psramNeeded), static_cast<unsigned>(internal.freeBytes),
       static_cast<unsigned>(internal.largestBlockBytes), static_cast<unsigned>(dma.freeBytes),
       static_cast<unsigned>(dma.largestBlockBytes));
-  if (psram.freeBytes < psramNeeded + PSRAM_MARGIN || internal.freeBytes < MIN_INTERNAL_FREE ||
-      internal.largestBlockBytes < MIN_INTERNAL_LARGEST || dma.freeBytes < MIN_DMA_FREE ||
-      dma.largestBlockBytes < MIN_DMA_LARGEST) {
-    LOG_ERR("TTS", "Not enough memory for the narration");
+  const audiocore::HeapFigures have{internal.freeBytes, internal.largestBlockBytes, dma.freeBytes,
+                                    dma.largestBlockBytes};
+  const audiocore::Shortfall shortOf = audiocore::shortfall(have, NARRATION_FLOORS);
+  if (shortOf.which != audiocore::MemoryShort::None) {
+    // A session that started here would play under the reader's gates: no highlight, no page turns.
+    narrationShortfall_ = shortOf;
+    LOG_ERR("TTS", "Not enough memory for the narration: %s %u KB, needs %u KB", shortName(shortOf.which),
+            static_cast<unsigned>(shortOf.haveKb), static_cast<unsigned>(shortOf.needKb));
+    return false;
+  }
+  if (psram.freeBytes < psramNeeded + PSRAM_MARGIN) {
+    LOG_ERR("TTS", "Not enough PSRAM for the narration");
     return false;
   }
 
@@ -329,6 +353,7 @@ Error ReadAloudService::startNarrationSession(const NarrationConfig& requested) 
   }
   setError(Error::None);
   outputCause_ = audiocore::OutputCause::None;
+  narrationShortfall_ = {};
   if (requested.tracks.empty() || requested.bookPath.empty()) return Error::NarrationUnreadable;
   // A start that cannot work leaves the audiobook playing.
   const Error refused = checkOutput();
@@ -663,7 +688,8 @@ void ReadAloudService::narrationDecoderLoop() {
             shared.seeks++;
             audiobook::AacConfig aac;
             if (payloadLength >= sizeof(aac)) memcpy(&aac, payload, sizeof(aac));
-            if (ready && header.track == activeTrack && header.codec == activeCodec) {
+            const bool flushed = ready && header.track == activeTrack && header.codec == activeCodec;
+            if (flushed) {
               ready = decoder.flush();
             } else {
               ready = decoder.begin(header.codec, aac);
@@ -672,10 +698,26 @@ void ReadAloudService::narrationDecoderLoop() {
             }
             pipeline.reset();
             if (!ready) {
-              LOG_ERR("TTS", "Narration: decoder start failed (format or memory), track %u", header.track);
-              setError(Error::NarrationAudioUnsupported);  // tick() stops the session
+              // Short of memory, the book keeps its narration: only a format the decoder rejects is unsupported.
+              const bool noMemory = decoder.failure() == audiobook::AudioDecoder::Failure::NoMemory;
+              const auto internal = HalMemory::getInternalHeap();
+              const auto psram = HalMemory::getPsramHeap();
+              LOG_ERR("TTS",
+                      "Narration: decoder start failed (%s), track %u; internal free %u largest %u; PSRAM free %u "
+                      "largest %u",
+                      noMemory ? "memory" : "format", header.track, static_cast<unsigned>(internal.freeBytes),
+                      static_cast<unsigned>(internal.largestBlockBytes), static_cast<unsigned>(psram.freeBytes),
+                      static_cast<unsigned>(psram.largestBlockBytes));
+              setError(noMemory ? Error::NarrationNoMemory : Error::NarrationAudioUnsupported);  // tick() stops it
               runOver(header.generation);
               break;
+            }
+            if (!flushed) {
+              const auto internal = HalMemory::getInternalHeap();
+              LOG_INF("TTS", "Narration decoder: %s, track %u; internal free %u largest %u low %u",
+                      header.codec == audiobook::Codec::Aac ? "AAC" : "MP3", header.track,
+                      static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes),
+                      static_cast<unsigned>(internal.minFreeBytes));
             }
           }
           pending_++;
@@ -695,11 +737,19 @@ void ReadAloudService::narrationDecoderLoop() {
           audiobook::PcmFormat format;
           const int frames = decoder.decode(payload, payloadLength, shared.pcm, audiobook::MAX_DECODED_SAMPLES, format);
           if (frames <= 0) break;  // damaged or warm-up frame
-          if (pipeline.sourceRate() != format.sampleRate && !pipeline.configure(format.sampleRate, speed)) {
-            LOG_ERR("TTS", "OOM: narration speed pipeline at %u Hz", static_cast<unsigned>(format.sampleRate));
-            setError(Error::NarrationNoMemory);
-            runOver(header.generation);
-            break;
+          if (pipeline.sourceRate() != format.sampleRate) {
+            if (!pipeline.configure(format.sampleRate, speed)) {
+              LOG_ERR("TTS", "OOM: narration speed pipeline at %u Hz", static_cast<unsigned>(format.sampleRate));
+              setError(Error::NarrationNoMemory);
+              runOver(header.generation);
+              break;
+            }
+            // Its buffers are each under the 4 KB malloc limit, so they come from internal RAM.
+            const auto internal = HalMemory::getInternalHeap();
+            LOG_INF("TTS", "Narration speed pipeline: %u Hz %u ch; internal free %u largest %u low %u",
+                    static_cast<unsigned>(format.sampleRate), static_cast<unsigned>(format.channels),
+                    static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes),
+                    static_cast<unsigned>(internal.minFreeBytes));
           }
           pipeline.write(shared.pcm, static_cast<size_t>(frames), format.channels);
           openHasAudio = true;
