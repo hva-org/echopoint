@@ -157,6 +157,8 @@ class ReadAloudSession {
   State state() const { return state_.load(); }
   // A session exists: loading, playing or paused.
   bool isActive() const { return state_.load() != State::Idle; }
+  // The session's output came up: it keeps its audio channel until the session stops.
+  bool holdsOutput() const { return isActive() && outputUp_.load(); }
   // The book being read, so a change to another book leaves the session alone. Main loop only.
   void setBookPath(const std::string& path) { bookPath_ = path; }
   // True when changing `path` (a file or folder) changes the book being read.

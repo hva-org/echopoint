@@ -526,8 +526,15 @@ bool EpubReaderActivity::buildTickHeapGate() {
   // RAM runs out, so internal RAM alone paused builds for good (OnePage). Without PSRAM both are the same.
   const auto heap = HalMemory::getDefaultHeap();
 #endif
-  const bool paused =
+  bool paused =
       heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
+#if CROSSPOINT_TTS
+  // A read-aloud session whose output is up keeps its audio channel. A build that finishes frees all it holds,
+  // DMA RAM too, where a paused one keeps it and leaves the highlight waiting: it waits only under the floor.
+  if (READ_ALOUD.holdsOutput()) {
+    paused = heap.freeBytes < audiocore::READER_FREE_FLOOR || heap.largestBlockBytes < audiocore::READER_LARGEST_FLOOR;
+  }
+#endif
   if (paused && !buildHeapPaused) {
     LOG_DBG("ERS", "Background build paused: heap free=%u largest=%u", static_cast<unsigned>(heap.freeBytes),
             static_cast<unsigned>(heap.largestBlockBytes));

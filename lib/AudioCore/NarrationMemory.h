@@ -12,7 +12,7 @@ namespace audiocore {
 inline constexpr size_t READER_FREE_GATE = 24 * 1024;
 inline constexpr size_t READER_LARGEST_GATE = 16 * 1024;
 
-// Under either, the reader does not move the read-aloud view at all.
+// Under either, the reader does not move the read-aloud view at all, and a chapter build during a session waits.
 // The 4 Plus log of 2026-12-08 shows renders and build steps going through at 19.3 KB free and a 10.2 KB
 // largest block; epdiy's only internal-only frame buffer is about 2.5 KB plus a byte per line.
 inline constexpr size_t READER_FREE_FLOOR = 12 * 1024;
