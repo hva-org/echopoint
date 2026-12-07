@@ -21,6 +21,8 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 #if CROSSPOINT_TTS
+#include <SyncWatch.h>
+
 #include "ReadAloudReader.h"
 #endif
 
@@ -297,6 +299,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // When the low-memory return began holding the read-aloud tick (0: not held), and whether that was logged.
   uint32_t readAloudHeldSinceMs = 0;
   bool readAloudHeldLogged = false;
+  // Whether the highlight keeps up with the speech; a long hold for memory pauses the session.
+  audiocore::SyncWatch readAloudWatch;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
     int spine = -1;
@@ -309,6 +313,10 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
+  // Feeds the highlight watch one pass; true when it asks for the memory pause.
+  bool watchReadAloud(audiocore::SyncHold hold, bool covered);
+  // The watch's figures for the session that ended, once.
+  void logReadAloudWatch();
   void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);

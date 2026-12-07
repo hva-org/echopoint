@@ -60,6 +60,7 @@
 #include "audio/AudioOutput.h"
 #include "audio/AudioSessionRecord.h"
 #include "audio/AudiobookService.h"
+#include "audio/HeapHold.h"
 #endif
 #if CROSSPOINT_TTS
 #include "audio/ReadAloudService.h"
@@ -1311,6 +1312,13 @@ void loop() {
         } else {
           logSerial.print("AUDIO_FAULT_ERR\n");
         }
+      } else if (cmd.startsWith("HEAP_HOLD ")) {
+        // CMD:HEAP_HOLD <KB>|off: holds internal RAM down to <KB> free, to test the read-aloud memory pause.
+        String argument = cmd.substring(10);
+        argument.trim();
+        char reply[48];
+        audiobook::heapHold(argument.c_str(), reply, sizeof(reply));
+        logSerial.print(reply);
 #endif
 #endif
       }

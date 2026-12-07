@@ -69,7 +69,11 @@ enum class Error : uint8_t {
   NarrationUnreadable,        // the narration's audio or clips could not be read
   NarrationAudioUnsupported,  // a codec the player has no decoder for
   NarrationEnded,             // no narration from the reading position on
+  LowMemory,                  // paused: the reader could not follow the speech for lack of memory
 };
+
+// The reason a session paused, not why it failed: it keeps the session, and resume() or stop() clears it.
+inline bool isPauseReason(const Error error) { return error == Error::OutputFailed || error == Error::LowMemory; }
 
 // A chapter's narration clips, in SMIL order, in PSRAM. Shared by the reader and the narration
 // tasks, so a chapter stays loaded while either still uses it.
@@ -171,6 +175,9 @@ class ReadAloudService {
   // resume(). A session already paused for an output reason takes the newer one; an Idle session, or
   // one the user paused, is left alone.
   void pauseFor(audiocore::OutputCause cause);
+  // The reader could not follow the speech for lack of memory: pauses with LowMemory and the figures for its
+  // message. A session that is idle or already paused is left alone. Main loop; may wait for the stream to stop.
+  void pauseForMemory(size_t internalFree, size_t internalLargest);
   // Idle only: keeps why a start was refused (OutputFailed with `cause`) for the control center.
   void noteRefusedStart(audiocore::OutputCause cause);
   // Gives the speaker back unless a session is open or a task that would not stop still holds its
@@ -239,6 +246,12 @@ class ReadAloudService {
   // Which memory figure stopped the last narration start, and by how much, for its message. Its `which`
   // is None when no floor was short: a PSRAM shortage, or a failure while playing. Main loop.
   audiocore::Shortfall narrationShortfall() const { return narrationShortfall_; }
+  // Internal RAM when the reader paused the session for memory (LowMemory), in KB. Main loop.
+  struct LowMemoryFigures {
+    uint16_t freeKb = 0;
+    uint16_t largestKb = 0;
+  };
+  LowMemoryFigures lowMemoryFigures() const { return lowMemory_; }
   // Percent of the model read while Loading.
   uint8_t loadPercent() const;
   // Changes on every observable change.
@@ -367,6 +380,7 @@ class ReadAloudService {
   std::atomic<uint8_t> lastError_{static_cast<uint8_t>(Error::None)};
   std::atomic<audiocore::OutputCause> outputCause_{audiocore::OutputCause::None};
   audiocore::Shortfall narrationShortfall_;  // main loop
+  LowMemoryFigures lowMemory_;               // main loop
   std::atomic<uint32_t> revision_{0};
   std::atomic<bool> quit_{false};
   std::atomic<bool> streamOn_{false};
