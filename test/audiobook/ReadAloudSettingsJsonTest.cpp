@@ -1,5 +1,6 @@
 // The saved read-aloud choices: each feature's speed and highlight, the carry-over from settings saved
-// before the narration had its own, and settings.json round trips.
+// before the narration had its own, settings.json round trips, equality, and the feature the control
+// center's Play starts.
 #include <ArduinoJson.h>
 #include <ReadAloudSettings.h>
 #include <gtest/gtest.h>

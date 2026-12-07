@@ -9,6 +9,9 @@ disappears from its function:
     narration.
 (5) ReadAloudReader::prepare() takes the feature it is given: deciding by the book's narration again would let
     the voice read in place of a narration that cannot play.
+(6) BookAudioPanelActivity::buildScreen() gives each drawn row its place as the tap value: the list drops a tap
+    whose value is not below listCount(), so a row id there would leave most settings rows dead to touch.
+    onRowAction() maps the place through the drawn order.
 
 A function is read from its column-0 definition line to the next column-0 closing brace, so the files must
 stay clang-formatted. Comments are ignored.
@@ -21,7 +24,8 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 READER = "src/activities/reader/EpubReaderActivity.cpp"
 FOLLOWER = "src/activities/reader/ReadAloudReader.cpp"
-FILES = (READER, FOLLOWER)
+PANEL = "src/activities/reader/BookAudioPanelActivity.cpp"
+FILES = (READER, FOLLOWER, PANEL)
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
@@ -39,6 +43,11 @@ CHECKS = (
      "does not keep the session's feature"),
     (5, FOLLOWER, "ReadAloudReader::prepare", (r"\bnarrated_\s*=\s*feature\s*==\s*Feature::Narration\s*;",),
      "does not take the feature it is given"),
+    (6, PANEL, "BookAudioPanelActivity::buildScreen",
+     (r"\.actionValue\s*=\s*static_cast<int16_t>\(\s*i\s*\)", r"\bdrawnOrder\s*\[\s*i\s*\]\s*=\s*row\s*;"),
+     "does not give each row its drawn place as the tap value"),
+    (7, PANEL, "BookAudioPanelActivity::onRowAction", (r"\bdrawnOrder\s*\[\s*event\.value\s*\]",),
+     "does not map a tap through the drawn order"),
 )
 
 
@@ -109,6 +118,13 @@ class RevertTest(unittest.TestCase):
     def test_4_restart_switches_feature(self):
         self.assertOnly(4, r"readAloud\.prepare\(\*epub, firstPage, readAloud\.feature\(\)\)",
                         "readAloud.prepare(*epub, firstPage, readAloud.chooseFeature(*epub))")
+
+    def test_6_tap_value_is_the_row_id(self):
+        self.assertOnly(6, r"actionValue = static_cast<int16_t>\(i\);", "actionValue = static_cast<int16_t>(row);",
+                        rel=PANEL)
+
+    def test_7_tap_is_not_mapped(self):
+        self.assertOnly(7, r"row = drawnOrder\[event\.value\];", "row = static_cast<Row>(event.value);", rel=PANEL)
 
     def test_5_prepare_decides_by_the_book(self):
         self.assertOnly(5, r"narrated_ = feature == Feature::Narration;",

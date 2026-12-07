@@ -431,10 +431,17 @@ bool BookAudioPanelActivity::handleCustomInput() {
   return popup.handleInput(mappedInput, [this] { requestUpdate(); });
 }
 
-// A tap names the row drawn under it: rows may have moved since that frame.
+// A tap names a place in the frame drawn last: rows may have moved since that frame, so it acts on the row
+// drawn there.
 void BookAudioPanelActivity::onRowAction(const fui::ActionEvent& event) {
   if (event.longPress) return;
-  const int index = indexOf(static_cast<Row>(event.value));
+  Row row = RowState;
+  {
+    RenderLock lock;  // the render task writes the drawn order
+    if (event.value < 0 || event.value >= drawnCount) return;
+    row = drawnOrder[event.value];
+  }
+  const int index = indexOf(row);
   if (index < 0) return;  // that row is gone
   nav.selected = index;
   activateIndex(index);
@@ -446,13 +453,15 @@ void BookAudioPanelActivity::buildScreen(UiScreen& screen) {
                                                 static_cast<int16_t>(metrics.buttonHintsHeight), 0});
   screen.spacer(static_cast<int16_t>(metrics.verticalSpacing));
 
+  drawnCount = rowCount;
   for (int i = 0; i < rowCount; ++i) {
     const Row row = rowOrder[i];
     values[i] = valueText(row);
     fui::ListItem item;
     item.label = row == RowPlay ? playLabel() : I18N.get(ROW_NAMES[row]);
     item.value = values[i].c_str();
-    item.actionValue = static_cast<int16_t>(row);  // onRowAction() finds its place now
+    item.actionValue = static_cast<int16_t>(i);  // the list bounds it by listCount(); onRowAction() maps it
+    drawnOrder[i] = row;
     rows[i] = item;
   }
 

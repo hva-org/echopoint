@@ -201,15 +201,15 @@ the details.
 2. Open an EPUB book and open the reader menu (**Confirm**, or tap the middle
    of the page). Choose **Read Aloud** to open its panel.
 3. Choose **Start**. The panel closes, the voice loads in a few seconds and
-   reading starts at the page shown. The first time, the firmware first copies
+   reading starts at the page shown. The first time, the firmware also copies
    the English word list into its flash memory, which takes about 20 seconds.
    The same panel then has **Pause** or **Resume**, and **Stop**.
 4. Swipe down from the top edge for the control center: previous paragraph,
    play/pause, next paragraph, and **×** to stop reading. The volume slider is
    below.
 5. The Read Aloud panel also has the voice, the voice size (S starts faster, M
-   sounds better), the speed and the highlight style. A book with its own
-   narration has a **Book narration** panel with the same controls.
+   sounds better), the speed and the highlight style. The **Book narration**
+   panel plays a book's own recording, with its own speed and highlight.
 
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.

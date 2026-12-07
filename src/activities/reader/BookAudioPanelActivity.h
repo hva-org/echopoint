@@ -87,6 +87,8 @@ class BookAudioPanelActivity final : public UiListActivity {
   // Written by the render task in buildScreen(); the rows point into them.
   std::string values[ROW_COUNT];
   freeink::ui::ListItem rows[ROW_COUNT]{};
+  Row drawnOrder[ROW_COUNT]{};  // the rows of the frame drawn last, for a tap on it
+  int drawnCount = 0;
 };
 
 #endif
