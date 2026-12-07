@@ -9,25 +9,19 @@ namespace audiocore {
 
 enum class NowPlayingCard : uint8_t { Audiobook, ReadAloud };
 
-// What is open and playing when the control center opens.
+// What is open when the control center opens.
 struct NowPlayingFacts {
   bool readAloudSession = false;  // a read-aloud session is open: the voice or the book's narration
+  bool audiobookOpen = false;     // playing or paused: an open audiobook holds the speaker
   bool readerOpen = false;        // an EPUB book that can be read aloud is open, also under the control center
-  bool audiobookOpen = false;
-  bool audiobookPlaying = false;
-  bool audiobookWaiting = false;      // Play pressed, the output not ready yet
-  bool audiobookOutputCause = false;  // the output stopped or refused it, and its card says why
-  bool audiobookProblem = false;      // it cannot play on, and its card says why
 };
 
-// An open session first; then an audiobook that plays, waits for its output or was stopped with a reason
-// to show; then the start of the open book; else the audiobook card (the open or latest audiobook, or the
-// file browser). A plainly paused audiobook gives way to the open book.
+// The feature that holds the speaker shows its card: an open read-aloud session, else an open audiobook,
+// also a paused one. With neither, an open EPUB book shows the read-aloud card; else the audiobook card
+// (the latest audiobook, or the file browser). So the read-aloud card's Play never stops an audiobook.
 constexpr NowPlayingCard nowPlayingCard(const NowPlayingFacts& facts) {
   if (facts.readAloudSession) return NowPlayingCard::ReadAloud;
-  const bool audiobookBusy =
-      facts.audiobookPlaying || facts.audiobookWaiting || facts.audiobookOutputCause || facts.audiobookProblem;
-  if (facts.audiobookOpen && audiobookBusy) return NowPlayingCard::Audiobook;
+  if (facts.audiobookOpen) return NowPlayingCard::Audiobook;
   if (facts.readerOpen) return NowPlayingCard::ReadAloud;
   return NowPlayingCard::Audiobook;
 }

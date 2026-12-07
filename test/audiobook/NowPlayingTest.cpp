@@ -13,17 +13,10 @@ NowPlayingFacts inBook() {
   return facts;
 }
 
-NowPlayingFacts pausedAudiobookInBook() {
-  NowPlayingFacts facts = inBook();
-  facts.audiobookOpen = true;
-  return facts;
-}
-
 }  // namespace
 
-TEST(NowPlayingTest, AnOpenSessionShowsItsCardEvenBesideAPlayingAudiobook) {
-  NowPlayingFacts facts = pausedAudiobookInBook();
-  facts.audiobookPlaying = true;
+TEST(NowPlayingTest, AnOpenSessionShowsItsCardInAnOpenBook) {
+  NowPlayingFacts facts = inBook();
   facts.readAloudSession = true;
   EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::ReadAloud);
 }
@@ -34,48 +27,26 @@ TEST(NowPlayingTest, AnOpenSessionShowsItsCardWithNoBookOpen) {
   EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::ReadAloud);
 }
 
-TEST(NowPlayingTest, APlayingAudiobookKeepsItsCardInAnOpenBook) {
-  NowPlayingFacts facts = pausedAudiobookInBook();
-  facts.audiobookPlaying = true;
-  EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::Audiobook);
-}
-
-TEST(NowPlayingTest, AnAudiobookWaitingForItsOutputKeepsItsCard) {
-  NowPlayingFacts facts = pausedAudiobookInBook();
-  facts.audiobookWaiting = true;
-  EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::Audiobook);
-}
-
-TEST(NowPlayingTest, AnAudiobookStoppedByItsOutputKeepsItsCardToSayWhy) {
-  NowPlayingFacts facts = pausedAudiobookInBook();
-  facts.audiobookOutputCause = true;
-  EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::Audiobook);
-}
-
-TEST(NowPlayingTest, AnAudiobookWithAPlaybackProblemKeepsItsCardToSayWhy) {
-  NowPlayingFacts facts = pausedAudiobookInBook();
-  facts.audiobookProblem = true;
-  EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::Audiobook);
-}
-
-TEST(NowPlayingTest, APausedAudiobookGivesWayToTheOpenBook) {
-  EXPECT_EQ(nowPlayingCard(pausedAudiobookInBook()), NowPlayingCard::ReadAloud);
-}
-
-TEST(NowPlayingTest, BusyFactsWithoutAnOpenAudiobookDoNotHideTheOpenBook) {
+TEST(NowPlayingTest, AnOpenSessionComesBeforeAnOpenAudiobook) {
   NowPlayingFacts facts = inBook();
-  facts.audiobookPlaying = true;
-  facts.audiobookOutputCause = true;
+  facts.readAloudSession = true;
+  facts.audiobookOpen = true;
   EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::ReadAloud);
 }
 
-TEST(NowPlayingTest, AnOpenBookWithNothingPlayingShowsItsStart) {
+TEST(NowPlayingTest, AnOpenAudiobookKeepsItsCardInAnOpenBook) {
+  NowPlayingFacts facts = inBook();
+  facts.audiobookOpen = true;
+  EXPECT_EQ(nowPlayingCard(facts), NowPlayingCard::Audiobook);
+}
+
+TEST(NowPlayingTest, AnOpenBookWithNoAudiobookShowsTheReadAloudCard) {
   EXPECT_EQ(nowPlayingCard(inBook()), NowPlayingCard::ReadAloud);
 }
 
 TEST(NowPlayingTest, NoBookOpenShowsTheAudiobookCard) {
   EXPECT_EQ(nowPlayingCard(NowPlayingFacts{}), NowPlayingCard::Audiobook);
-  NowPlayingFacts paused;
-  paused.audiobookOpen = true;
-  EXPECT_EQ(nowPlayingCard(paused), NowPlayingCard::Audiobook);
+  NowPlayingFacts open;
+  open.audiobookOpen = true;
+  EXPECT_EQ(nowPlayingCard(open), NowPlayingCard::Audiobook);
 }

@@ -3,7 +3,7 @@ question asked on the page. Each check fails when its call disappears from its f
 
 (1) FrontlightPanelActivity::onEnter() takes the card from nowPlayingCard(nowPlayingFacts()).
 (2) nowPlayingFacts() fills each fact from its source: a fact left out would pass the model's tests while the
-    panel shows the wrong card.
+    panel shows the wrong card, and the read-aloud card's Play could then stop an open audiobook.
 (3) FrontlightPanelActivity::loop() sends the Confirm key to the card shown, through shownPlayControl(), and
     names no play control itself: the key used to resume an open audiobook under the read-aloud card.
 (4) shownPlayControl() gives the read-aloud play control when that card is shown.
@@ -37,12 +37,8 @@ CHECKS = (
      (), "does not take the card from nowPlayingCard(nowPlayingFacts())"),
     (2, CENTER, "nowPlayingFacts",
      (r"\.readAloudSession\s*=\s*READ_ALOUD\.isActive\(\)\s*;",
-      r"\.readerOpen\s*=\s*READ_ALOUD\.readerOpen\(\)\s*;",
-      r"\.audiobookOpen\s*=\s*AUDIOBOOK\.isOpen\(\)\s*&&\s*book\.open\s*;",
-      r"\.audiobookPlaying\s*=\s*book\.playing\s*;",
-      r"\.audiobookWaiting\s*=\s*book\.waitingForOutput\s*;",
-      r"\.audiobookOutputCause\s*=\s*book\.outputCause\s*!=\s*audiocore::OutputCause::None\s*;",
-      r"\.audiobookProblem\s*=\s*book\.problem\s*!=\s*audiobook::PlaybackProblem::None\s*;"),
+      r"\.audiobookOpen\s*=\s*AUDIOBOOK\.isOpen\(\)\s*;",
+      r"\.readerOpen\s*=\s*READ_ALOUD\.readerOpen\(\)\s*;"),
      (), "does not fill every fact from its source"),
     (3, CENTER, "FrontlightPanelActivity::loop",
      (r"\bconst\s+int\s+control\s*=\s*shownPlayControl\s*\(\s*\)\s*;", r"\brunAudioControl\s*\(\s*control\s*,"),
@@ -126,8 +122,7 @@ class RevertTest(unittest.TestCase):
                         "READ_ALOUD.readerOpen()")
 
     def test_2_a_fact_left_out(self):
-        self.assertOnly(2, r"facts\.audiobookProblem = book\.problem != audiobook::PlaybackProblem::None;",
-                        "facts.audiobookProblem = false;")
+        self.assertOnly(2, r"facts\.audiobookOpen = AUDIOBOOK\.isOpen\(\);", "facts.audiobookOpen = false;")
 
     def test_3_confirm_resumes_the_audiobook_first(self):
         self.assertOnly(3, r"const int control = shownPlayControl\(\);",

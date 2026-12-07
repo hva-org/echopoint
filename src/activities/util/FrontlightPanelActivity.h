@@ -19,10 +19,10 @@
 // above the icons, one audio card and the volume and audio output row. The
 // audiobook card opens the player and has the chapter slider and transport
 // while a book is open. With read aloud, the card is chosen when the panel
-// opens (lib/AudioCore/NowPlaying.h): an open read-aloud session, else a
-// playing audiobook, else the open EPUB book's start, else the audiobook.
-// The read-aloud card has its state, a close button and the paragraph
-// transport. In landscape on a board with a light (the 4 Plus), the light
+// opens (lib/AudioCore/NowPlaying.h): an open read-aloud session, else an
+// open audiobook (also paused), else the read-aloud card of an open EPUB
+// book, else the audiobook. The read-aloud card has its state, a close
+// button and the paragraph transport. In landscape on a board with a light (the 4 Plus), the light
 // rows and icons form a left column and the audio section a right one.
 // Enabled toggles have filled
 // rounded squares; all other controls are outlined. The grabber sits

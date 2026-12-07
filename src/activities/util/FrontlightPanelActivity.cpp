@@ -72,7 +72,8 @@ enum class AudioControl : int16_t {
 #endif
 };
 // Most touch targets each panel section can add, one per button or slider. render() checks that their sum fits
-// UiAppHost::MAX_INTERACTIONS (an upper bound: one audio card shows); targets past it get no touch input.
+// UiAppHost::MAX_INTERACTIONS; targets past it get no touch input. The sum counts both audio cards, though one
+// shows, so it is an upper bound.
 constexpr int LIGHT_ROW_HITS = 4 + 3;      // brightness: lamp, -, slider, +; warmth: -, slider, +
 constexpr int READ_ALOUD_HITS = 1 + 3;     // X; previous paragraph, play, next paragraph
 constexpr int AUDIOBOOK_HITS = 1 + 6 + 4;  // card; chapter slider and 5 transport buttons; volume -, slider, +, output
@@ -96,15 +97,10 @@ constexpr int16_t kCloseTouchSize = 48;
 
 // What the card choice reads (lib/AudioCore/NowPlaying.h), field for field.
 audiocore::NowPlayingFacts nowPlayingFacts() {
-  const audiobook::PlayerSnapshot book = AUDIOBOOK.snapshot();
   audiocore::NowPlayingFacts facts;
   facts.readAloudSession = READ_ALOUD.isActive();
+  facts.audiobookOpen = AUDIOBOOK.isOpen();
   facts.readerOpen = READ_ALOUD.readerOpen();
-  facts.audiobookOpen = AUDIOBOOK.isOpen() && book.open;
-  facts.audiobookPlaying = book.playing;
-  facts.audiobookWaiting = book.waitingForOutput;
-  facts.audiobookOutputCause = book.outputCause != audiocore::OutputCause::None;
-  facts.audiobookProblem = book.problem != audiobook::PlaybackProblem::None;
   return facts;
 }
 #endif
@@ -482,10 +478,10 @@ bool FrontlightPanelActivity::refreshReadAloud() {
     play = paused ? AudioControls::PlayState::Paused : AudioControls::PlayState::Playing;
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
   }
-  // A session names its feature. The idle card names none: its Play starts the one the reader picks.
-  const audiocore::AudioUser user =
-      READ_ALOUD.narrating() ? audiocore::AudioUser::ReadAlong : audiocore::AudioUser::ReadAloud;
-  const char* title = active ? audiobook::userName(user) : tr(STR_TTS_LISTEN_BOOK);
+  // A session names its feature. The idle card names none: its Play starts the feature
+  // EpubReaderActivity chooses (ReadAloudReader::chooseFeature).
+  const readaloud::Feature feature = READ_ALOUD.feature();
+  const char* title = active ? audiobook::userName(readaloud::userOf(feature)) : tr(STR_TTS_LISTEN_BOOK);
   char line[sizeof(readAloudLine)];
   line[0] = '\0';
   // A step, or the reason a session paused or a start was refused, fills the line without the speed.
@@ -504,10 +500,8 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   }
   if (line[0] == '\0' && active) {
     // As the audiobook card: "Playing - 1.25x", at the session's own speed.
-    snprintf(
-        line, sizeof(line), "%s - %gx", stateText,
-        static_cast<double>(audiobook::playbackSpeed(readaloud::speedFor(
-            SETTINGS.readAloud, READ_ALOUD.narrating() ? readaloud::Feature::Narration : readaloud::Feature::Voice))));
+    snprintf(line, sizeof(line), "%s - %gx", stateText,
+             static_cast<double>(audiobook::playbackSpeed(readaloud::speedFor(SETTINGS.readAloud, feature))));
   } else if (line[0] == '\0') {
     snprintf(line, sizeof(line), "%s", stateText);
   }
@@ -1087,8 +1081,8 @@ void FrontlightPanelActivity::buildVolumeRow(UiScreen& screen) {
 
 void FrontlightPanelActivity::render(RenderLock&&) {
 #if CROSSPOINT_TTS
-  // A safety net: if the audiobook card does not fit a short screen (the E-Ink 4 in landscape is
-  // unmeasured), keep the card and the volume row and drop the chapter and transport rows.
+  // A safety net for a screen too short for the audiobook card: keep the card and the volume row, and
+  // drop the chapter and transport rows. The "Card:" log line shows when it acts.
   compactAudio = false;
   if (audiobookCardShown() && audioBookOpen && computePanelBottom() > renderer.getScreenHeight()) compactAudio = true;
 #endif
