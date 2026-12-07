@@ -18,14 +18,11 @@
 #include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
 #include "components/UITheme.h"
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
-#include "UsbDacTestActivity.h"
-#endif
 
 namespace fui = freeink::ui;
 
 namespace {
-enum class MenuRow : int16_t { Output, Headphones, Headset, Pair, TestSound, ModuleLog, UsbDacTest };
+enum class MenuRow : int16_t { Output, Headphones, Headset, Pair, TestSound, ModuleLog };
 enum class HeadsetRow : int16_t { ConnectNow, Forget };
 constexpr int16_t SCAN_AGAIN = -1;
 constexpr int16_t INFO_ROW = -2;
@@ -281,9 +278,6 @@ bool BtHeadphonesActivity::refresh() {
           addRuled(tr(STR_AUDIOBOOK_TEST_SOUND), static_cast<int16_t>(MenuRow::TestSound), ScreenRow::TestSound);
       test.value = outputValue.c_str();
       add(tr(STR_AUDIOBOOK_MODULE_LOG), static_cast<int16_t>(MenuRow::ModuleLog), audioOpen);
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
-      add("USB-C DAC test", static_cast<int16_t>(MenuRow::UsbDacTest));  // test build only
-#endif
       if (!pageTurnerNote.empty()) {
         auto& turner = add(tr(STR_BT_PAGE_TURNER), INFO_ROW, false);
         turner.subtitle = pageTurnerNote.c_str();
@@ -349,17 +343,6 @@ void BtHeadphonesActivity::activateMenu(const int code) {
     case MenuRow::ModuleLog:
       showView(View::Log);
       return;
-    case MenuRow::UsbDacTest: {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
-      auto activity = makeUniqueNoThrow<UsbDacTestActivity>(renderer, mappedInput);
-      if (!activity) {
-        LOG_ERR("BTH", "OOM: UsbDacTestActivity");
-        return;
-      }
-      startActivityForResult(std::move(activity), [](const ActivityResult&) {});
-#endif
-      return;
-    }
   }
   refresh();
   requestUpdate();
