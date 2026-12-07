@@ -74,7 +74,7 @@ enum class Error : uint8_t {
   NarrationAudioUnsupported,  // a codec the player has no decoder for
   NarrationEnded,             // no narration from the reading position on
   LowMemory,                  // paused: the reader could not follow the speech for lack of memory
-  ShadingStalled,             // paused: the highlight stopped following the speech
+  ShadingStalled,             // paused: the page did not show the highlight of the unit read, or of a start's first
 };
 
 // The reason a session paused, not why it failed: it keeps the session, and resume() or stop() clears it.
@@ -185,8 +185,8 @@ class ReadAloudService {
   // The reader could not follow the speech for lack of memory: pauses with LowMemory and the figures for its
   // message. A session that is idle or already paused is left alone. Main loop; may wait for the stream to stop.
   void pauseForMemory(size_t internalFree, size_t internalLargest);
-  // The reader's highlight stopped following the speech: pauses with ShadingStalled. Same rules as
-  // pauseForMemory().
+  // The page did not show the highlight of the unit read, or of a held start's first unit: pauses with
+  // ShadingStalled. Same rules as pauseForMemory().
   void pauseForShading();
   // A start keeps its sound, once ready, until the reader lets it go: the page has shown the first unit's
   // highlight, or owes none. A resume clears the hold; the session's own stream restarts never wait. Main loop.

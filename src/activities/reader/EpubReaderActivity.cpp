@@ -3199,7 +3199,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     return;
   }
   // A start's sound, ready and held, goes once the page has shown its first highlight or owes none. This only
-  // reads state, so it runs before the memory gate.
+  // reads state, so it runs before the memory gate. Under the render lock, a unit noted as shown is on the panel:
+  // the render task holds that lock through the refresh.
   if (READ_ALOUD.waitsForShade() && readAloud.active() &&
       audiocore::firstSoundFree(readAloudShadeView(covered), readAloud.shadeTarget(), readAloud.shadeOwed())) {
     READ_ALOUD.releaseFirstSound();

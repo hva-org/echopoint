@@ -753,6 +753,8 @@ void ReadAloudService::stop() {
   const bool wasActive = state_.load() == State::Active;
   quit_ = true;
   userPaused_ = true;  // nothing else starts while stopping
+  holdForShade_ = false;
+  heldForShade_ = false;
   OUTPUT_LINK.cancel(user());
   waiting_ = false;
   stopStream();
