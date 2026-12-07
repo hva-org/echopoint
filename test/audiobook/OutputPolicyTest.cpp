@@ -2535,6 +2535,36 @@ TEST(OutputPolicyTest, UsbWorkingEndsOnTheTickNotFoundIsLatched) {
   }
 }
 
+// facts() reads usbDetaches before usbStage, so an unplug between the two reads shows the teardown stage one
+// tick before the detach count moves.
+TEST(OutputPolicyTest, UsbUnplugSeenOneTickLateStillEndsLost) {
+  Rig r;
+  r.usbSettled();
+  ASSERT_TRUE(r.lease(AudioUser::Audiobook));
+  r.toggleStream();
+  ASSERT_TRUE(r.facts.streaming);
+  ASSERT_EQ(r.facts.usbStage, UsbStage::Streaming);
+  const size_t from = r.mark();
+  const uint32_t detaches = r.facts.usbDetaches;
+
+  r.facts.usbStage = UsbStage::Starting;  // tick 1: the stage moved, the count did not
+  r.tick(20);
+  EXPECT_TRUE(r.policy.leaseHeld());
+  EXPECT_TRUE(hasVerdict(r.poll(AudioUser::Audiobook), Verdict::Ready));
+
+  r.facts.usbDetaches = detaches + 1;  // tick 2: the count caught up
+  r.tick(20);
+  EXPECT_TRUE(isRefused(r.poll(AudioUser::Audiobook), OutputCause::UsbDacLost));
+  EXPECT_EQ(r.policy.state(), LinkState::Lost);
+
+  r.facts.usbStage = UsbStage::Off;  // tick 3: teardown done
+  r.tick(20);
+  r.run(200);
+  EXPECT_TRUE(isRefused(r.poll(AudioUser::Audiobook), OutputCause::UsbDacLost));
+  EXPECT_EQ(r.policy.state(), LinkState::Lost);
+  EXPECT_TRUE(r.actions(from).empty());
+}
+
 #endif  // ECHOPOINT_USB_DAC
 
 }  // namespace
