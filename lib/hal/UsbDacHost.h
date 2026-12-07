@@ -36,19 +36,27 @@ class UsbDacHost {
 
   // Main loop. From Off or Failed only, else a no-op. The stage is Starting
   // when it returns; the checks, the boost and the host start run on the
-  // session task. Waiting for a device has no time limit here.
+  // session task. Waiting for a device has no time limit here; OutputLink stops a
+  // session that no request is waiting for.
   void startAsync();
   // Main loop. The session ends on its own task; the stage becomes Off.
   void stopAsync();
   // Main loop; blocks at most about `budgetMs`. True when the session is fully
   // off. On a timeout the port is still routed back and the boost ended, a
   // later startAsync() fails with RestartNeeded, and it returns false.
-  bool stopNow(uint32_t budgetMs = 2000);
+  bool stopNow(uint32_t budgetMs = 3000);
 
-  // Off or Failed is published last, after the host, the boost and the port
-  // are released. The stage stays Streaming through the ~0.3 s teardown, and
-  // write() takes nothing meanwhile.
-  Stage stage() const { return stage_.load(); }
+  // The view the main loop sees. Off or Failed is published last, after the
+  // host, the boost and the port are released. Until then a session that is
+  // being stopped or torn down reads Starting ("not usable"), and a power-watch
+  // trip reads Failed at once, with cause() already PortPowered.
+  Stage stage() const;
+  // True once both tasks are gone and the host is uninstalled: nothing of
+  // esp-usb owns the controller. False while any of that is up, also after a
+  // teardown that could not finish.
+  bool released() const;
+  // True while this driver has the charger's OTG boost on.
+  bool boostOurs() const { return boosted_.load(); }
   Fail cause() const { return cause_.load(); }  // valid while stage() is Failed
   // Counts a device detach during a session and a power-watch stop; it moves
   // as soon as the break is seen, before the teardown ends.
@@ -60,9 +68,6 @@ class UsbDacHost {
   // Waits at most 100 ms for ring space; returns the samples taken, fewer on
   // a timeout or when no stream is running.
   size_t write(const int16_t* mono16k, size_t count);
-  // Audio waiting in the ring, in ms; the transfers in flight (up to ~32 ms)
-  // come on top.
-  uint32_t bufferedMs() const;
   // True once the ring is empty, false after `timeoutMs`.
   bool drain(uint32_t timeoutMs);
 
@@ -71,16 +76,15 @@ class UsbDacHost {
   // 3.7 KB of headers and packet descriptors; 2 feedback transfers add little. The DMA figure also counts
   // an allowance for the host's descriptor lists. Each session logs its measured "session cost" to tune these.
   static constexpr uint32_t HOST_INTERNAL_BYTES = 14 * 1024;
-  static constexpr uint32_t HOST_DMA_BYTES = 1024;
+  // Internal DMA RAM besides the transfer buffers: the isochronous pipes' descriptor lists (2 x 2 x 64 x 8 =
+  // 2048 B), the control transfer (~520 B) and the enumeration transfer (~1032 B).
+  static constexpr uint32_t HOST_DMA_BYTES = 3600;
   static constexpr uint32_t TRANSFER_DATA_BYTES = 8 * 1024;
   static constexpr uint32_t TRANSFER_HEADER_BYTES = 3800;
   static constexpr uint32_t FEEDBACK_BYTES = 512;
   static constexpr uint32_t SESSION_INTERNAL_BYTES =
       HOST_INTERNAL_BYTES + TRANSFER_DATA_BYTES + TRANSFER_HEADER_BYTES + FEEDBACK_BYTES;
   static constexpr uint32_t SESSION_DMA_BYTES = HOST_DMA_BYTES + TRANSFER_DATA_BYTES;
-
-  // Boot: a boost left on by a reset or crash goes off.
-  static void recoverAfterReset();
 
  private:
   enum class End : uint8_t { Stopped, Detached, Failed };
@@ -113,6 +117,7 @@ class UsbDacHost {
   End runSession(Fail& cause);
   void endSession();
   void releasePower();
+  void releaseBoost();
   void openDevice(uint8_t address, Fail& cause);
   bool parseUac2(const uint8_t* config, size_t length);
   bool configureStream();
@@ -136,12 +141,14 @@ class UsbDacHost {
   std::atomic<Fail> cause_{Fail::None};
   std::atomic<uint32_t> detaches_{0};
   std::atomic<bool> stopRequested_{false};
+  std::atomic<bool> tearingDown_{false};
+  std::atomic<bool> tripped_{false};  // the power watch ended the session
   std::atomic<bool> restartNeeded_{false};
   // The charger and the port switch; released once, by whichever side comes first.
   std::atomic<bool> boosted_{false};
   std::atomic<bool> routed_{false};
   echopoint::metalio_plus_usb::ChargerState charger_;
-  bool hostInstalled_ = false;
+  std::atomic<bool> hostInstalled_{false};
 
   // Host task and its power watch.
   std::atomic<bool> libRunning_{false};
@@ -149,6 +156,7 @@ class UsbDacHost {
   std::atomic<bool> watching_{false};
   std::atomic<bool> watchTrip_{false};
   std::atomic<int16_t> batteryMa_{0};
+  std::atomic<uint8_t> faultReg_{0};  // charger 0x1F, for the stats line
   uint32_t lastWatchMs_ = 0;
   uint8_t watchBad_ = 0;
 
@@ -159,6 +167,7 @@ class UsbDacHost {
   std::atomic<bool> deviceGone_{false};
   usb_transfer_s* ctrl_ = nullptr;
   volatile bool ctrlDone_ = false;
+  bool ctrlAbandoned_ = false;  // timed out; the stack still owns ctrl_
   uint8_t ep0Mps_ = 64;
   bool highSpeed_ = false;
   bool claimed_ = false;

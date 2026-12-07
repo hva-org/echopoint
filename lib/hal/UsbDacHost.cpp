@@ -135,22 +135,28 @@ HeapFigures heapFigures() {
   return "?";
 }
 
+// A host or client error is not the dongle's fault: only a restart clears it.
 UsbDacHost::Fail failFor(const esp_err_t err) {
-  if (err == ESP_ERR_NO_MEM) return UsbDacHost::Fail::NoMemory;
-  if (err == ESP_ERR_INVALID_STATE) return UsbDacHost::Fail::RestartNeeded;
-  return UsbDacHost::Fail::Unsupported;
+  return err == ESP_ERR_NO_MEM ? UsbDacHost::Fail::NoMemory : UsbDacHost::Fail::RestartNeeded;
 }
+
+// The tasks whose stacks may run the log hook; set by each task for its lifetime.
+std::atomic<TaskHandle_t> g_sessionTask{nullptr};
+std::atomic<TaskHandle_t> g_libTask{nullptr};
 
 // While a session runs, ESP-IDF's log lines (errors only in this build) also
 // go to the log: the host stack reports reset and enumeration failures there
-// and nowhere else. The hook runs on whichever task logs, so it keeps a small
-// stack footprint, skips interrupt context and does not re-enter itself.
+// and nowhere else. The hook is global but only the session and host tasks (big
+// stacks) format the line; any other task, such as the 2 KB ipc tasks, passes the
+// message straight on. It also skips interrupt context and does not re-enter itself.
 vprintf_like_t g_previousVprintf = nullptr;
 bool g_hooked = false;
 std::atomic<bool> g_inHook{false};
 
 int captureIdfLog(const char* format, va_list args) {
-  if (!xPortInIsrContext() && !g_inHook.exchange(true)) {
+  const TaskHandle_t self = xPortInIsrContext() ? nullptr : xTaskGetCurrentTaskHandle();
+  const bool ours = self != nullptr && (self == g_sessionTask.load() || self == g_libTask.load());
+  if (ours && !g_inHook.exchange(true)) {
     char text[112];
     va_list copy;
     va_copy(copy, args);
@@ -180,13 +186,28 @@ bool onEnumerate(const usb_device_desc_t*, uint8_t*) { return true; }
 
 // ---------------------------------------------------------------- main loop API
 
-void UsbDacHost::recoverAfterReset() { power::recoverAfterReset(); }
+UsbDacHost::Stage UsbDacHost::stage() const {
+  const Stage now = stage_.load();
+  if (now == Stage::Off || now == Stage::Failed) return now;
+  // A power-watch trip reads Failed at once; its cause is already published.
+  if (tripped_.load()) return Stage::Failed;
+  // Stopping or tearing down: not usable until the teardown has finished.
+  if (stopRequested_.load() || tearingDown_.load()) return Stage::Starting;
+  return now;
+}
+
+bool UsbDacHost::released() const {
+  const Stage now = stage_.load();
+  return (now == Stage::Off || now == Stage::Failed) && !hostInstalled_.load() && !libRunning_.load();
+}
 
 void UsbDacHost::startAsync() {
   const Stage now = stage_.load();
   if (now != Stage::Off && now != Stage::Failed) return;
   cause_ = Fail::None;
   stopRequested_ = false;
+  tearingDown_ = false;
+  tripped_ = false;
   stage_ = Stage::Starting;
   if (xTaskCreatePinnedToCoreWithCaps(sessionEntry, "dac_cls", SESSION_STACK, this, USB_PRIORITY, nullptr, USB_CORE,
                                       MALLOC_CAP_SPIRAM) != pdPASS) {
@@ -240,6 +261,7 @@ void UsbDacHost::sessionEntry(void* arg) {
 }
 
 void UsbDacHost::session() {
+  g_sessionTask = xTaskGetCurrentTaskHandle();
   LOG_INF(TAG, "start");
   Fail cause = beginSession();
   End end = End::Failed;
@@ -276,11 +298,11 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
   uint8_t ctrl1 = 0, ctrl3 = 0, status1 = 0, fault = 0, part = 0;
   if (!power::readStatus(ctrl1, ctrl3, status1, fault) || !power::readReg(power::REG_PART, part)) {
     LOG_ERR(TAG, "refused: charger 0x6B did not answer");
-    return Fail::Unsupported;
+    return Fail::RestartNeeded;
   }
   if (part != power::PART_CODE) {
     LOG_ERR(TAG, "refused: charger part 0x%02x not 0x%02x", part, power::PART_CODE);
-    return Fail::Unsupported;
+    return Fail::RestartNeeded;
   }
   // Before the VBUS check: with the boost on, 0x1F reads "absent" by itself.
   if (ctrl3 & power::EN_OTG) {
@@ -312,14 +334,14 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
   if (!power::boostOn(charger_)) {
     LOG_ERR(TAG, "boost on failed");
     if (!charger_.saved) boosted_ = false;  // no register was written
-    return Fail::Unsupported;
+    return Fail::RestartNeeded;
   }
   // The vendor reads VBUS_STAT 7 while the boost runs.
   if (!power::waitOtg(power::OTG_CONFIRM_MS)) {
     uint8_t status = 0;
     power::readReg(power::REG_STATUS1, status);
     LOG_ERR(TAG, "boost did not reach OTG, VBUS_STAT %u", status & 0x07);
-    return Fail::PortPowered;
+    return Fail::RestartNeeded;
   }
   power::routeToOtg(true);
   routed_ = true;
@@ -334,6 +356,7 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
   usb_host_config_t config = {};
   // Levels 1-3: the vendor firmware found no free level-1 slot on its busy core.
   config.intr_flags = ESP_INTR_FLAG_LOWMED;
+  config.fsls_only = false;
   config.enum_filter_cb = onEnumerate;
   esp_err_t err = usb_host_install(&config);
   if (err != ESP_OK) {
@@ -385,6 +408,7 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
     return Fail::NoMemory;
   }
   ctrl_ = ctrl;
+  ctrlAbandoned_ = false;
 
   watchTrip_ = false;
   watchBad_ = 0;
@@ -400,7 +424,10 @@ UsbDacHost::End UsbDacHost::runSession(Fail& cause) {
     if (stopRequested_) return End::Stopped;
     usb_host_client_handle_events(client_, pdMS_TO_TICKS(50));
     if (watchTrip_) {
+      // The cause goes out before the detach counter moves.
       cause = Fail::PortPowered;
+      cause_ = cause;
+      tripped_ = true;
       detaches_++;
       return End::Failed;
     }
@@ -419,7 +446,7 @@ UsbDacHost::End UsbDacHost::runSession(Fail& cause) {
     }
     if (streaming_ && outInFlight_ <= 0) {
       LOG_ERR(TAG, "the stream stopped");
-      cause = Fail::Unsupported;
+      cause = Fail::RestartNeeded;
       return End::Failed;
     }
     if (streaming_ && millis() - lastStats >= STATS_MS) {
@@ -432,7 +459,10 @@ UsbDacHost::End UsbDacHost::runSession(Fail& cause) {
 // Teardown order matters: the reference firmware crashed in proc_req_callback
 // when the host was uninstalled with the root port still powered.
 void UsbDacHost::endSession() {
+  tearingDown_ = true;
   watching_ = false;
+  // A charger or PC fights the boost for VBUS: end the boost before anything else.
+  if (watchTrip_.load()) releaseBoost();
   streamOpen_ = false;
   for (uint32_t waited = 0; writers_.load() > 0 && waited < WRITER_EXIT_MS; waited += 2) delay(2);
   streaming_ = false;
@@ -452,10 +482,20 @@ void UsbDacHost::endSession() {
   }
   deviceGone_ = false;
   newDevice_ = 0;
+  // A control transfer that timed out comes back now that the device is gone.
+  for (const uint32_t start = millis();
+       ctrl_ && ctrlAbandoned_ && !ctrlDone_ && client_ && millis() - start < TRANSFERS_MS;) {
+    usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
+  }
   if (device_) closeDevice();
   if (ctrl_) {
-    usb_host_transfer_free(ctrl_);
-    ctrl_ = nullptr;
+    if (!ctrlAbandoned_ || ctrlDone_) {
+      usb_host_transfer_free(ctrl_);
+      ctrl_ = nullptr;
+    } else {
+      LOG_ERR(TAG, "a control transfer did not return");
+      restartNeeded_ = true;
+    }
   }
   if (client_) {
     const esp_err_t err = usb_host_client_deregister(client_);
@@ -494,6 +534,7 @@ void UsbDacHost::endSession() {
     g_previousVprintf = nullptr;
     g_hooked = false;
   }
+  g_sessionTask = nullptr;
   publishName(nullptr);
   // A producer still inside write() keeps the ring for the next session.
   if (ring_ && writers_.load() == 0) {
@@ -506,18 +547,24 @@ void UsbDacHost::endSession() {
 // Boost off first, then the port back to USB Serial/JTAG. Safe from either
 // side: each part runs once.
 void UsbDacHost::releasePower() {
+  releaseBoost();
+  if (routed_.exchange(false)) power::routeToOtg(false);
+}
+
+void UsbDacHost::releaseBoost() {
   if (boosted_.exchange(false)) {
     if (!power::boostOff(charger_)) LOG_ERR(TAG, "a charger write failed ending the boost");
     charger_ = {};
   }
-  if (routed_.exchange(false)) power::routeToOtg(false);
 }
 
 // ---------------------------------------------------------------- host task
 
 void UsbDacHost::libEntry(void* arg) {
   auto* self = static_cast<UsbDacHost*>(arg);
+  g_libTask = xTaskGetCurrentTaskHandle();
   self->libLoop();
+  g_libTask = nullptr;
   self->libRunning_ = false;
   vTaskDeleteWithCaps(nullptr);
 }
@@ -551,6 +598,8 @@ void UsbDacHost::watchPower() {
     LOG_ERR(TAG, "power watch: VBUS_STAT %u left OTG", status & 0x07);
     bad = true;
   }
+  uint8_t fault = 0;
+  if (power::readReg(power::REG_FAULT, fault)) faultReg_ = fault;
   if (power::readGauge(power::GAUGE_CURRENT, ma)) {
     batteryMa_ = ma;
     if (ma > power::CHARGING_MA) {
@@ -575,7 +624,7 @@ void UsbDacHost::controlDone(usb_transfer_t* transfer) {
 // callback can run.
 bool UsbDacHost::control(const uint8_t requestType, const uint8_t request, const uint16_t value, const uint16_t index,
                          uint8_t* data, const uint16_t length, uint16_t* received) {
-  if (!ctrl_ || !device_ || length > CTRL_DATA_BYTES) return false;
+  if (!ctrl_ || ctrlAbandoned_ || !device_ || length > CTRL_DATA_BYTES) return false;
   auto* setup = reinterpret_cast<usb_setup_packet_t*>(ctrl_->data_buffer);
   setup->bmRequestType = requestType;
   setup->bRequest = request;
@@ -601,9 +650,10 @@ bool UsbDacHost::control(const uint8_t requestType, const uint8_t request, const
     usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
   }
   if (!ctrlDone_) {
-    // The transfer stays owned by the stack; no more control requests.
+    // The stack still owns the transfer: no more control requests, and
+    // endSession() frees it once the stack has handed it back.
     LOG_ERR(TAG, "control %02x/%02x timed out", requestType, request);
-    ctrl_ = nullptr;
+    ctrlAbandoned_ = true;
     return false;
   }
   if (ctrl_->status != USB_TRANSFER_STATUS_COMPLETED) {
@@ -1067,15 +1117,19 @@ void UsbDacHost::applyFeedback(const uint32_t raw) {
 
 void UsbDacHost::logStats() {
   const HeapFigures heap = heapFigures();
+  // Least stack ever left, in bytes (ESP-IDF counts the mark in bytes), and the charger's 0x1F.
+  const TaskHandle_t lib = g_libTask.load();
+  const unsigned sessionStackFree = uxTaskGetStackHighWaterMark(nullptr);
+  const unsigned libStackFree = lib ? uxTaskGetStackHighWaterMark(lib) : 0;
   LOG_INF(TAG,
           "stream: under %lu frames, min fill %lu, skip %lu bad %lu, feedback %08lx-%08lx, internal %u/%u, dma %u/%u, "
-          "battery %d mA",
+          "battery %d mA, stack free dac_cls %u dac_lib %u, 1f=%02x",
           static_cast<unsigned long>(underrunFrames_), static_cast<unsigned long>(minFillFrames_),
           static_cast<unsigned long>(packetsSkipped_), static_cast<unsigned long>(packetsBad_),
           static_cast<unsigned long>(fbMax_ == 0 ? 0 : fbMin_), static_cast<unsigned long>(fbMax_),
           static_cast<unsigned>(heap.internalFree), static_cast<unsigned>(heap.internalLargest),
           static_cast<unsigned>(heap.dmaFree), static_cast<unsigned>(heap.dmaLargest),
-          static_cast<int>(batteryMa_.load()));
+          static_cast<int>(batteryMa_.load()), sessionStackFree, libStackFree, faultReg_.load());
   minFillFrames_ = RING_FRAMES;
   fbMin_ = UINT32_MAX;
   fbMax_ = 0;
@@ -1125,11 +1179,6 @@ size_t UsbDacHost::write(const int16_t* mono16k, const size_t count) {
   }
   writers_--;
   return taken;
-}
-
-uint32_t UsbDacHost::bufferedMs() const {
-  const uint32_t frames = ringHead_.load() - ringTail_.load();
-  return static_cast<uint32_t>(static_cast<uint64_t>(std::min(frames, RING_FRAMES)) * 1000 / STREAM_RATE);
 }
 
 bool UsbDacHost::drain(const uint32_t timeoutMs) {

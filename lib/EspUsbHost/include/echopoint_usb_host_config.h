@@ -17,15 +17,16 @@
 #define CONFIG_USB_HOST_HW_BUFFER_BIAS_PERIODIC_OUT 1
 
 // The interrupt handler must re-arm an isochronous channel within one
-// 125 us microframe; from flash it sometimes misses (esp-usb issue #654).
+// 125 us microframe; from flash it sometimes misses (esp-usb issue #654). Only
+// the handler is in IRAM: the prebuilt usb_dwc_hal_* functions it calls still
+// run from flash.
 #define CONFIG_USB_HOST_ISR_HANDLER_IN_IRAM 1
 
 // Kconfig defaults that esp-usb 1.5.0's sdkconfig does not have.
 #define CONFIG_USB_HOST_CLIENT_EVENT_HANDLING_PER_CLIENT 1
 
-// The S31 sdkconfig sets CONFIG_USB_HOST_ENABLE_ENUM_FILTER_CALLBACK, so
-// usb_host_install() needs an enum_filter_cb that accepts the device:
-// without one, enumeration cancels every device.
+// One reset attempt per external-hub port, the Kconfig default that esp-usb
+// 1.5.0's sdkconfig does not have.
 #ifndef CONFIG_USB_HOST_EXT_PORT_RESET_ATTEMPTS
 #define CONFIG_USB_HOST_EXT_PORT_RESET_ATTEMPTS 1
 #endif
