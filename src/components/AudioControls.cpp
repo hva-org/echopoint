@@ -36,6 +36,9 @@ const SizedIcon HEADPHONES[] = {{32, &icon_headphones_32}, {24, &icon_headphones
 const SizedIcon VOLUME_LOW[] = {{24, &icon_volume_low_24}};
 const SizedIcon VOLUME_HIGH[] = {{24, &icon_volume_high_24}};
 const SizedIcon BOOK[] = {{32, &icon_audiobook_32}};
+#if ECHOPOINT_USB_DAC
+const SizedIcon USB[] = {{32, &icon_usb_32}, {24, &icon_usb_24}};
+#endif
 
 template <size_t N>
 fui::BitmapRef pick(const SizedIcon (&sizes)[N], const int16_t size) {
@@ -85,6 +88,10 @@ fui::BitmapRef AudioControls::icon(const Icon icon, const int16_t size) {
       return pick(VOLUME_HIGH, size);
     case Icon::Audiobook:
       return pick(BOOK, size);
+#if ECHOPOINT_USB_DAC
+    case Icon::Usb:
+      return pick(USB, size);
+#endif
   }
   return {};
 }
@@ -121,11 +128,16 @@ void AudioControls::outputButton(Screen& screen, const fui::Rect rect, const aud
                                  const fui::ActionId action, const int16_t value) {
   using audiocore::OutputBadge;
   prepareButton(screen);
-  if (badge == OutputBadge::SpeakerWorking || badge == OutputBadge::HeadphonesWorking) {
-    button_.styles.normal.background = fui::Paint::dither(fui::Color::LightGray);
+  bool working = badge == OutputBadge::SpeakerWorking || badge == OutputBadge::HeadphonesWorking;
+  Icon which = badge == OutputBadge::Speaker || badge == OutputBadge::SpeakerWorking ? Icon::Speaker : Icon::Headphones;
+#if ECHOPOINT_USB_DAC
+  if (badge == OutputBadge::UsbDac || badge == OutputBadge::UsbDacWorking) {
+    which = Icon::Usb;
+    working = badge == OutputBadge::UsbDacWorking;
   }
-  const bool speaker = badge == OutputBadge::Speaker || badge == OutputBadge::SpeakerWorking;
-  button_.icon = icon(speaker ? Icon::Speaker : Icon::Headphones, iconSizeFor(std::min(rect.width, rect.height)));
+#endif
+  if (working) button_.styles.normal.background = fui::Paint::dither(fui::Color::LightGray);
+  button_.icon = icon(which, iconSizeFor(std::min(rect.width, rect.height)));
   button_.action = action;
   button_.value = value;
   button_.enabled = true;

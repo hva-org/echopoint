@@ -24,6 +24,9 @@ namespace fui = freeink::ui;
 namespace {
 enum class MenuRow : int16_t { Output, Headphones, Headset, Pair, TestSound, ModuleLog };
 enum class HeadsetRow : int16_t { ConnectNow, Forget };
+#if ECHOPOINT_USB_DAC
+enum class OutputRow : int16_t { Speaker, Headset, UsbDac };
+#endif
 constexpr int16_t SCAN_AGAIN = -1;
 constexpr int16_t INFO_ROW = -2;
 // The Module Log changes with every byte the module sends.
@@ -124,6 +127,10 @@ void BtHeadphonesActivity::loop() {
 
 const char* BtHeadphonesActivity::headerTitle() const {
   switch (view) {
+#if ECHOPOINT_USB_DAC
+    case View::Output:
+      return tr(STR_AUDIOBOOK_SOUND_ON);
+#endif
     case View::Headset:
       return headsetTitle.c_str();
     case View::Scan:
@@ -200,6 +207,13 @@ bool BtHeadphonesActivity::refresh() {
   } else {
     headsetTitle.clear();
   }
+#if ECHOPOINT_USB_DAC
+  {
+    char text[64];
+    link.usbRowText(text, sizeof(text));
+    usbText = text;
+  }
+#endif
   if (bleturner::status().compiledIn) {
     char note[96];
     snprintf(note, sizeof(note), tr(STR_AUDIOBOOK_PAGE_TURNER_NOTE), tr(STR_SETTINGS_NETWORK));
@@ -284,6 +298,22 @@ bool BtHeadphonesActivity::refresh() {
       }
       break;
     }
+#if ECHOPOINT_USB_DAC
+    case View::Output: {
+      const auto chosen = facts.chosen;
+      const auto mark = [chosen](fui::ListItem& row, const audiocore::OutputKind kind) {
+        if (chosen == kind) row.value = tr(STR_SELECTED);
+      };
+      mark(add(tr(STR_AUDIOBOOK_SPEAKER), static_cast<int16_t>(OutputRow::Speaker)), audiocore::OutputKind::Speaker);
+      if (haveSaved && facts.switchOn) {
+        mark(add(headsetTitle.c_str(), static_cast<int16_t>(OutputRow::Headset)), audiocore::OutputKind::Bluetooth);
+      }
+      auto& usb = add(tr(STR_USB_DAC_NAME), static_cast<int16_t>(OutputRow::UsbDac));
+      mark(usb, audiocore::OutputKind::UsbDac);
+      if (!usbText.empty()) usb.subtitle = usbText.c_str();
+      break;
+    }
+#endif
     case View::Headset: {
       auto& connect =
           addRuled(tr(STR_AUDIOBOOK_CONNECT_NOW), static_cast<int16_t>(HeadsetRow::ConnectNow), ScreenRow::ConnectNow);
@@ -324,9 +354,14 @@ void BtHeadphonesActivity::activateMenu(const int code) {
   auto& link = OUTPUT_LINK;
   switch (static_cast<MenuRow>(code)) {
     case MenuRow::Output:
+#if ECHOPOINT_USB_DAC
+      showView(View::Output);
+      return;
+#else
       startAct(link.chosen() == audiocore::OutputKind::Speaker ? ScreenAction::ChooseBluetooth
                                                                : ScreenAction::ChooseSpeaker);
       return;
+#endif
     case MenuRow::Headphones:
       startAct(link.headphonesOn() ? ScreenAction::HeadphonesOff : ScreenAction::HeadphonesOn);
       return;
@@ -347,6 +382,30 @@ void BtHeadphonesActivity::activateMenu(const int code) {
   refresh();
   requestUpdate();
 }
+
+#if ECHOPOINT_USB_DAC
+void BtHeadphonesActivity::activateOutput(const int code) {
+  using audiocore::OutputKind;
+  using audiocore::ScreenAction;
+  ScreenAction action = ScreenAction::ChooseSpeaker;
+  OutputKind kind = OutputKind::Speaker;
+  switch (static_cast<OutputRow>(code)) {
+    case OutputRow::Speaker:
+      break;
+    case OutputRow::Headset:
+      action = ScreenAction::ChooseBluetooth;
+      kind = OutputKind::Bluetooth;
+      break;
+    case OutputRow::UsbDac:
+      action = ScreenAction::ChooseUsbDac;
+      kind = OutputKind::UsbDac;
+      break;
+  }
+  const bool change = OUTPUT_LINK.chosen() != kind;
+  showView(View::Menu);
+  if (change) startAct(action);
+}
+#endif
 
 void BtHeadphonesActivity::activateHeadset(const int code) {
   switch (static_cast<HeadsetRow>(code)) {
@@ -370,6 +429,11 @@ void BtHeadphonesActivity::activateIndex(const int index) {
     case View::Menu:
       activateMenu(code);
       return;
+#if ECHOPOINT_USB_DAC
+    case View::Output:
+      activateOutput(code);
+      return;
+#endif
     case View::Headset:
       activateHeadset(code);
       return;
@@ -467,6 +531,14 @@ void BtHeadphonesActivity::finishAct(const audiocore::ScreenAction action, const
     case ScreenStep::ChooseBluetooth:
       link.chooseOutput(audiobook::UserChoice{}, audiocore::OutputKind::Bluetooth);
       break;
+#if ECHOPOINT_USB_DAC
+    case ScreenStep::ChooseUsbDac:
+      link.chooseOutput(audiobook::UserChoice{}, audiocore::OutputKind::UsbDac);
+      break;
+#else
+    case ScreenStep::ChooseUsbDac:  // no action issues it without USB-C
+      break;
+#endif
     case ScreenStep::HeadphonesOn:
       link.setHeadphonesOn(audiobook::UserChoice{}, true);
       break;

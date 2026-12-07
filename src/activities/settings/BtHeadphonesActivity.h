@@ -33,12 +33,23 @@ class BtHeadphonesActivity final : public UiListActivity {
   bool handleButtons() override;
   void onBackButton() override;
 
-  enum class View { Menu, Headset, Scan, Log };
+  enum class View {
+    Menu,
+#if ECHOPOINT_USB_DAC
+    Output,  // where the sound plays: speaker, the saved headphones or USB-C
+#endif
+    Headset,
+    Scan,
+    Log
+  };
   void showView(View target);
   // Rebuilds the rows; true when they differ from the ones last drawn.
   bool refresh();
   void activateMenu(int code);
   void activateHeadset(int code);
+#if ECHOPOINT_USB_DAC
+  void activateOutput(int code);
+#endif
   // Asks the action's question, if any, then acts on the answer in finishAct().
   void startAct(audiocore::ScreenAction action);
   void finishAct(audiocore::ScreenAction action, bool yes);
@@ -65,6 +76,9 @@ class BtHeadphonesActivity final : public UiListActivity {
   std::string outputValue;
   std::string headsetTitle;
   std::string pageTurnerNote;
+#if ECHOPOINT_USB_DAC
+  std::string usbText;  // the USB-C row's subtitle
+#endif
 };
 
 #endif
