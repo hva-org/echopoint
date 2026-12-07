@@ -1,0 +1,17 @@
+{
+  "name": "EspUsbHost",
+  "version": "1.6.1+6367427",
+  "description": "Espressif USB Host Library (esp-usb host/usb), built from source for the USB-C DAC on the Metalio E-Ink 4 Plus",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/espressif/esp-usb.git"
+  },
+  "frameworks": "arduino",
+  "platforms": "espressif32",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src",
+    "flags": ["-Iprivate_include", "-include echopoint_usb_host_config.h"]
+  }
+}

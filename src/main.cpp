@@ -16,6 +16,7 @@
 #include <HalTiltSensor.h>
 #include <I18n.h>
 #include <Logging.h>
+#include <MetalioPlusUsbPower.h>
 #include <SPI.h>
 #include <TrustedTime.h>
 #include <VectorFontSupport.h>
@@ -808,6 +809,12 @@ void setup() {
 
   gpio.begin();
   powerManager.begin();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC_PROBE
+  // A USB-C DAC test cut short by a reset leaves the charger's boost on.
+  if (BoardConfig::isMetalioEInk4Plus() && echopoint::metalio_plus_usb::recoverAfterReset()) {
+    LOG_INF("USBDAC", "Boost left on by the last session: turned off, charging on");
+  }
+#endif
 
   // Board TX-power ceiling. It can only be set once WiFi has started, so it is
   // applied on every STA/AP start rather than at each place that brings WiFi up.
