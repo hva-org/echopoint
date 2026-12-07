@@ -81,3 +81,8 @@ target_include_directories(MediaOverlayTest PRIVATE
 )
 target_link_libraries(MediaOverlayTest PRIVATE crosspoint_test_common GTest::gtest_main expat)
 gtest_discover_tests(MediaOverlayTest)
+
+# The calls that hold the read-aloud highlight watch together, outside its pure rules.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_test(NAME shade_watch_wiring
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shade_watch_wiring.py)

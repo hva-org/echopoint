@@ -21,6 +21,7 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 #if CROSSPOINT_TTS
+#include <ShadeOwed.h>
 #include <SyncWatch.h>
 
 #include "ReadAloudReader.h"
@@ -302,7 +303,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // When the low-memory return began holding the read-aloud tick (0: not held), and whether that was logged.
   uint32_t readAloudHeldSinceMs = 0;
   bool readAloudHeldLogged = false;
-  // Whether the highlight keeps up with the speech; a long hold for memory pauses the session.
+  // Whether the highlight keeps up with the speech; a long hold for memory, or a stall, pauses the session.
   audiocore::SyncWatch readAloudWatch;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
@@ -316,8 +317,13 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
-  // Feeds the highlight watch one pass; true when it asks for the memory pause.
-  bool watchReadAloud(audiocore::SyncHold hold, bool covered);
+  // Feeds the highlight watch one pass; its verdict asks for a pause.
+  audiocore::SyncVerdict watchReadAloud(audiocore::SyncHold hold, bool covered);
+  // What the page shows, for whether a highlight can be owed on it.
+  audiocore::ShadeView readAloudShadeView(bool covered) const;
+  // After the watch paused the session with the render lock let go: takes the lock again, owes the page its
+  // clean and says why.
+  void sayWatchPause(readaloud::Error error);
   // The watch's figures for the session that ended, once.
   void logReadAloudWatch();
   // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while

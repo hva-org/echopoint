@@ -1,10 +1,7 @@
 #include "OtaUpdateActivity.h"
 
 #if CROSSPOINT_AUDIOBOOK
-#include "audio/AudiobookService.h"
-#endif
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
+#include "audio/AudioOwner.h"
 #endif
 
 #include <GfxRenderer.h>
@@ -82,10 +79,7 @@ void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
 void OtaUpdateActivity::onEnter() {
   Activity::onEnter();
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.close();  // this screen takes the SD card or rewrites flash
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
+  audiobook::closeAll();  // this screen takes the SD card or rewrites flash
 #endif
 
   // Turn on WiFi immediately

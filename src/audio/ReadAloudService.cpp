@@ -120,6 +120,9 @@ constexpr uint32_t SYNTH_STACK = 20 * 1024;  // in PSRAM: it must not write flas
 constexpr uint8_t MAX_SILENT_FAILURES = 3;
 constexpr UBaseType_t SYNTH_PRIORITY = 5;
 constexpr uint32_t DRAIN_STOP_MS = 2000;
+// A start's sound waits for the page to show its first highlight; false starts it as soon as it is ready. The
+// reader's highlight watch ends a wait that lasts: it counts a held start as owed (EpubReaderActivity).
+constexpr bool SOUND_AFTER_FIRST_SHADE = true;
 constexpr uint32_t STOP_WAIT_MS = 3000;
 constexpr uint32_t PAUSE_WAIT_MS = 500;
 constexpr size_t LOAD_CHUNK_BYTES = 64 * 1024;
@@ -584,6 +587,8 @@ void ReadAloudService::resetSessionCounters() {
   waiting_ = false;
   outputUp_ = false;
   awaitingAudio_ = true;
+  holdForShade_ = SOUND_AFTER_FIRST_SHADE;
+  heldForShade_ = false;
   drainedSinceMs_ = 0;
   sessionStartedMs_ = millis();
 }
@@ -748,6 +753,8 @@ void ReadAloudService::stop() {
   const bool wasActive = state_.load() == State::Active;
   quit_ = true;
   userPaused_ = true;  // nothing else starts while stopping
+  holdForShade_ = false;
+  heldForShade_ = false;
   OUTPUT_LINK.cancel(user());
   waiting_ = false;
   stopStream();
@@ -812,6 +819,8 @@ void ReadAloudService::pause() {
 void ReadAloudService::resume() {
   if (state_.load() == State::Idle) return;
   userPaused_ = false;
+  holdForShade_ = false;  // only a start waits for the highlight
+  heldForShade_ = false;
   if (isPauseReason(lastError())) lastError_ = static_cast<uint8_t>(Error::None);
   outputCause_ = audiocore::OutputCause::None;
   // A press may connect and re-link; before the output first came up, the speaker is set up again.
@@ -846,6 +855,23 @@ void ReadAloudService::pauseForMemory(const size_t internalFree, const size_t in
   setError(Error::LowMemory);
 }
 
+void ReadAloudService::releaseFirstSound() {
+  if (!holdForShade_) return;
+  holdForShade_ = false;
+  if (heldForShade_) {
+    LOG_INF("TTS", "Sound released after %lu ms waiting for the first highlight",
+            static_cast<unsigned long>(millis() - shadeHeldSinceMs_));
+  }
+  heldForShade_ = false;
+}
+
+void ReadAloudService::pauseForShading() {
+  if (state_.load() == State::Idle || userPaused_.load()) return;
+  LOG_INF("TTS", "Paused: the highlight stopped following the speech");
+  pause();
+  setError(Error::ShadingStalled);
+}
+
 void ReadAloudService::noteRefusedStart(const audiocore::OutputCause cause) {
   if (state_.load() != State::Idle) return;
   outputCause_ = cause;
@@ -863,6 +889,9 @@ void ReadAloudService::toggle() {
 ReadAloudService::Step ReadAloudService::step() const {
   if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_) return Step::None;
   if (!outputUp_.load() || waiting_) return Step::Output;
+  // Held for the first highlight, the sound waits only for the page: the step popup goes, and the page paint that
+  // removes it draws the highlight. The reader's watch counts this wait because no step is shown.
+  if (heldForShade_) return Step::None;
   if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
   // The model loads once; later the voice waits only for its next sentence.
   return state_.load() == State::Loading ? Step::Voice : Step::None;
@@ -1125,6 +1154,16 @@ void ReadAloudService::tickOutput() {
   const bool prebuffered = bufferedSamples_.load() >= static_cast<int32_t>(PREBUFFER_SAMPLES) ||
                            sentEnds_.load() != endsAtStreamOff_ || !moreComing;
   if (!prebuffered || bufferedSamples_.load() <= 0) return;
+  if (holdForShade_) {
+    if (!heldForShade_) {
+      heldForShade_ = true;
+      shadeHeldSinceMs_ = now;
+      LOG_INF("TTS", "Sound ready after %lu ms: waits for the first highlight",
+              static_cast<unsigned long>(now - sessionStartedMs_));
+      revision_++;
+    }
+    return;
+  }
   const audiocore::OutputCause cause = OUTPUT_LINK.startStream(user());
   if (cause != audiocore::OutputCause::None) {
     pauseForOutput(cause);

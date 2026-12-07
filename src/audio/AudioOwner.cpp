@@ -54,6 +54,60 @@ bool featurePlays() {
   return false;
 }
 
+void closeAll() {
+  AUDIOBOOK.close();  // saves the position and stops playback
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
+#endif
+}
+
+void silenceForSleep() {
+  AUDIOBOOK.pause();
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
+#endif
+}
+
+void closeAffectedBy(const std::string& path) {
+  // Web and WebDAV renames, moves and overwrites, and OPDS and plugin downloads, come through here.
+  if (AUDIOBOOK.isAffectedBy(path)) AUDIOBOOK.close();
+#if CROSSPOINT_TTS
+  if (READ_ALOUD.isAffectedBy(path)) READ_ALOUD.stop();
+#endif
+}
+
+void tickFeatures() {
+  AUDIOBOOK.tick();
+#if CROSSPOINT_TTS
+  READ_ALOUD.tick();
+#endif
+}
+
+bool tickUnattended(const unsigned long msSinceInput) {
+  // Playback keeps the device awake, but not without end: after hours with no input (headphones gone quiet,
+  // listener asleep) pause and let it sleep.
+  constexpr unsigned long UNATTENDED_MS = 3UL * 60UL * 60UL * 1000UL;
+  if (AUDIOBOOK.isPlaying() && msSinceInput >= UNATTENDED_MS) AUDIOBOOK.pause();
+  bool busy = AUDIOBOOK.isPlaying();  // audiobooks play behind any screen
+#if CROSSPOINT_TTS
+  // A paused session is not work: it lets the CPU slow down and the device sleep.
+  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused() && msSinceInput >= UNATTENDED_MS) READ_ALOUD.pause();
+  busy = busy || READ_ALOUD.isSynthesizingOrPlaying();
+#endif
+  return busy;
+}
+
+void togglePlayback() {
+#if CROSSPOINT_TTS
+  // Read Aloud and an audiobook never run together; whichever is open takes the click.
+  if (READ_ALOUD.isActive()) {
+    READ_ALOUD.toggle();
+    return;
+  }
+#endif
+  if (AUDIOBOOK.isOpen()) AUDIOBOOK.toggle();
+}
+
 }  // namespace audiobook
 
 #endif

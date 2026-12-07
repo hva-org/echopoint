@@ -74,10 +74,13 @@ enum class Error : uint8_t {
   NarrationAudioUnsupported,  // a codec the player has no decoder for
   NarrationEnded,             // no narration from the reading position on
   LowMemory,                  // paused: the reader could not follow the speech for lack of memory
+  ShadingStalled,             // paused: the page did not show the highlight of the unit read, or of a start's first
 };
 
 // The reason a session paused, not why it failed: it keeps the session, and resume() or stop() clears it.
-inline bool isPauseReason(const Error error) { return error == Error::OutputFailed || error == Error::LowMemory; }
+inline bool isPauseReason(const Error error) {
+  return error == Error::OutputFailed || error == Error::LowMemory || error == Error::ShadingStalled;
+}
 
 // A chapter's narration clips, in SMIL order, in PSRAM. Shared by the reader and the narration
 // tasks, so a chapter stays loaded while either still uses it.
@@ -182,6 +185,13 @@ class ReadAloudService {
   // The reader could not follow the speech for lack of memory: pauses with LowMemory and the figures for its
   // message. A session that is idle or already paused is left alone. Main loop; may wait for the stream to stop.
   void pauseForMemory(size_t internalFree, size_t internalLargest);
+  // The page did not show the highlight of the unit read, or of a held start's first unit: pauses with
+  // ShadingStalled. Same rules as pauseForMemory().
+  void pauseForShading();
+  // A start keeps its sound, once ready, until the reader lets it go: the page has shown the first unit's
+  // highlight, or owes none. A resume clears the hold; the session's own stream restarts never wait. Main loop.
+  bool waitsForShade() const { return heldForShade_; }
+  void releaseFirstSound();
   // Idle only: keeps why a start was refused (OutputFailed with `cause`) for the control center.
   void noteRefusedStart(audiocore::OutputCause cause);
   // Gives the speaker back unless a session is open or a task that would not stop still holds its
@@ -346,7 +356,10 @@ class ReadAloudService {
   // The next output request: Start for a new session, Play after a resume, Continue for the
   // session's own stream restarts.
   audiocore::RequestKind nextKind_ = audiocore::RequestKind::Start;
+  bool holdForShade_ = false;  // a start's sound waits for its first highlight (releaseFirstSound())
+  bool heldForShade_ = false;  // the sound is ready and waits only for that
   unsigned long drainedSinceMs_ = 0;
+  unsigned long shadeHeldSinceMs_ = 0;
   uint32_t endsAtStreamOff_ = 0;  // sentEnds_ when the stream last stopped
   unsigned long sessionStartedMs_ = 0;
   unsigned long loadStartedMs_ = 0;
