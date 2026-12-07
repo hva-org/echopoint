@@ -166,32 +166,17 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
   lastStarted_ = feature();
   epub_ = epub;
   renderer_ = &renderer;
-  active_ = true;
-  following_ = true;
-  followPending_ = false;
-  paused_ = false;
+  startFollowing(view, READ_ALOUD.generation());
   jumped_ = true;
   endOfBook_ = false;
-  generation_ = READ_ALOUD.generation();
   cursorSpine_ = spine;
   cursorOffset_ = offset;
-  layout_ = readerRenderSpecSignature(view.spec);
-  relayoutPending_ = false;
   setPageMin(std::max(0, minPage));
   missSpine_ = -1;
   failedLoads_ = 0;
   feedWaiting_ = false;
   ringCount_ = ringNext_ = 0;
-  havePlaying_ = false;
   lastPlayingId_ = 0;
-  highlight_ = {};
-  movedTo_ = audiocore::NO_UNIT;
-  settled_ = audiocore::NO_UNIT;
-  shown_ = audiocore::NO_UNIT;  // unit ids start again with each session
-  followSpine_ = view.spine;
-  followPage_ = view.page;
-  checkedSpine_ = checkedPage_ = -1;
-  highlightRepaints_ = 0;
   loggedWaitSpine_ = -1;
   loggedFailedPage_ = -1;
   LOG_INF("TTS", "Reading starts at chapter %u offset %u, view chapter %d page %d%s",
@@ -205,15 +190,13 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
 }
 
 void ReadAloudReader::stop() {
-  if (!active_) return;
+  if (!active()) return;
   READ_ALOUD.stop();
   finish();
 }
 
 void ReadAloudReader::finish() {
-  active_ = false;
-  highlight_ = {};
-  havePlaying_ = false;
+  endFollowing();
   jumped_ = false;
   ringCount_ = ringNext_ = 0;
   endOfBook_ = false;
@@ -279,26 +262,14 @@ std::string ReadAloudReader::voiceNoteText() const {
   return text;
 }
 
-uint64_t ReadAloudReader::shadeTarget() const {
-  if (!active_) return audiocore::NO_UNIT;
-  const Playing playing = READ_ALOUD.playing();
-  return audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, movedTo_});
-}
-
-uint16_t ReadAloudReader::takeHighlightRepaints() {
-  const uint16_t count = highlightRepaints_;
-  highlightRepaints_ = 0;
-  return count;
-}
-
 // ---------------------------------------------------------------------------
 // Reading position
 
 bool ReadAloudReader::readingPosition(uint16_t& spine, uint32_t& offset) const {
-  if (!active_) return false;
-  if (havePlaying_) {
-    spine = playing_.spine;
-    offset = playing_.start;
+  if (!active()) return false;
+  if (hasPlaying()) {
+    spine = playing().spine;
+    offset = playing().start;
     return known(offset);
   }
   if (ringCount_ > 0) {
@@ -310,13 +281,6 @@ bool ReadAloudReader::readingPosition(uint16_t& spine, uint32_t& offset) const {
   spine = cursorSpine_;
   offset = cursorOffset_;
   return true;
-}
-
-void ReadAloudReader::resumeFollowing(const int spine, const int page) {
-  following_ = true;
-  followSpine_ = spine;
-  followPage_ = page;
-  checkedSpine_ = checkedPage_ = -1;
 }
 
 const ReadAloudReader::Meta* ReadAloudReader::find(const uint32_t id) const {
@@ -334,85 +298,12 @@ void ReadAloudReader::remember(const Meta& meta) {
 }
 
 // ---------------------------------------------------------------------------
-// View helpers
-
-int ReadAloudReader::pageOf(const Meta& meta, const Context& view) const {
-  if (meta.silence && meta.pageHint >= 0) return meta.pageHint;
-  if (!view.section || !known(meta.start)) return -1;
-  const auto page = view.section->getPageForVisibleTextOffset(meta.start);
-  return page ? static_cast<int>(*page) : -1;
-}
-
-bool ReadAloudReader::touchesPage(const uint16_t spine, const uint32_t start, const uint32_t end,
-                                  const Context& view) const {
-  if (!view.section || view.page < 0 || spine != view.spine || !known(start) || !known(end)) return false;
-  const uint32_t pageStart = view.section->getVisibleTextOffsetForPage(static_cast<uint16_t>(view.page)).value_or(0);
-  const uint32_t pageEnd =
-      view.section->getVisibleTextOffsetForPage(static_cast<uint16_t>(view.page + 1)).value_or(UINT32_MAX);
-  return start < pageEnd && end > pageStart;
-}
-
-// Following: the view goes to the page of the sentence that starts now.
-void ReadAloudReader::followTo(const Meta& meta, const Context& view, Action& action) {
-  followPending_ = false;
-  if (meta.spine != view.spine) {
-    action.show = Action::Show::Spine;
-    action.spine = meta.spine;
-    action.offset = known(meta.start) ? meta.start : 0;
-    followSpine_ = meta.spine;
-    followPage_ = -1;
-  } else if (!view.section) {
-    // The chapter is being loaded again: turn when it is there. Until then whatever page it shows
-    // is the follower's page, not a move by the user.
-    followPending_ = true;
-    followSpine_ = view.spine;
-    followPage_ = -1;
-  } else {
-    const int page = pageOf(meta, view);
-    if (page >= 0 && page != view.page) {
-      action.show = Action::Show::Page;
-      action.page = page;
-      followPage_ = page;
-    }
-  }
-}
-
-// Not following: the view may have come to the page of the sentence being spoken.
-void ReadAloudReader::resumeIfShowing(const Context& view) {
-  if (following_ || !havePlaying_ || !view.section) return;
-  if (view.spine == checkedSpine_ && view.page == checkedPage_) return;
-  checkedSpine_ = view.spine;
-  checkedPage_ = view.page;
-  // A sentence that runs over the page end is visible on both pages.
-  const bool showing = playing_.spine == view.spine &&
-                       (pageOf(playing_, view) == view.page ||
-                        (!playing_.silence && touchesPage(playing_.spine, playing_.start, playing_.end, view)));
-  if (showing) {
-    LOG_INF("TTS", "The view is on the spoken sentence again: following");
-    resumeFollowing(view.spine, view.page);
-  }
-}
-
-// ---------------------------------------------------------------------------
 // Tick
 
 ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
   Action action;
-  if (!active_) return action;
-  if (view.spec.viewportWidth > 0) {
-    const uint32_t layout = readerRenderSpecSignature(view.spec);
-    if (layout != layout_) relayoutPending_ = true;
-    layout_ = layout;
-  }
-  // A new layout (font, margins, orientation) renumbers the pages; the reader keeps the place,
-  // so the page it shows once rebuilt is the follower's page, not the user browsing away.
-  if (relayoutPending_ && view.section) {
-    relayoutPending_ = false;
-    if (following_) {
-      followSpine_ = view.spine;
-      followPage_ = view.page;
-    }
-  }
+  if (!active()) return action;
+  adoptLayout(view);
 
   // The service ended the session: an audiobook started, the control center closed it, or something
   // failed. A lost output only pauses a session, so it is not why one ended.
@@ -425,25 +316,7 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
     finish();
     return action;
   }
-  // Paused from anywhere (the power button, the control center, the unattended limit): the page
-  // that took the highlight repaints rests now, so it gets cleaned.
-  const bool paused = READ_ALOUD.isPaused();
-  if (paused && !paused_) action.clean = takeHighlightRepaints() > 0;
-  paused_ = paused;
-
-  // The user moved the view away from the speech: reading goes on, the view stays.
-  if (following_ && view.section) {
-    if (followSpine_ == view.spine && followPage_ < 0) {
-      followPage_ = view.page;  // after a jump to another chapter: the page it landed on
-    } else if (followSpine_ != view.spine || followPage_ != view.page) {
-      following_ = false;
-      LOG_INF("TTS", "The view moved to chapter %d page %d: not following", view.spine, view.page);
-    }
-  }
-  resumeIfShowing(view);
-
-  // A turn that waited for the chapter to be loaded again, or for the page to be shown again.
-  if (followPending_ && following_ && havePlaying_ && view.section && !view.covered) followTo(playing_, view, action);
+  checkView(view, action);
   if (narrated_) {
     narrationTick(view, action);
     return action;
@@ -451,7 +324,7 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
 
   // The sentence that is being spoken now.
   const Playing playing = READ_ALOUD.playing();
-  if (playing.valid && playing.gen == generation_ && playing.id != lastPlayingId_) {
+  if (playing.valid && playing.gen == generation() && playing.id != lastPlayingId_) {
     lastPlayingId_ = playing.id;
     if (const Meta* meta = find(playing.id)) showPlaying(*meta, view, action);
   }
@@ -495,42 +368,13 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
   return action;
 }
 
-void ReadAloudReader::showPlaying(const Meta& meta, const Context& view, Action& action) {
-  playing_ = meta;
-  havePlaying_ = true;
-  const Highlight before = highlight_;
-  const uint64_t unit = audiocore::unitKey(generation_, meta.id);
-  movedTo_ = unit;
-  if (meta.silence || !known(meta.start) || !known(meta.end)) {
-    highlight_ = Highlight{};
-    settled_ = unit;
-  } else {
-    highlight_ = Highlight{true, meta.spine, meta.start, meta.end, unit};
-  }
-  if (following_) {
-    if (view.covered) {
-      followPending_ = true;  // the page turns once it is shown again
-    } else {
-      followTo(playing_, view, action);
-    }
-  } else {
-    checkedSpine_ = checkedPage_ = -1;
-    resumeIfShowing(view);
-  }
-  if (action.show == Action::Show::Keep) {
-    action.repaintHighlight =
-        action.repaintHighlight || (before.valid && touchesPage(before.spine, before.start, before.end, view)) ||
-        (highlight_.valid && touchesPage(highlight_.spine, highlight_.start, highlight_.end, view));
-  }
-}
-
 // ---------------------------------------------------------------------------
 // Paragraph skip
 
 bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
   uint16_t spine = 0;
   uint32_t from = 0;
-  if (!active_ || !readingPosition(spine, from)) return false;
+  if (!active() || !readingPosition(spine, from)) return false;
   std::optional<Section> other;
   Section* section = view.section && view.spine == spine ? view.section : nullptr;
   if (!section) {
@@ -584,8 +428,7 @@ bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
 
 bool ReadAloudReader::jumpTo(const uint16_t spine, const uint32_t offset, const int minPage) {
   if (narrated_) return narrateFrom(spine, offset);
-  generation_ = READ_ALOUD_VOICE.flush();
-  movedTo_ = audiocore::NO_UNIT;  // until the first sentence of the new generation
+  newGeneration(READ_ALOUD_VOICE.flush());
   cursorSpine_ = spine;
   cursorOffset_ = offset;
   setPageMin(minPage);
@@ -660,7 +503,7 @@ ReadAloudReader::Feed ReadAloudReader::feedFrom(Section& section, const bool com
   const int pageCount = section.pageCount;
   if (pageCount <= 0) return complete ? Feed::ChapterDone : Feed::Wait;
   // Page numbers from another layout (a font or orientation change) mean nothing here.
-  if (cursorPageLayout_ != layout_) cursorPageMin_ = 0;
+  if (cursorPageLayout_ != layout()) cursorPageMin_ = 0;
 
   // The page that holds the cursor. An offset past the built pages starts at the last built one.
   const auto holder = section.getPageForVisibleTextOffset(cursorOffset_);
@@ -757,13 +600,9 @@ bool ReadAloudReader::advanceChapter(const Context& view, Action& action) {
     // The reader builds a chapter only for the page it shows. Following, the page goes to the
     // chapter once what was queued is read (the pause is the build); otherwise it waits. A covered
     // page cannot be shown: it waits too.
-    if (following_ && !view.covered && view.section && view.spine == cursorSpine_ && READ_ALOUD.outstanding() == 0) {
+    if (following() && !view.covered && view.section && view.spine == cursorSpine_ && READ_ALOUD.outstanding() == 0) {
       LOG_INF("TTS", "Chapter %d is not built: showing it so it builds", next);
-      action.show = Action::Show::Spine;
-      action.spine = static_cast<uint16_t>(next);
-      action.offset = 0;
-      followSpine_ = next;
-      followPage_ = -1;
+      showChapter(next, action);
     } else {
       if (loggedWaitSpine_ != next) {
         loggedWaitSpine_ = next;
@@ -780,20 +619,20 @@ bool ReadAloudReader::advanceChapter(const Context& view, Action& action) {
 
 bool ReadAloudReader::openCached(Section& section, const int spine, const ReaderRenderSpec& spec) {
   // A failed open takes the storage lock and logs: do not repeat it every frame.
-  if (missSpine_ == spine && missLayout_ == layout_ && millis() - missMs_ < MISS_RETRY_MS) return false;
+  if (missSpine_ == spine && missLayout_ == layout() && millis() - missMs_ < MISS_RETRY_MS) return false;
   if (section.loadSectionFile(spec)) {
     if (missSpine_ == spine) missSpine_ = -1;
     return true;
   }
   missSpine_ = spine;
-  missLayout_ = layout_;
+  missLayout_ = layout();
   missMs_ = millis();
   return false;
 }
 
 void ReadAloudReader::setPageMin(const int page) {
   cursorPageMin_ = page;
-  cursorPageLayout_ = layout_;
+  cursorPageLayout_ = layout();
 }
 
 // ---------------------------------------------------------------------------
@@ -833,8 +672,7 @@ bool ReadAloudReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
     if (!heldSpine(s)) held_.insert(held_.begin(), clips);
     answeredAfter_ = -1;
     nextSearch_ = -1;
-    generation_ = READ_ALONG.narrate(clips, clip);
-    movedTo_ = audiocore::NO_UNIT;  // until the first clip of the new generation
+    newGeneration(READ_ALONG.narrate(clips, clip));
     jumpMeta_ = clipMeta(*clips, clip);
     cursorSpine_ = jumpMeta_.spine;
     cursorOffset_ = jumpMeta_.start;
@@ -858,7 +696,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
   }
 
   const Playing playing = READ_ALOUD.playing();
-  if (playing.valid && playing.gen == generation_ && playing.id != lastPlayingId_) {
+  if (playing.valid && playing.gen == generation() && playing.id != lastPlayingId_) {
     lastPlayingId_ = playing.id;
     const uint16_t spine = mediaoverlay::clipIdSpine(playing.id);
     const uint32_t clip = mediaoverlay::clipIdIndex(playing.id);
@@ -870,10 +708,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
     if (held && clip < held->count) {
       const Meta meta = clipMeta(*held, clip);
       if (meta.silence) {
-        // The highlight stays on the sentence before; the position moves on.
-        playing_ = meta;
-        havePlaying_ = true;
-        movedTo_ = settled_ = audiocore::unitKey(generation_, meta.id);
+        moveSilently(meta);
       } else {
         showPlaying(meta, view, action);
       }
@@ -892,7 +727,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
       answeredAfter_ = after;
       nextSearch_ = -1;
       if (next && !heldSpine(next->spine)) held_.push_back(next);
-      READ_ALONG.queueNextSpine(generation_, after, next);
+      READ_ALONG.queueNextSpine(generation(), after, next);
     } else {
       nextSearch_ = s + 1;  // that chapter is skipped
     }
