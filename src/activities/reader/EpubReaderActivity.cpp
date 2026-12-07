@@ -57,6 +57,8 @@
 #include "SilentRestart.h"
 #include "activities/network/WifiSelectionActivity.h"
 #if CROSSPOINT_TTS
+#include <NarrationMemory.h>
+
 #include "ReadAloudPageWords.h"
 #include "ReadAloudSettingsActivity.h"
 #include "audio/AudioOutput.h"
@@ -301,6 +303,10 @@ EpubReaderActivity::~EpubReaderActivity() {
 
 #if CROSSPOINT_TTS
 void EpubReaderActivity::onEnter() {
+  // Read Along's start floors keep a playing session above these gates.
+  static_assert(RENDER_MIN_FREE_HEAP == audiocore::READER_FREE_GATE &&
+                    BACKGROUND_BUILD_MIN_MAX_ALLOC == audiocore::READER_LARGEST_GATE,
+                "NarrationMemory.h names the reader's gates");
   ReaderActivity::onEnter();
   READ_ALOUD.setReaderOpen(epub != nullptr);
 }

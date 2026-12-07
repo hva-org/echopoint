@@ -89,9 +89,14 @@ class Mp4SampleIterator {
   bool chunkOffset(uint32_t chunk, uint64_t& out);
   bool loadStsc(uint32_t entry);
 
+  // Frees the windows with the allocator that made them (PSRAM on the device).
+  struct WindowFree {
+    void operator()(uint8_t* windows) const;
+  };
+
   ByteSource* source_ = nullptr;
   Mp4TrackInfo track_;
-  std::unique_ptr<uint8_t[]> windows_;
+  std::unique_ptr<uint8_t[], WindowFree> windows_;
   Table stts_, stsc_, stsz_, stco_;
 
   uint32_t sample_ = 0;

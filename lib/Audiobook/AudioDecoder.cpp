@@ -43,14 +43,20 @@ AudioDecoder::~AudioDecoder() { end(); }
 
 bool AudioDecoder::begin(const Codec codec, const AacConfig& aac) {
   end();
+  failure_ = Failure::NoMemory;
   if (codec == Codec::Mp3) {
     mp3_ = makeUniqueNoThrow<Mp3State>();
     if (!mp3_) return false;
     mp3dec_init(&mp3_->decoder);
+    failure_ = Failure::None;
     return true;
   }
 
-  if (aac.length > AacConfig::MAX_BYTES || !psramFitsAac()) return false;
+  if (aac.length > AacConfig::MAX_BYTES) {
+    failure_ = Failure::Unsupported;
+    return false;
+  }
+  if (!psramFitsAac()) return false;
   uint8_t config[AacConfig::MAX_BYTES];
   memcpy(config, aac.bytes, aac.length);
   // faad2 is built without parametric stereo and rejects object type 29. Such
@@ -60,7 +66,7 @@ bool AudioDecoder::begin(const Codec codec, const AacConfig& aac) {
   }
 
   aac_ = NeAACDecOpen();
-  if (!aac_) return false;
+  if (!aac_) return false;  // NoMemory
   // This is the decoder's live configuration: SetConfiguration validates it
   // but does not copy dontUpSampleImplicitSBR.
   NeAACDecConfigurationPtr settings = NeAACDecGetCurrentConfiguration(aac_);
@@ -72,8 +78,10 @@ bool AudioDecoder::begin(const Codec codec, const AacConfig& aac) {
   unsigned char channels = 0;
   if (!NeAACDecSetConfiguration(aac_, settings) || NeAACDecInit2(aac_, config, aac.length, &rate, &channels) != 0) {
     end();
+    failure_ = Failure::Unsupported;
     return false;
   }
+  failure_ = Failure::None;
   return true;
 }
 

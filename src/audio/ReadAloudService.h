@@ -24,6 +24,7 @@
 #endif
 
 #include <HalStorage.h>
+#include <NarrationMemory.h>
 #include <OutputPolicy.h>
 #include <ReadAloudSpeed.h>
 #include <freertos/FreeRTOS.h>
@@ -235,6 +236,9 @@ class ReadAloudService {
   // Why the output failed or refused, for the text of an OutputFailed error. A
   // start, resume() and stop() clear it.
   audiocore::OutputCause outputCause() const { return outputCause_.load(); }
+  // Which memory figure stopped the last narration start, and by how much, for its message. Its `which`
+  // is None when no floor was short: a PSRAM shortage, or a failure while playing. Main loop.
+  audiocore::Shortfall narrationShortfall() const { return narrationShortfall_; }
   // Percent of the model read while Loading.
   uint8_t loadPercent() const;
   // Changes on every observable change.
@@ -362,6 +366,7 @@ class ReadAloudService {
   std::atomic<uint32_t> finishedId_{0};
   std::atomic<uint8_t> lastError_{static_cast<uint8_t>(Error::None)};
   std::atomic<audiocore::OutputCause> outputCause_{audiocore::OutputCause::None};
+  audiocore::Shortfall narrationShortfall_;  // main loop
   std::atomic<uint32_t> revision_{0};
   std::atomic<bool> quit_{false};
   std::atomic<bool> streamOn_{false};

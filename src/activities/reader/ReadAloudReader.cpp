@@ -221,8 +221,15 @@ std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
       return tr(STR_TTS_ERR_WORD_LIST_IMPORT);
     case Error::NotEnoughMemory:
       return tr(STR_TTS_ERR_MEMORY);
-    case Error::NarrationNoMemory:
-      return tr(STR_TTS_ERR_NARRATION_MEMORY);
+    case Error::NarrationNoMemory: {
+      // A refused start says by how much; a failure while playing has no such figure.
+      const audiocore::Shortfall shortfall = READ_ALOUD.narrationShortfall();
+      if (shortfall.which == audiocore::MemoryShort::None) return tr(STR_TTS_ERR_NARRATION_MEMORY);
+      snprintf(text, sizeof(text),
+               shortfall.largestBlock() ? tr(STR_TTS_ERR_NARRATION_BLOCK_KB) : tr(STR_TTS_ERR_NARRATION_MEMORY_KB),
+               static_cast<unsigned>(shortfall.haveKb), static_cast<unsigned>(shortfall.needKb));
+      return text;
+    }
     case Error::EngineInitFailed:
       return tr(STR_TTS_ERR_ENGINE);
     case Error::NarrationUnreadable:

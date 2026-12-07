@@ -178,3 +178,23 @@ TEST(DecodeChain, DamagedPacketsStayWithinTheOutputBuffer) {
     EXPECT_LT(decoder.decode(junk.data(), junk.size(), pcm.get(), 16, format), 0);
   }
 }
+
+TEST(DecodeChain, AStartSaysWhyItFailed) {
+  AudioDecoder decoder;
+  ASSERT_TRUE(decoder.begin(Codec::Aac, parsedConfig({0x13, 0x88})));
+  EXPECT_EQ(decoder.failure(), AudioDecoder::Failure::None);
+
+  // Object type 0 is no AAC profile: a format the decoder rejects, not a memory shortage.
+  AacConfig rejected;
+  rejected.length = 2;
+  EXPECT_FALSE(decoder.begin(Codec::Aac, rejected));
+  EXPECT_EQ(decoder.failure(), AudioDecoder::Failure::Unsupported);
+
+  AacConfig tooLong;
+  tooLong.length = AacConfig::MAX_BYTES + 1;
+  EXPECT_FALSE(decoder.begin(Codec::Aac, tooLong));
+  EXPECT_EQ(decoder.failure(), AudioDecoder::Failure::Unsupported);
+
+  ASSERT_TRUE(decoder.begin(Codec::Mp3, AacConfig{}));
+  EXPECT_EQ(decoder.failure(), AudioDecoder::Failure::None);
+}

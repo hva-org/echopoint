@@ -2,7 +2,12 @@
 
 #include <Memory.h>
 
+#include <cstdlib>
 #include <cstring>
+
+#ifdef ESP_PLATFORM
+#include <esp_heap_caps.h>
+#endif
 
 namespace audiobook {
 namespace {
@@ -16,6 +21,16 @@ constexpr uint32_t AAC_RATES[13] = {96000, 88200, 64000, 48000, 44100, 32000, 24
 // Table window sizes, in entries. 128 entries cover several seconds of AAC.
 constexpr uint32_t WINDOW_ENTRIES = 128;
 constexpr size_t WINDOW_BYTES = WINDOW_ENTRIES * (8 + 12 + 4 + 8);
+// A plain malloc of up to 4 KB takes internal RAM, which Read Along is short of.
+uint8_t* allocateWindows() {
+#ifdef ESP_PLATFORM
+  // PSRAM first; the default heap when no PSRAM is left.
+  return static_cast<uint8_t*>(
+      heap_caps_malloc_prefer(WINDOW_BYTES, 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT, MALLOC_CAP_DEFAULT));
+#else
+  return static_cast<uint8_t*>(malloc(WINDOW_BYTES));
+#endif
+}
 constexpr int MAX_BOX_DEPTH = 4;
 constexpr size_t MAX_CHAPTER_SAMPLE_BYTES = 2 + CHAPTER_TITLE_CAPACITY * 2;
 // ESDS object types for MPEG-1/2 audio (MP3 carried in MP4).
@@ -148,10 +163,18 @@ const uint8_t* Mp4SampleIterator::Table::entry(ByteSource& source, const uint32_
   return window_ + static_cast<size_t>(i - first_) * entrySize_;
 }
 
+void Mp4SampleIterator::WindowFree::operator()(uint8_t* windows) const {
+#ifdef ESP_PLATFORM
+  heap_caps_free(windows);
+#else
+  free(windows);
+#endif
+}
+
 bool Mp4SampleIterator::init(ByteSource* source, const Mp4TrackInfo& track) {
   source_ = source;
   track_ = track;
-  if (!windows_) windows_ = makeUniqueNoThrow<uint8_t[]>(WINDOW_BYTES);
+  if (!windows_) windows_.reset(allocateWindows());
   if (!windows_) return false;
   uint8_t* w = windows_.get();
   stts_.attach(track.sttsOffset, track.sttsCount, 8, w, WINDOW_ENTRIES);
