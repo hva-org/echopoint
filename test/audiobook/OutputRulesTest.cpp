@@ -555,6 +555,66 @@ TEST(OutputRulesTest, UsbReserveIsZeroWithoutAnUnstartedUsbSession) {
   }
 }
 
+#if defined(ECHOPOINT_USB_DAC)
+
+TEST(OutputRulesTest, UsbIdleStepEndsWhatNothingUses) {
+  using audiocore::UsbIdleStep;
+  using audiocore::UsbStage;
+  constexpr uint32_t T = 100000;
+  const auto step = [](UsbStage stage, OutputKind chosen, bool streaming, bool working, bool ready, uint32_t last,
+                       uint32_t now) {
+    return audiocore::usbIdleStep(stage, chosen, streaming, working, ready, last, now).step;
+  };
+  // Off and Failed: nothing to stop, whatever is chosen.
+  for (const UsbStage s : {UsbStage::Off, UsbStage::Failed}) {
+    EXPECT_EQ(step(s, OutputKind::Speaker, false, false, false, 0, T), UsbIdleStep::None);
+    EXPECT_EQ(step(s, OutputKind::UsbDac, false, false, false, 0, T), UsbIdleStep::None);
+  }
+  // Another output chosen: at once, in any live stage, unless a stream still runs.
+  for (const UsbStage s : {UsbStage::Starting, UsbStage::Waiting, UsbStage::Streaming}) {
+    EXPECT_EQ(step(s, OutputKind::Speaker, false, true, false, T, T), UsbIdleStep::StopNotChosen);
+    EXPECT_EQ(step(s, OutputKind::Bluetooth, false, false, false, T, T), UsbIdleStep::StopNotChosen);
+  }
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::Speaker, true, false, false, T, T), UsbIdleStep::None);
+  // Starting or Waiting: kept while a request waits, stopped once none does (not found, cancelled).
+  for (const UsbStage s : {UsbStage::Starting, UsbStage::Waiting}) {
+    EXPECT_EQ(step(s, OutputKind::UsbDac, false, true, false, 0, T), UsbIdleStep::None);
+    EXPECT_EQ(step(s, OutputKind::UsbDac, false, false, false, 0, T), UsbIdleStep::StopUnused);
+  }
+  // Streaming: the 30 s rule, restarted by a stream, a request, or a request becoming Ready.
+  constexpr uint32_t IDLE = audiocore::USB_IDLE_MS;
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::UsbDac, false, false, false, T, T + IDLE - 1), UsbIdleStep::None);
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::UsbDac, false, false, false, T, T + IDLE), UsbIdleStep::StopIdle);
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::UsbDac, true, false, false, T, T + 10 * IDLE), UsbIdleStep::None);
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::UsbDac, false, true, false, T, T + 10 * IDLE), UsbIdleStep::None);
+  EXPECT_EQ(step(UsbStage::Streaming, OutputKind::UsbDac, false, false, true, T, T + 10 * IDLE), UsbIdleStep::None);
+}
+
+TEST(OutputRulesTest, UsbIdleStepKeepsTheActivityTime) {
+  using audiocore::UsbStage;
+  constexpr uint32_t T = 100000;
+  const auto active = [](UsbStage stage, bool streaming, bool working, bool ready, uint32_t last, uint32_t now) {
+    return audiocore::usbIdleStep(stage, OutputKind::UsbDac, streaming, working, ready, last, now).activeMs;
+  };
+  EXPECT_EQ(active(UsbStage::Streaming, true, false, false, T, T + 5), T + 5);
+  EXPECT_EQ(active(UsbStage::Streaming, false, true, false, T, T + 5), T + 5);
+  EXPECT_EQ(active(UsbStage::Streaming, false, false, true, T, T + 5), T + 5);
+  EXPECT_EQ(active(UsbStage::Streaming, false, false, false, T, T + 5), T);  // a paused book is no activity
+  EXPECT_EQ(active(UsbStage::Off, false, false, false, T, T + 5), T + 5);    // nothing to time
+}
+
+#else
+
+TEST(OutputRulesTest, UsbIdleStepDoesNothingInBuildsWithoutTheOutput) {
+  using audiocore::UsbStage;
+  for (const UsbStage s : {UsbStage::Starting, UsbStage::Waiting, UsbStage::Streaming}) {
+    EXPECT_EQ(audiocore::usbIdleStep(s, OutputKind::Speaker, false, false, false, 0, 1000000).step,
+              audiocore::UsbIdleStep::None);
+  }
+}
+
+#endif  // ECHOPOINT_USB_DAC
+
 TEST(OutputRulesTest, UsbIdleExpiresAtExactlyThirtySeconds) {
   using audiocore::usbIdleExpired;
   constexpr uint32_t END = 1000000;

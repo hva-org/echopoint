@@ -53,11 +53,22 @@ int i2sDout() { return BoardConfig::ACTIVE.audio.dout; }
 
 #if HAL_AUDIO_USB_DAC
 // Fixed gain on the DAC path, on top of the volume curve: line-level DAC dongles are far louder than the
-// module's speaker output. -14 dB as Q15 (32768 * 10^(-14/20)); tuned on the device.
+// module's speaker output. -14 dB as Q15 (32768 * 10^(-14/20)); the other firmware's setting, to be tuned on this
+// device.
 constexpr int32_t USB_GAIN_Q15 = 6538;
-static_assert(static_cast<int>(UsbDacHost::Stage::Failed) == static_cast<int>(HalAudio::UsbStage::Failed) &&
+static_assert(static_cast<int>(UsbDacHost::Stage::Off) == static_cast<int>(HalAudio::UsbStage::Off) &&
+                  static_cast<int>(UsbDacHost::Stage::Starting) == static_cast<int>(HalAudio::UsbStage::Starting) &&
+                  static_cast<int>(UsbDacHost::Stage::Waiting) == static_cast<int>(HalAudio::UsbStage::Waiting) &&
+                  static_cast<int>(UsbDacHost::Stage::Streaming) == static_cast<int>(HalAudio::UsbStage::Streaming) &&
+                  static_cast<int>(UsbDacHost::Stage::Failed) == static_cast<int>(HalAudio::UsbStage::Failed),
+              "HalAudio's USB stages mirror UsbDacHost's");
+static_assert(static_cast<int>(UsbDacHost::Fail::None) == static_cast<int>(HalAudio::UsbFail::None) &&
+                  static_cast<int>(UsbDacHost::Fail::Unsupported) == static_cast<int>(HalAudio::UsbFail::Unsupported) &&
+                  static_cast<int>(UsbDacHost::Fail::PortPowered) == static_cast<int>(HalAudio::UsbFail::PortPowered) &&
+                  static_cast<int>(UsbDacHost::Fail::RestartNeeded) ==
+                      static_cast<int>(HalAudio::UsbFail::RestartNeeded) &&
                   static_cast<int>(UsbDacHost::Fail::NoMemory) == static_cast<int>(HalAudio::UsbFail::NoMemory),
-              "HalAudio's USB enums mirror UsbDacHost's");
+              "HalAudio's USB failures mirror UsbDacHost's");
 constexpr uint32_t USB_DRAIN_MS = 100;
 
 // The volume curve's 32-bit slot value as a 16-bit sample, with the USB gain.
@@ -180,6 +191,7 @@ HalAudio::UsbFail HalAudio::usbFail() const { return static_cast<UsbFail>(usbDac
 uint32_t HalAudio::usbDetaches() const { return usbDac.detaches(); }
 const char* HalAudio::usbDeviceName() const { return usbDac.deviceName(); }
 bool HalAudio::stopUsbNow() { return usbDac.stopNow(); }
+bool HalAudio::usbReleased() const { return usbDac.released(); }
 void HalAudio::stopUsbAsync() { usbDac.stopAsync(); }
 
 void HalAudio::leaveUsb() {
@@ -786,8 +798,14 @@ size_t HalAudio::writeUsb(const int16_t* samples, const size_t count, const uint
     const size_t frames = count - done < WRITE_FRAMES ? count - done : WRITE_FRAMES;
     for (size_t i = 0; i < frames; i++) block[i] = usbSample(samples[done + i], volume);
     // Waits up to 100 ms for ring space, as the I2S write does for the DMA.
+    const uint32_t start = millis();
     const size_t taken = usbDac.write(block, frames);
     done += taken;
+    if (taken == 0) {
+      // A closed stream returns at once: wait as a timed-out I2S write does, so the writer does not spin.
+      const uint32_t waited = millis() - start;
+      if (waited < WRITE_TIMEOUT_MS) delay(WRITE_TIMEOUT_MS - waited);
+    }
     if (taken < frames) break;
   }
   return done;
@@ -828,6 +846,12 @@ HalAudio::Tone HalAudio::playTestTone(const uint32_t durationMs, const uint8_t v
     ok = write(block, WRITE_FRAMES, volume) == WRITE_FRAMES;
   }
   stopStream();
+#if HAL_AUDIO_USB_DAC
+  if (!ok && output_ == Output::UsbDac) {
+    addLog('!', "test tone: USB-C stopped");
+    return Tone::UsbNotReady;
+  }
+#endif
   addLog('~', ok ? "test tone played" : "test tone: no clock");
   return ok ? Tone::Played : Tone::NoClock;
 }

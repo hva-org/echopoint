@@ -294,13 +294,13 @@ const char* headsetName() {
 }
 
 // At boot the module is set to the speaker. After a search it returns to the speaker (Speaker chosen) or
-// only waits (Bluetooth chosen).
+// only waits (Bluetooth or USB-C chosen).
 const char* restoringText(const PairPhase phase, const OutputKind chosen) {
   if (phase == PairPhase::None) return tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE);
   switch (chosen) {
     case OutputKind::Speaker:
-    case OutputKind::UsbDac:
       return tr(STR_AUDIOBOOK_OUT_RETURNING);
+    case OutputKind::UsbDac:
     case OutputKind::Bluetooth:
       return tr(STR_AUDIOBOOK_OUT_WAIT_MODULE);
   }
@@ -647,8 +647,7 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
       case LinkState::Switching: {
 #if ECHOPOINT_USB_DAC
         if (chosen() == OutputKind::UsbDac) {
-          copyText(phase, sizeof(phase), tr(STR_USB_DAC_STARTING));
-          break;
+          return copyText(out, cap, tr(STR_USB_DAC_STARTING));  // no countdown: the session needs about a second
         }
 #endif
         // A route sends SpeakerMode only from headset mode: the headphones are being let go.
@@ -742,6 +741,11 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
       }
       return copyText(out, cap, tr(STR_AUDIOBOOK_OUT_LOST));
     case OutputCause::OutputStalled:
+#if ECHOPOINT_USB_DAC
+      if (chosen() == OutputKind::UsbDac) {
+        return copyText(out, cap, text(StrId::STR_USB_DAC_STALLED_SHORT, StrId::STR_USB_DAC_STALLED));
+      }
+#endif
       return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_STALLED_SHORT, StrId::STR_AUDIOBOOK_OUT_STALLED));
     case OutputCause::OutputChanged: {
       // The switch's own request tells how it went.
@@ -824,35 +828,44 @@ audiocore::MemoryReserve OutputLink::readAloudReserve() const {
 }
 
 #if ECHOPOINT_USB_DAC
-void OutputLink::closeUsb() {
+bool OutputLink::closeUsb() {
   if (!halAudio.stopUsbNow()) LOG_ERR("OUT", "The USB-C session did not stop in time");
+  return halAudio.usbReleased();
 }
 
-// The idle rule: a session with no stream for USB_IDLE_MS powers off. Activity is a stream, a running request
-// (a Test Sound too), and the moment a request becomes Ready, so a fresh session lasts until the feature's
-// first stream. A paused book is no activity. An idle stop is no detach: the policy does not latch it.
+// A session ends when nothing uses it (usbIdleStep): another output is chosen, no request waits for a device,
+// or no stream ran for USB_IDLE_MS. An idle stop is no detach: the policy does not latch it.
 void OutputLink::tickUsbIdle(const uint32_t now) {
   const LinkState state = policy_.state();
   const bool becameReady = state == LinkState::Ready && usbLastState_ != LinkState::Ready;
   usbLastState_ = state;
-  if (halAudio.usbStage() != HalAudio::UsbStage::Streaming) {
-    usbActiveAt_ = now;
-    usbStopSent_ = false;
-    return;
+  const HalAudio::UsbStage stage = halAudio.usbStage();
+  const bool named = halAudio.usbDeviceName()[0] != '\0';
+  if (stage != usbShownStage_ || named != usbShownNamed_) {
+    usbShownStage_ = stage;
+    usbShownNamed_ = named;
+    revision_++;  // the Audio Output row shows the stage and the device name
   }
-  lastUsbCause_ = OutputCause::None;  // the last session worked
-  const bool streaming = halAudio.isStreaming();
-  if (streaming || policy_.working() || becameReady) usbActiveAt_ = now;
-  if (usbStopSent_) return;
-  // Another output was chosen: nothing keeps the boost on.
-  if (chosen() != OutputKind::UsbDac && !streaming) {
-    LOG_INF("OUT", "USB-C not chosen: session off");
-    usbStopSent_ = true;
-    halAudio.stopUsbAsync();
-    return;
+  if (stage == HalAudio::UsbStage::Off || stage == HalAudio::UsbStage::Failed) usbStopSent_ = false;
+  if (stage == HalAudio::UsbStage::Streaming) lastUsbCause_ = OutputCause::None;  // the last session worked
+  const audiocore::UsbIdleResult idle =
+      audiocore::usbIdleStep(static_cast<audiocore::UsbStage>(stage), chosen(), halAudio.isStreaming(),
+                             policy_.working(), becameReady, usbActiveAt_, now);
+  usbActiveAt_ = idle.activeMs;
+  if (idle.step == audiocore::UsbIdleStep::None || usbStopSent_) return;
+  switch (idle.step) {
+    case audiocore::UsbIdleStep::StopNotChosen:
+      LOG_INF("OUT", "USB-C not chosen: session off");
+      break;
+    case audiocore::UsbIdleStep::StopUnused:
+      LOG_INF("OUT", "USB-C session unused: off");
+      break;
+    case audiocore::UsbIdleStep::StopIdle:
+      LOG_INF("OUT", "USB-C idle for %u s: session off", static_cast<unsigned>(audiocore::USB_IDLE_MS / 1000));
+      break;
+    case audiocore::UsbIdleStep::None:
+      break;
   }
-  if (!audiocore::usbIdleExpired(streaming, usbActiveAt_, now)) return;
-  LOG_INF("OUT", "USB-C idle for %u s: session off", static_cast<unsigned>(audiocore::USB_IDLE_MS / 1000));
   usbStopSent_ = true;
   halAudio.stopUsbAsync();
 }

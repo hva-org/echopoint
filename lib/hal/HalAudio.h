@@ -240,6 +240,8 @@ class HalAudio {
 #if HAL_AUDIO_USB_DAC
   // Stops the USB session and waits for it (bounded). True when it is off.
   bool stopUsbNow();
+  // The session and the host are gone and the controller is free.
+  bool usbReleased() const;
   // Ends the session without waiting.
   void stopUsbAsync();
   // Leaving USB-C for another output: ends the session, then re-creates a held channel.

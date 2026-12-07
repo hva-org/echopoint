@@ -118,8 +118,9 @@ class OutputLink {
   // connect's late answer, up to SLEEP_PARK_CONNECT_MS instead. True when sent or not needed.
   bool parkForSleep(uint32_t budgetMs);
 #if HAL_AUDIO_USB_DAC
-  // Ends the USB-C session and waits for it (at most about 2 s): USB Drive, an update, a restart and sleep.
-  void closeUsb();
+  // Ends the USB-C session and waits for it (a few seconds at most): USB Drive, an update, a restart and sleep.
+  // True when it is fully released; USB Drive does not start otherwise.
+  bool closeUsb();
 #endif
 
  private:
@@ -163,6 +164,9 @@ class OutputLink {
   audiocore::OutputCause lastUsbCause_ = audiocore::OutputCause::None;
   audiocore::LinkState usbLastState_ = audiocore::LinkState::Closed;
   bool usbStopSent_ = false;
+  // The stage and name last seen, so a change bumps revision().
+  HalAudio::UsbStage usbShownStage_ = HalAudio::UsbStage::Off;
+  bool usbShownNamed_ = false;
 #endif
 };
 

@@ -26,6 +26,44 @@ inline bool usbIdleExpired(const bool streaming, const uint32_t lastStreamEndMs,
   return !streaming && static_cast<int32_t>(now - lastStreamEndMs) >= static_cast<int32_t>(USB_IDLE_MS);
 }
 
+enum class UsbIdleStep : uint8_t {
+  None,
+  StopNotChosen,  // another output is chosen and nothing streams
+  StopUnused,     // starting or waiting for a device with no request waiting for it
+  StopIdle,       // streaming session with no stream for USB_IDLE_MS
+};
+
+struct UsbIdleResult {
+  UsbIdleStep step = UsbIdleStep::None;
+  uint32_t activeMs = 0;  // the new "last in use" time, for the next call
+};
+
+// When a USB-C session ends by itself, from the main loop's view of it. Activity is a stream, a running
+// request, or a request that just became Ready (so a fresh session lasts until the feature's first
+// stream); a paused book is none. Off and Failed sessions have nothing to stop. Nothing in builds without
+// the output.
+inline UsbIdleResult usbIdleStep(const UsbStage stage, const OutputKind chosen, const bool streaming,
+                                 const bool working, const bool becameReady, const uint32_t lastActiveMs,
+                                 const uint32_t now) {
+  UsbIdleResult r;
+  r.activeMs = lastActiveMs;
+  if constexpr (!HAS_USB_DAC) return r;
+  if (stage == UsbStage::Off || stage == UsbStage::Failed) {
+    r.activeMs = now;
+    return r;
+  }
+  if (streaming || working || becameReady) r.activeMs = now;
+  if (chosen != OutputKind::UsbDac && !streaming) {
+    r.step = UsbIdleStep::StopNotChosen;
+  } else if (stage != UsbStage::Streaming) {
+    // Starting or Waiting: nothing waits for a device once the request failed or was cancelled.
+    if (!working) r.step = UsbIdleStep::StopUnused;
+  } else if (usbIdleExpired(streaming, r.activeMs, now)) {
+    r.step = UsbIdleStep::StopIdle;
+  }
+  return r;
+}
+
 // What a USB-C session takes from the heap, internal and DMA-capable RAM (the DMA part is internal too).
 struct UsbSessionCost {
   uint32_t internalBytes;
@@ -92,7 +130,7 @@ enum class Ask : uint8_t {
   ForgetOnly,        // Forget with the speaker or USB-C as the output
   PlaybackPauses,    // an output change pauses what plays
   SearchPauses,      // a search pauses what plays until it ends
-  UseNow,            // a pick saved new headphones while the speaker is the output
+  UseNow,            // a pick saved new headphones while the speaker or USB-C is the output
 };
 
 inline Ask askBefore(const ScreenAction action, const OutputKind chosen, const bool somethingPlays) {
