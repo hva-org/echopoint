@@ -28,7 +28,11 @@ class UiAppHost {
   // per live host, bounded by the activity stack depth. The control panel's
   // audio controls need one more action handler in audiobook builds.
 #if CROSSPOINT_AUDIOBOOK
-  using UiApp = freeink::ui::FreeInkApp<24, 7>;
+  // The control center needs more touch targets with read aloud and the audiobook player; a static_assert in
+  // FrontlightPanelActivity::render() checks the panel's counted maximum. 32 slots instead of 24 cost 256 B more in
+  // each live host (a 16 B entry in each of the two table copies).
+  static constexpr size_t MAX_INTERACTIONS = 32;
+  using UiApp = freeink::ui::FreeInkApp<MAX_INTERACTIONS, 7>;
 #else
   using UiApp = freeink::ui::FreeInkApp<24, 6>;
 #endif

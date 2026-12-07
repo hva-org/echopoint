@@ -68,6 +68,11 @@ enum class AudioControl : int16_t {
   ReadAloudClose,
 #endif
 };
+// Most touch targets each panel section can add, one per button or slider. render() checks that their sum fits
+// UiAppHost::MAX_INTERACTIONS; targets past it get no touch input.
+constexpr int LIGHT_ROW_HITS = 4 + 3;      // brightness: lamp, -, slider, +; warmth: -, slider, +
+constexpr int READ_ALOUD_HITS = 1 + 3;     // X; previous paragraph, play, next paragraph
+constexpr int AUDIOBOOK_HITS = 1 + 6 + 4;  // card; chapter slider and 5 transport buttons; volume -, slider, +, output
 constexpr int32_t SKIP_SECONDS = 30;
 // Sizes of the audio section; computePanelBottom() mirrors them.
 constexpr int16_t kCardHeight = 56;
@@ -1026,6 +1031,15 @@ void FrontlightPanelActivity::render(RenderLock&&) {
   // fui::sheet draws the card body, its bottom rule, and the grabber during
   // renderUi(); the battery band at the card's top is part of the screen build.
   renderUi();
+#if CROSSPOINT_AUDIOBOOK
+  static_assert(LIGHT_ROW_HITS + READ_ALOUD_HITS + AUDIOBOOK_HITS + kTileCount <= UiAppHost::MAX_INTERACTIONS,
+                "the panel's counted maximum of touch targets fits the UI host's table");
+  if (app.interactionOverflowed() && !interactionOverflowLogged) {
+    interactionOverflowLogged = true;
+    LOG_ERR("PANEL", "Too many touch targets (max %u): the last controls get no touch input",
+            static_cast<unsigned>(UiAppHost::MAX_INTERACTIONS));
+  }
+#endif
 
   // A tile that rewrote the whole frame (night mode) re-drives every pixel
   // once; ordinary repaints stay on the fast path. HALF: strong enough to
