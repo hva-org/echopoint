@@ -10,7 +10,7 @@
 // to HalAudio.
 //
 // The caller (the reader) owns the text and the position. It keeps a few utterances queued and
-// reads playing() to follow the sentence being spoken, also while another screen is on top. After
+// reads the session's playing() to follow the sentence being spoken, also while another screen is on top. After
 // a jump it calls flush() and queues the new text; ids from an older generation are stale.
 //
 // A book with its own narration plays that instead of a voice (ReadAlongService.h).
@@ -81,8 +81,8 @@ class ReadAloudService final : public SessionEngine {
   // Opens a session: closes an open audiobook, takes the audio channel, allocates, and waits in
   // state Loading for the output; the model is read once it is up, in tick(). Returns None when the
   // session opened. An output that cannot work (no bus, no headphones paired) refuses with
-  // OutputFailed before the audiobook is closed. Later problems show in state() (back to Idle) and
-  // lastError(). Needs prepare() to have passed without needsImport().
+  // OutputFailed before the audiobook is closed. Later problems show in the session's state() (back to
+  // Idle) and lastError(). Needs prepare() to have passed without needsImport().
   Error start(const Config& config);
 
   // Queues text to speak. False when the queue is full or no voice session is open. Copies the text.

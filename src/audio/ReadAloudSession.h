@@ -1,8 +1,8 @@
 #pragma once
 
 // Read-aloud (CROSSPOINT_TTS, Metalio only): the one session of the features that read a book aloud
-// through the same audio output as audiobooks. The two never play together, and only one feature's
-// session is open at a time.
+// through the same audio output as audiobooks. A session and an audiobook never play together, and only
+// one feature's session is open at a time.
 //
 // The session (READ_ALOUD) owns what the features share: its state, the transport, the output and its
 // stream, the requests other screens make of the open reader, and the status the screens show. The
@@ -242,7 +242,8 @@ class ReadAloudSession {
   ReaderRequest request_ = ReaderRequest::None;
   LowMemoryFigures lowMemory_;
   // The engine of the session, from open() until releaseEngine(): set in every state but Idle, and while
-  // tasksStuck_. The last engine opened stays for the status getters that read its queue.
+  // tasksStuck_. A voice start that fails after open() leaves it set while Idle. The last engine opened
+  // stays for the status getters that read its queue.
   std::atomic<SessionEngine*> engine_{nullptr};
   std::atomic<SessionEngine*> lastEngine_{nullptr};
 

@@ -138,7 +138,7 @@ void ReadAloudSession::stop() {
   const bool joined = joinTasks();
   state_ = State::Idle;
   revision_++;
-  if (!joined) return;  // a stuck task still uses the buffers; start() or the next claim retries the join
+  if (!joined) return;  // a stuck task still uses the buffers; closeForStart() or the next claim retries the join
   if (wasActive) engine_.load()->logEnd();
   releaseEngine();
   releaseSpeakerIfStopped();

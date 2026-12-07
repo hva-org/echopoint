@@ -45,10 +45,10 @@ MAIN = "src/main.cpp"
 OWNER = "src/audio/AudioOwner.cpp"
 RECORD = "src/audio/AudioSessionRecord.cpp"
 AUDIOBOOK = "src/audio/AudiobookService.cpp"
-READ_ALOUD = "src/audio/ReadAloudService.cpp"
+VOICE = "src/audio/ReadAloudService.cpp"
 NARRATION = "src/audio/ReadAlongService.cpp"
 SESSION = "src/audio/ReadAloudSession.cpp"
-FILES = (MAIN, OWNER, RECORD, AUDIOBOOK, READ_ALOUD, NARRATION, SESSION)
+FILES = (MAIN, OWNER, RECORD, AUDIOBOOK, VOICE, NARRATION, SESSION)
 
 # Comments and string or character literals.
 _NOISE = re.compile(
@@ -426,7 +426,7 @@ def check_9(files):
     problems = []
     for rel, function in (
         (AUDIOBOOK, "AudiobookService::open"),
-        (READ_ALOUD, "ReadAloudService::finishLoading"),
+        (VOICE, "ReadAloudService::finishLoading"),
         (NARRATION, "ReadAlongService::startNarrationSession"),
     ):
         src = files[rel]
@@ -491,7 +491,7 @@ def check_12(files):
 
 # (file, function, the user it claims for, the other feature's user). Point a row at a moved function here.
 START_CHECKS = (
-    (READ_ALOUD, "ReadAloudService::startTts", "ReadAloud", "ReadAlong"),
+    (VOICE, "ReadAloudService::startTts", "ReadAloud", "ReadAlong"),
     (NARRATION, "ReadAlongService::startNarrationSession", "ReadAlong", "ReadAloud"),
 )
 # The call in a start that stops the session that is open.
@@ -777,7 +777,7 @@ bool AudiobookService::open(const std::string& path) {
 
 void AudiobookService::close() { saveProgress(); }
 """,
-    READ_ALOUD: """\
+    VOICE: """\
 Error ReadAloudService::startTts(const Config& requested) {
   const Error closed = READ_ALOUD.closeForStart();
   if (closed != Error::None) return closed;
@@ -1102,7 +1102,7 @@ class PlantedTreeTest(unittest.TestCase):
             9,
             {
                 "audiobook": (AUDIOBOOK, sample, ""),
-                "read aloud": (READ_ALOUD, sample, ""),
+                "read aloud": (VOICE, sample, ""),
                 "narration": (NARRATION, sample, ""),
             },
         )
@@ -1180,12 +1180,12 @@ class PlantedTreeTest(unittest.TestCase):
         self.assertEachOnly(
             13,
             {
-                "voice start claims nothing": (READ_ALOUD, voice, ""),
+                "voice start claims nothing": (VOICE, voice, ""),
                 "narration start claims nothing": (NARRATION, narration, ""),
-                "voice start claims the narration user": (READ_ALOUD, voice, narration),
+                "voice start claims the narration user": (VOICE, voice, narration),
                 "narration start claims the voice user": (NARRATION, narration, voice),
-                "voice start claims both": (READ_ALOUD, voice, voice + narration),
-                "voice start missing": (READ_ALOUD, "ReadAloudService::startTts(", "ReadAloudService::startVoice("),
+                "voice start claims both": (VOICE, voice, voice + narration),
+                "voice start missing": (VOICE, "ReadAloudService::startTts(", "ReadAloudService::startVoice("),
             },
         )
 
@@ -1199,9 +1199,9 @@ class PlantedTreeTest(unittest.TestCase):
         self.assertEachOnly(
             14,
             {
-                "voice start without the close": (READ_ALOUD, close, ""),
+                "voice start without the close": (VOICE, close, ""),
                 "narration start without the close": (NARRATION, close, ""),
-                "voice close after the claim": (READ_ALOUD, close + why + voice, why + voice + close),
+                "voice close after the claim": (VOICE, close + why + voice, why + voice + close),
                 "narration close after the claim": (
                     NARRATION,
                     close + log + why + narration,

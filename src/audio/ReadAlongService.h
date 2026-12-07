@@ -65,8 +65,8 @@ class ReadAlongService final : public SessionEngine {
  public:
   static ReadAlongService& instance();
 
-  // Opens a narration session (closes an open audiobook, takes the audio channel), with the voice's
-  // output refusal. It is Active at once; the reader task reads nothing before the output is up, and
+  // Opens a narration session (closes an open audiobook, takes the audio channel), with the session's
+  // output check. It is Active at once; the reader task reads nothing before the output is up, and
   // nothing plays before narrate().
   Error startNarration(const NarrationConfig& config);
   // Plays from clip `clip` of `spine`, dropping what was playing; null stops. Returns the new
