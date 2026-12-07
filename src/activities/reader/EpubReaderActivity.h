@@ -257,6 +257,9 @@ class EpubReaderActivity final : public ReaderActivity {
   readaloud::ReadAloudReader readAloud;
   // A failed start or an unexpected stop, over the page until dismissed.
   OptionPopup readAloudPopup;
+  // The message is about a pause: it closes when reading goes on, since the reader does not feed the speech
+  // while it is up.
+  bool readAloudPopupEndsOnPlay = false;
   // The settings changed the voice or speed: start again from the sentence being read.
   bool pendingReadAloudRestart = false;
   uint16_t readAloudRestartSpine = 0;
@@ -317,6 +320,9 @@ class EpubReaderActivity final : public ReaderActivity {
   bool watchReadAloud(audiocore::SyncHold hold, bool covered);
   // The watch's figures for the session that ended, once.
   void logReadAloudWatch();
+  // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while
+  // nothing is read: at a pause, or when the session ends with the page shown.
+  void showVoiceNote();
   void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);

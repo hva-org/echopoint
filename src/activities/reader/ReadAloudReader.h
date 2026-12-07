@@ -80,6 +80,8 @@ class ReadAloudReader {
   // A newer unit is playing than the last tick handled: its highlight and page turn are still owed.
   bool behindSpeech() const;
   VoiceId voice() const { return voice_; }
+  // The session's speed, into audiobook::PLAYBACK_SPEEDS. Like voice(), it stays after the session ends.
+  uint8_t speedIndex() const { return config_.speedIndex; }
 
   // Picks the book's narration, or the voice for `epub` and the saved choices and checks its files.
   // `sampleWords` are the words of the displayed page, for choosing the language of an untagged
@@ -112,6 +114,8 @@ class ReadAloudReader {
 
   // The text of a popup for a failed start or an unexpected stop.
   static std::string errorText(Error error, VoiceId voice);
+  // The note that the voice could not keep up at the session's speed, so some sentences were not highlighted.
+  std::string voiceNoteText() const;
   // The sentence highlight is repainted this many times on one page; read and cleared at a turn.
   uint16_t takeHighlightRepaints();
   void countHighlightRepaint() { ++highlightRepaints_; }
