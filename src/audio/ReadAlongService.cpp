@@ -305,7 +305,8 @@ bool ReadAlongService::allocateNarration() {
                                     dma.largestBlockBytes};
   const audiocore::Shortfall shortOf = audiocore::shortfall(have, NARRATION_FLOORS);
   if (shortOf.which != audiocore::MemoryShort::None) {
-    // A session that started here would play under the reader's gates: no highlight, no page turns.
+    // A session that started here would play under the reader's gates: the highlight and the page turns would only
+    // catch up every few seconds.
     narrationShortfall_ = shortOf;
     LOG_ERR("TTS", "Not enough memory for the narration: %s %u KB, needs %u KB", shortName(shortOf.which),
             static_cast<unsigned>(shortOf.haveKb), static_cast<unsigned>(shortOf.needKb));

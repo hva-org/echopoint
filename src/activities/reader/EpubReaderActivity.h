@@ -301,11 +301,8 @@ class EpubReaderActivity final : public ReaderActivity {
   // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
   // the next page paint clears).
   std::atomic<bool> highlightPaintDeferred{false};
-  // When low memory began holding the read-aloud view (0: not held), and whether that was logged.
-  uint32_t readAloudHeldSinceMs = 0;
+  // A low-memory hold of the read-aloud view was logged.
   bool readAloudHeldLogged = false;
-  // Low memory held the view since its last move: the next pass that may move it catches up.
-  bool readAloudViewHeld = false;
   // Whether the read-aloud view may move on this pass; the speech never waits for it.
   audiocore::PaintGate readAloudPaintGate;
   // Whether the highlight keeps up with the speech, for the log; a stall kicks a repaint.
@@ -334,8 +331,11 @@ class EpubReaderActivity final : public ReaderActivity {
   void showReadAloudStatus(bool covered);
   // True when it moved the view or asked for a highlight paint.
   bool applyReadAloudAction(const readaloud::FeatureReader::Action& action, bool covered, bool stacked,
-                            bool displayHeld = false);
-  void requestHighlightPaint(bool waitForSpeech);
+                            bool displayHeld);
+  // True when a paint was asked for; false when the highlight waits.
+  bool requestHighlightPaint(bool waitForSpeech);
+  // The page's highlight moves only with the next page paint (a picture on the 4 Plus).
+  bool highlightWaitsForPagePaint() const;
   bool prepareReadAloudStart(bool mayImport, bool stacked, readaloud::Feature feature);
   void finishReadAloudStart(bool stacked);
   void startReadAloud(readaloud::Feature feature);

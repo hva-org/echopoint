@@ -13,12 +13,20 @@ inline constexpr size_t READER_FREE_GATE = 24 * 1024;
 inline constexpr size_t READER_LARGEST_GATE = 16 * 1024;
 
 // Under either, the reader does not move the read-aloud view at all, and a chapter build during a session waits.
-// The 4 Plus log of 2026-12-08 shows renders and build steps going through at 19.3 KB free and a 10.2 KB
-// largest block; epdiy's only internal-only frame buffer is about 2.5 KB plus a byte per line.
+// A render needs little internal RAM: its large buffers are in PSRAM, and small requests spill there. The floor
+// keeps internal RAM for its other users (audio, the card, the tasks). The 4 Plus log of 2026-12-08 shows renders
+// and build steps going through at 19.3 KB free and a 10.2 KB largest block.
 inline constexpr size_t READER_FREE_FLOOR = 12 * 1024;
 inline constexpr size_t READER_LARGEST_FLOOR = 8 * 1024;
 static_assert(READER_FREE_FLOOR < READER_FREE_GATE && READER_LARGEST_FLOOR < READER_LARGEST_GATE,
               "the floor is under the gate");
+
+constexpr bool underReaderGate(const size_t internalFree, const size_t internalLargest) {
+  return internalFree <= READER_FREE_GATE || internalLargest <= READER_LARGEST_GATE;
+}
+constexpr bool underReaderFloor(const size_t internalFree, const size_t internalLargest) {
+  return internalFree < READER_FREE_FLOOR || internalLargest < READER_LARGEST_FLOOR;
+}
 
 struct HeapFigures {
   size_t internalFree = 0;

@@ -4,7 +4,7 @@ Each check fails when its call disappears from its function:
 (1) EpubReaderActivity::watchReadAloud() counts a start's held sound as owed (READ_ALOUD.waitsForShade()): a held
     start that never gets a unit is released by the stall, so without it the start would stay silent.
 (2) EpubReaderActivity::applyReadAloudAction() settles each unit while the highlight style is Off: without it,
-    every unit stays owed and the style Off logs a stall every 5 s.
+    every unit stays owed and the style Off logs a stall after 5 s.
 (3) EpubReaderActivity::drawReadAloudHighlight() reports the unit it paints (noteShown()): without it, every unit
     stays owed.
 (4) ReadAloudSession::resume() clears the hold: Play after a pause starts a sound whose start was still held.

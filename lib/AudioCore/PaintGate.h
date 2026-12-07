@@ -11,8 +11,8 @@ namespace audiocore {
 
 enum class PaintVerdict : uint8_t {
   Paint,    // above the reader's gate: the view follows as usual
-  CatchUp,  // under the gate for HOLD_RETRY_MS: the view may move once, to the unit read now
-  Hold,     // under the gate, or under the floor: the view waits
+  CatchUp,  // under the gate for HOLD_RETRY_MS since the hold began or the last catch-up: the view may move once
+  Hold,     // under the gate for less than that, or under the floor: the view waits
 };
 
 class PaintGate {
@@ -22,32 +22,46 @@ class PaintGate {
 
   // One reader pass at `nowMs` with the internal heap's free bytes and largest block.
   PaintVerdict decide(const uint32_t nowMs, const size_t internalFree, const size_t internalLargest) {
-    if (internalFree > READER_FREE_GATE && internalLargest > READER_LARGEST_GATE) {
+    if (!underReaderGate(internalFree, internalLargest)) {
       held_ = false;
       return PaintVerdict::Paint;
     }
     if (!held_) {
       held_ = true;
-      sinceMs_ = nowMs;
+      heldSinceMs_ = retrySinceMs_ = nowMs;
+      holdCatchUps_ = 0;
     }
-    if (internalFree < READER_FREE_FLOOR || internalLargest < READER_LARGEST_FLOOR) return PaintVerdict::Hold;
-    return nowMs - sinceMs_ >= HOLD_RETRY_MS ? PaintVerdict::CatchUp : PaintVerdict::Hold;
+    if (!underReaderFloor(internalFree, internalLargest) && nowMs - retrySinceMs_ >= HOLD_RETRY_MS) {
+      return PaintVerdict::CatchUp;
+    }
+    viewOwed_ = true;
+    return PaintVerdict::Hold;
   }
 
   // A CatchUp pass moved the view or asked for a paint: the next one waits HOLD_RETRY_MS again.
   void caughtUp(const uint32_t nowMs) {
-    sinceMs_ = nowMs;
+    retrySinceMs_ = nowMs;
+    holdCatchUps_++;
     catchUps_++;
   }
 
-  bool held() const { return held_; }  // under the gate at the last pass
-  uint32_t catchUps() const { return catchUps_; }
+  // The view waited since it last could move: the next pass that may move it checks the page.
+  bool viewOwed() const { return viewOwed_; }
+  void viewSettled() { viewOwed_ = false; }
+
+  bool held() const { return held_; }                    // under the gate at the last pass
+  uint32_t heldSinceMs() const { return heldSinceMs_; }  // when the current, or last, hold began
+  uint32_t holdCatchUps() const { return holdCatchUps_; }
+  uint32_t catchUps() const { return catchUps_; }  // since clear()
 
   void clear() { *this = PaintGate(); }
 
  private:
   bool held_ = false;
-  uint32_t sinceMs_ = 0;  // the hold's start, or the last catch-up
+  bool viewOwed_ = false;
+  uint32_t heldSinceMs_ = 0;
+  uint32_t retrySinceMs_ = 0;  // the hold's start, or the last catch-up
+  uint32_t holdCatchUps_ = 0;
   uint32_t catchUps_ = 0;
 };
 

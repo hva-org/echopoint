@@ -526,15 +526,16 @@ bool EpubReaderActivity::buildTickHeapGate() {
   // RAM runs out, so internal RAM alone paused builds for good (OnePage). Without PSRAM both are the same.
   const auto heap = HalMemory::getDefaultHeap();
 #endif
-  bool paused =
-      heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP || heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
 #if CROSSPOINT_TTS
-  // A read-aloud session whose output is up keeps its audio channel. A build that finishes frees all it holds,
-  // DMA RAM too, where a paused one keeps it and leaves the highlight waiting: it waits only under the floor.
-  if (READ_ALOUD.holdsOutput()) {
-    paused = heap.freeBytes < audiocore::READER_FREE_FLOOR || heap.largestBlockBytes < audiocore::READER_LARGEST_FLOOR;
-  }
+  // While read aloud plays, its audio output is up. A paused build keeps its memory, DMA RAM too, and the
+  // highlight then waits for it; a finished build frees it. So the build pauses only under the reader's floor.
+  const bool readAloudPlays = READ_ALOUD.outputUp() && !READ_ALOUD.isPaused();
+#else
+  constexpr bool readAloudPlays = false;
 #endif
+  const bool paused = readAloudPlays ? audiocore::underReaderFloor(heap.freeBytes, heap.largestBlockBytes)
+                                     : heap.freeBytes < BACKGROUND_BUILD_MIN_FREE_HEAP ||
+                                           heap.largestBlockBytes < BACKGROUND_BUILD_MIN_MAX_ALLOC;
   if (paused && !buildHeapPaused) {
     LOG_DBG("ERS", "Background build paused: heap free=%u largest=%u", static_cast<unsigned>(heap.freeBytes),
             static_cast<unsigned>(heap.largestBlockBytes));
@@ -3181,9 +3182,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   using Request = readaloud::ReadAloudSession::ReaderRequest;
   if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
-    readAloudHeldSinceMs = 0;  // a hold ends with its session
-    readAloudHeldLogged = false;
-    readAloudViewHeld = false;
+    readAloudHeldLogged = false;  // a hold ends with its session
     logReadAloudWatch();
     return;
   }
@@ -3222,23 +3221,18 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   const audiocore::PaintVerdict paint = readAloudPaintGate.decide(now, freeHeap, largestBlock);
   const bool displayHeld = paint == audiocore::PaintVerdict::Hold;
   if (readAloudPaintGate.held()) {
-    if (readAloudHeldSinceMs == 0) readAloudHeldSinceMs = now == 0 ? 1 : now;  // 0 means not held
-    if (!readAloudHeldLogged &&
-        static_cast<int32_t>(now - readAloudHeldSinceMs) >= static_cast<int32_t>(READ_ALOUD_HELD_LOG_MS)) {
+    if (!readAloudHeldLogged && now - readAloudPaintGate.heldSinceMs() >= READ_ALOUD_HELD_LOG_MS) {
       readAloudHeldLogged = true;
-      LOG_INF("ERS", "Highlight held: low memory, free %lu largest %lu B (needs over %u and %u); speech goes on",
+      LOG_INF("ERS", "Highlight held: low memory, free %lu largest %lu B (needs over %u and %u)",
               static_cast<unsigned long>(freeHeap), static_cast<unsigned long>(largestBlock),
               static_cast<unsigned>(RENDER_MIN_FREE_HEAP), static_cast<unsigned>(BACKGROUND_BUILD_MIN_MAX_ALLOC));
     }
-  } else {
-    if (readAloudHeldLogged) {
-      LOG_INF("ERS", "Highlight resumed after %lu ms held for low memory",
-              static_cast<unsigned long>(now - readAloudHeldSinceMs));
-    }
-    readAloudHeldSinceMs = 0;
+  } else if (readAloudHeldLogged) {
     readAloudHeldLogged = false;
+    LOG_INF("ERS", "Highlight resumed after %lu ms held for low memory, %lu catch-ups",
+            static_cast<unsigned long>(now - readAloudPaintGate.heldSinceMs()),
+            static_cast<unsigned long>(readAloudPaintGate.holdCatchUps()));
   }
-  if (displayHeld) readAloudViewHeld = true;
   // A start's sound, ready and held, goes once the page has shown its first highlight or owes none, and at once
   // while the view cannot move. Under the render lock, a unit noted as shown is on the panel: the render task
   // holds that lock through the refresh.
@@ -3280,27 +3274,39 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   if (!readAloud.active()) return;
   bool moved = applyReadAloudAction(readAloud.tick(readAloudView(covered, displayHeld)), covered, stacked, displayHeld);
-  // After a hold, or a stall, the page may already show the unit read now under a stale highlight.
-  if (!moved && !displayHeld && !covered && (readAloudViewHeld || kickPaint) && readAloud.following() &&
-      readAloud.shadeOwed() && readAloud.highlightStyle() != readaloud::HighlightStyle::Off && section &&
-      !isAtEndOfBook() && section->pageCount > 0) {
-    requestHighlightPaint(/*waitForSpeech=*/false);
-    moved = true;
-  }
-  if (!displayHeld && !covered) readAloudViewHeld = false;
-  if (moved && paint == audiocore::PaintVerdict::CatchUp) {
-    readAloudPaintGate.caughtUp(now);
-    LOG_INF("ERS", "Highlight caught up at low memory: free %lu largest %lu B", static_cast<unsigned long>(freeHeap),
-            static_cast<unsigned long>(largestBlock));
+  const bool pageShown = section && !isAtEndOfBook() && section->pageCount > 0;
+  // The first pass that may move the view after a hold, or after a stall: the page may show the unit read now
+  // under an old highlight, or owe the clean of a pause.
+  if (!displayHeld && !covered && (readAloudPaintGate.viewOwed() || kickPaint)) {
+    if (!moved && pageShown && readAloud.following() && readAloud.shadeOwed() &&
+        readAloud.highlightStyle() != readaloud::HighlightStyle::Off) {
+      if (highlightWaitsForPagePaint()) {
+        readAloud.oweHighlightClean();
+        readAloud.settleShade();
+      } else {
+        moved = requestHighlightPaint(/*waitForSpeech=*/false);
+      }
+    }
+    if (!moved && forcedRefreshPending) {
+      requestUpdate();
+      moved = true;
+    }
+    readAloudPaintGate.viewSettled();
   }
   if (highlightPaintDeferred && !covered && !displayHeld && !READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = false;
     // With no page shown (end of book, an empty chapter, a failed build) there is nothing to move.
-    if (section && !isAtEndOfBook() && section->pageCount > 0) {
+    if (pageShown) {
       // Paused, nothing is spoken: a normal paint, which leaves no fast frame to clean.
       if (!READ_ALOUD.isPaused()) highlightOnlyPending = true;
       requestUpdate();
+      moved = true;
     }
+  }
+  if (moved && paint == audiocore::PaintVerdict::CatchUp) {
+    readAloudPaintGate.caughtUp(now);
+    LOG_DBG("ERS", "Highlight caught up at low memory: free %lu largest %lu B", static_cast<unsigned long>(freeHeap),
+            static_cast<unsigned long>(largestBlock));
   }
   // A pause, once the reader has seen it: nothing is read while the note is up.
   if (!covered && READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::None &&
@@ -3426,20 +3432,26 @@ void EpubReaderActivity::showReadAloudStatus(const bool covered) {
   GUI.drawPopup(renderer, text);
 }
 
+// A picture on the page rules out the fast paint, and a full paint for every sentence holds up the voice on
+// the 4 Plus panel: the highlight stays put until the next page paint, and a pause paints the sentence being
+// read. A start or a paragraph skip still moves it.
+bool EpubReaderActivity::highlightWaitsForPagePaint() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  return lastFullPaint.hasImages && BoardConfig::isMetalioEInk4Plus();
+#else
+  return false;
+#endif
+}
+
 // Loop task: the next paint moves the sentence highlight. With too little speech ready it waits for
 // readAloudTick(), or for any page paint before that.
-void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
-#if FREEINK_DEVICE_METALIO_EINK4_PLUS
-  // A picture on the page rules out the fast paint, and a full paint for every sentence holds up the
-  // voice on this panel: the highlight stays put until the next page paint, and a pause paints the
-  // sentence being read. A start or a paragraph skip still moves it.
-  if (waitForSpeech && lastFullPaint.hasImages && BoardConfig::isMetalioEInk4Plus()) {
+bool EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
+  if (waitForSpeech && highlightWaitsForPagePaint()) {
     highlightPaintDeferred = false;
     readAloud.oweHighlightClean();
     readAloud.settleShade();
-    return;
+    return false;
   }
-#endif
   // The sentence before still waited for speech: it is never shaded, whether this one paints or waits.
   if (waitForSpeech && highlightPaintDeferred) {
     LOG_DBG("ERS", "Highlight skipped a sentence: under %lu ms of speech ready",
@@ -3451,11 +3463,12 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
   if (waitForSpeech && READ_ALOUD.speechBufferBelow(HIGHLIGHT_MIN_READY_MS)) {
     highlightPaintDeferred = true;
     readAloud.settleShade();  // the readiness wait may leave this unit unshaded
-    return;
+    return false;
   }
   highlightPaintDeferred = false;
   highlightOnlyPending = true;
   requestUpdate();
+  return true;
 }
 
 // Caller holds the render lock. Under another screen (`stacked`) nothing is painted or shown: the
@@ -3503,8 +3516,7 @@ bool EpubReaderActivity::applyReadAloudAction(const readaloud::FeatureReader::Ac
     requestUpdate();
     moved = true;
   } else if (action.repaintHighlight && readAloud.highlightStyle() != readaloud::HighlightStyle::Off) {
-    requestHighlightPaint(/*waitForSpeech=*/!action.jumped);
-    moved = true;
+    moved = requestHighlightPaint(/*waitForSpeech=*/!action.jumped);
   }
   // The speech is past the end of a partial cache while the reader is far from it.
   if (action.extendBuild && section && !section->isBuilding() && section->isPartial() && buildViewportWidth > 0 &&

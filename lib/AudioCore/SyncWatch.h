@@ -27,9 +27,8 @@ enum class SyncVerdict : uint8_t {
 
 // The reader's memory gate: which figure holds it, or None.
 constexpr SyncHold readerGateHold(const size_t internalFree, const size_t internalLargest) {
-  if (internalFree <= READER_FREE_GATE) return SyncHold::LowFree;
-  if (internalLargest <= READER_LARGEST_GATE) return SyncHold::LowLargest;
-  return SyncHold::None;
+  if (!underReaderGate(internalFree, internalLargest)) return SyncHold::None;
+  return internalFree <= READER_FREE_GATE ? SyncHold::LowFree : SyncHold::LowLargest;
 }
 
 class SyncWatch {

@@ -62,6 +62,7 @@ void PageFollower::endFollowing() {
 void PageFollower::newGeneration(const uint32_t generation) {
   generation_ = generation;
   movedTo_ = audiocore::NO_UNIT;  // until the first unit of the new generation
+  followPending_ = false;         // a turn that waited was for the old generation's unit
 }
 
 void PageFollower::adoptLayout(const Context& view) {
