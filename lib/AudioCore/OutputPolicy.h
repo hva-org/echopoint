@@ -229,9 +229,14 @@ class OutputPolicy {
 };
 
 inline OutputCause OutputPolicy::refusalAtOnce(const Choice& c) {
-  if (c.output != OutputKind::Bluetooth) return OutputCause::None;
-  if (!c.headphonesOn) return OutputCause::HeadphonesOff;
-  if (!c.haveHeadset) return OutputCause::NoHeadset;
+  switch (c.output) {
+    case OutputKind::Speaker:
+      return OutputCause::None;
+    case OutputKind::Bluetooth:
+      if (!c.headphonesOn) return OutputCause::HeadphonesOff;
+      if (!c.haveHeadset) return OutputCause::NoHeadset;
+      return OutputCause::None;
+  }
   return OutputCause::None;
 }
 
@@ -569,35 +574,42 @@ inline void OutputPolicy::clearRequest(const LinkState next) {
 inline void OutputPolicy::route(const Choice& c, const ModuleFacts& f, const uint32_t now) {
   if (!f.open) {
     issue(Action::Open, LinkState::Closed);
-  } else if (c.output == OutputKind::Speaker) {
-    if (f.halOutput != OutputKind::Speaker) {
-      issue(Action::SpeakerMode, LinkState::Switching);
-    } else if (!f.modeKnown && !f.commandsQueued) {
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (!f.modeKnown) {
-      req_.renewed = true;  // the queued switch sends the speaker commands
-      state_ = LinkState::Switching;
-    } else if (req_.kind == RequestKind::Start && !req_.renewed) {
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (!f.modeSettled) {
-      state_ = LinkState::Switching;
-    } else {
-      enterChecking(now);
-    }
-  } else if (f.halOutput != OutputKind::Bluetooth) {
-    issue(Action::ConnectSaved, LinkState::Switching);
-  } else if (f.headsetReady && f.linkedToSaved) {
-    enterChecking(now);
-  } else if (f.headsetConnected && f.linkedToSaved) {
-    state_ = LinkState::Linked;
-  } else if (f.link == ModuleLink::Connecting) {
-    // The module retries, or a connect of ours is queued: no command of ours yet.
-    state_ = LinkState::Connecting;
-    connectSince_ = now;
-  } else {
-    issue(Action::ConnectSaved, LinkState::Switching);
+    return;
+  }
+  switch (c.output) {
+    case OutputKind::Speaker:
+      if (f.halOutput != OutputKind::Speaker) {
+        issue(Action::SpeakerMode, LinkState::Switching);
+      } else if (!f.modeKnown && !f.commandsQueued) {
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (!f.modeKnown) {
+        req_.renewed = true;  // the queued switch sends the speaker commands
+        state_ = LinkState::Switching;
+      } else if (req_.kind == RequestKind::Start && !req_.renewed) {
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (!f.modeSettled) {
+        state_ = LinkState::Switching;
+      } else {
+        enterChecking(now);
+      }
+      break;
+    case OutputKind::Bluetooth:
+      if (f.halOutput != OutputKind::Bluetooth) {
+        issue(Action::ConnectSaved, LinkState::Switching);
+      } else if (f.headsetReady && f.linkedToSaved) {
+        enterChecking(now);
+      } else if (f.headsetConnected && f.linkedToSaved) {
+        state_ = LinkState::Linked;
+      } else if (f.link == ModuleLink::Connecting) {
+        // The module retries, or a connect of ours is queued: no command of ours yet.
+        state_ = LinkState::Connecting;
+        connectSince_ = now;
+      } else {
+        issue(Action::ConnectSaved, LinkState::Switching);
+      }
+      break;
   }
 }
 
@@ -615,10 +627,15 @@ inline void OutputPolicy::enterChecking(const uint32_t now) {
 inline void OutputPolicy::succeed() {
   if (req_.who != AudioUser::None) {
     state_ = LinkState::Ready;
-    if (chosenSeen_ == OutputKind::Bluetooth) {
-      const auto i = static_cast<uint8_t>(req_.who);
-      readyEpoch_[i] = dropsSeen_;
-      epochSet_[i] = true;
+    switch (chosenSeen_) {
+      case OutputKind::Speaker:
+        break;
+      case OutputKind::Bluetooth: {
+        const auto i = static_cast<uint8_t>(req_.who);
+        readyEpoch_[i] = dropsSeen_;
+        epochSet_[i] = true;
+        break;
+      }
     }
   } else if (toneWanted_) {
     pending_ = Action::PlayTone;
@@ -643,18 +660,21 @@ inline void OutputPolicy::latch(const LinkState s, const OutputCause cause) {
 // Speaker: probe, speaker commands again, probe, wait, probe. Bluetooth: probe, wait, probe, one re-link
 // when it fits the budget, probe.
 inline void OutputPolicy::noClock(const uint32_t now) {
-  if (chosenSeen_ == OutputKind::Speaker) {
-    if (req_.step == 0) {
-      req_.step = 1;
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (req_.step == 1) {
-      req_.step = 2;
-      checkAt_ = now + CHECK_RETRY_MS;
-    } else {
-      latch(LinkState::Failed, OutputCause::NoClock);
-    }
-    return;
+  switch (chosenSeen_) {
+    case OutputKind::Speaker:
+      if (req_.step == 0) {
+        req_.step = 1;
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (req_.step == 1) {
+        req_.step = 2;
+        checkAt_ = now + CHECK_RETRY_MS;
+      } else {
+        latch(LinkState::Failed, OutputCause::NoClock);
+      }
+      return;
+    case OutputKind::Bluetooth:
+      break;
   }
   if (req_.step == 0) {
     req_.step = 1;
@@ -675,9 +695,15 @@ inline bool OutputPolicy::expired(const Choice& c, const ModuleFacts& f, const u
     latch(LinkState::Failed, capCause(f));
     return true;
   }
-  if (c.output == OutputKind::Bluetooth && !c.headphonesOn) {
-    latch(LinkState::Failed, OutputCause::HeadphonesOff);
-    return true;
+  switch (c.output) {
+    case OutputKind::Speaker:
+      break;
+    case OutputKind::Bluetooth:
+      if (!c.headphonesOn) {
+        latch(LinkState::Failed, OutputCause::HeadphonesOff);
+        return true;
+      }
+      break;
   }
   return false;
 }
@@ -729,7 +755,7 @@ inline Action OutputPolicy::tickRequest(const Choice& c, const ModuleFacts& f, c
 }
 
 inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const uint32_t now) {
-  const bool bluetooth = c.output == OutputKind::Bluetooth;
+  const bool bluetooth = c.output == OutputKind::Bluetooth;  // only for the link-loss checks
   const bool linked = f.headsetConnected && f.linkedToSaved;
   switch (state_) {
     case LinkState::Closed:
@@ -739,13 +765,18 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
       if (f.commandsSent != sentAtIssue_) state_ = LinkState::Switching;
       break;
     case LinkState::Switching:
-      if (!bluetooth) {
-        if (!f.commandsQueued && f.modeSettled) enterChecking(now);
-      } else if (linked) {
-        state_ = LinkState::Linked;
-      } else if (!f.commandsQueued) {
-        state_ = LinkState::Connecting;
-        connectSince_ = now;
+      switch (c.output) {
+        case OutputKind::Speaker:
+          if (!f.commandsQueued && f.modeSettled) enterChecking(now);
+          break;
+        case OutputKind::Bluetooth:
+          if (linked) {
+            state_ = LinkState::Linked;
+          } else if (!f.commandsQueued) {
+            state_ = LinkState::Connecting;
+            connectSince_ = now;
+          }
+          break;
       }
       break;
     case LinkState::Connecting: {
@@ -770,7 +801,15 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
       }
       break;
     case LinkState::Checking: {
-      const bool setupReady = bluetooth ? f.headsetReady && f.linkedToSaved : !f.commandsQueued && f.modeSettled;
+      bool setupReady = false;
+      switch (c.output) {
+        case OutputKind::Speaker:
+          setupReady = !f.commandsQueued && f.modeSettled;
+          break;
+        case OutputKind::Bluetooth:
+          setupReady = f.headsetReady && f.linkedToSaved;
+          break;
+      }
       if (bluetooth && (!f.headsetConnected || continueBroken(c, f))) {
         latch(LinkState::Lost, OutputCause::HeadphonesLost);
       } else if (f.halOutput != c.output) {
@@ -790,7 +829,15 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
 }
 
 inline Action OutputPolicy::tickLease(const Choice& c, const ModuleFacts& f) {
-  const bool bluetooth = c.output == OutputKind::Bluetooth;
+  const bool bluetooth = c.output == OutputKind::Bluetooth;  // only for the link-loss checks
+  bool speakerModeReset = false;
+  switch (c.output) {
+    case OutputKind::Speaker:
+      speakerModeReset = !f.modeKnown;
+      break;
+    case OutputKind::Bluetooth:
+      break;
+  }
   if (bluetooth && !c.headphonesOn) {
     latch(LinkState::Failed, OutputCause::HeadphonesOff);
   } else if (bluetooth && (!f.headsetConnected || dropsSince(req_.who, f))) {
@@ -798,7 +845,7 @@ inline Action OutputPolicy::tickLease(const Choice& c, const ModuleFacts& f) {
     latch(LinkState::Lost, OutputCause::HeadphonesLost);
   } else if (f.halOutput != c.output) {
     latch(LinkState::Failed, OutputCause::OutputChanged);
-  } else if (!bluetooth && !f.modeKnown) {
+  } else if (speakerModeReset) {
     // Only HalAudio's late-connect renew changes the speaker mode under a lease.
     latch(LinkState::Failed, OutputCause::SpeakerReset);
   } else if (f.streaming && f.stallMs >= STALL_MS) {
@@ -875,12 +922,17 @@ inline Action OutputPolicy::tickRestoring(const Choice& c, const ModuleFacts& f,
   const bool waiting = !reached(restoreSince_, now, RESTORE_FREE_MS);
   if (waiting && phase_ == PairPhase::Picking && f.headsetConnected && f.linkedToPick) return Action::SavePick;
   if (waiting && f.busy) return Action::None;
-  if (c.output == OutputKind::Speaker && (f.halOutput != OutputKind::Speaker || !f.modeKnown)) {
-    restoreSent_ = true;
-    restoreSince_ = now;
-    return Action::SpeakerMode;
+  switch (c.output) {
+    case OutputKind::Speaker:
+      if (f.halOutput != OutputKind::Speaker || !f.modeKnown) {
+        restoreSent_ = true;
+        restoreSince_ = now;
+        return Action::SpeakerMode;
+      }
+      break;
+    case OutputKind::Bluetooth:
+      break;  // a linked pick stays up and no connect is sent
   }
-  // Bluetooth chosen: a linked pick stays up and no connect is sent.
   return finishRestore(c, f, now);
 }
 

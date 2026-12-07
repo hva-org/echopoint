@@ -26,9 +26,14 @@ inline bool badgeWorking(const LinkState state, const bool requestWorking, const
 }
 
 inline OutputBadge outputBadge(const OutputKind chosen, const bool working, const bool linkedToSaved) {
-  if (chosen == OutputKind::Speaker) return working ? OutputBadge::SpeakerWorking : OutputBadge::Speaker;
-  if (working) return OutputBadge::HeadphonesWorking;
-  return linkedToSaved ? OutputBadge::HeadphonesLinked : OutputBadge::Headphones;
+  switch (chosen) {
+    case OutputKind::Speaker:
+      return working ? OutputBadge::SpeakerWorking : OutputBadge::Speaker;
+    case OutputKind::Bluetooth:
+      if (working) return OutputBadge::HeadphonesWorking;
+      return linkedToSaved ? OutputBadge::HeadphonesLinked : OutputBadge::Headphones;
+  }
+  return OutputBadge::Speaker;
 }
 
 enum class ScreenAction : uint8_t {
@@ -52,14 +57,25 @@ enum class Ask : uint8_t {
 };
 
 inline Ask askBefore(const ScreenAction action, const OutputKind chosen, const bool somethingPlays) {
-  const bool bluetooth = chosen == OutputKind::Bluetooth;
   switch (action) {
     case ScreenAction::HeadphonesOn:
       return Ask::Nothing;
     case ScreenAction::HeadphonesOff:
-      return bluetooth ? Ask::SpeakerTakesOver : Ask::Nothing;
+      switch (chosen) {
+        case OutputKind::Speaker:
+          return Ask::Nothing;
+        case OutputKind::Bluetooth:
+          return Ask::SpeakerTakesOver;
+      }
+      return Ask::Nothing;
     case ScreenAction::Forget:
-      return bluetooth ? Ask::SpeakerTakesOver : Ask::ForgetOnly;
+      switch (chosen) {
+        case OutputKind::Speaker:
+          return Ask::ForgetOnly;
+        case OutputKind::Bluetooth:
+          return Ask::SpeakerTakesOver;
+      }
+      return Ask::ForgetOnly;
     case ScreenAction::ChooseSpeaker:
     case ScreenAction::ChooseBluetooth:
       return somethingPlays ? Ask::PlaybackPauses : Ask::Nothing;
@@ -112,8 +128,13 @@ inline AfterPick afterPick(const LinkState state, const PairPhase phase, const O
   if (phase == PairPhase::Picking) return AfterPick::Wait;
   // A failed pick keeps its text until the user acts or leaves; a new search starts over.
   if (phase != PairPhase::PickSaved) return AfterPick::Done;
-  // With Bluetooth chosen the new headphones are the output already.
-  if (chosen == OutputKind::Bluetooth || !headphonesOn || !haveHeadset) return AfterPick::EndPairing;
+  switch (chosen) {
+    case OutputKind::Speaker:
+      break;
+    case OutputKind::Bluetooth:  // the new headphones are the output already
+      return AfterPick::EndPairing;
+  }
+  if (!headphonesOn || !haveHeadset) return AfterPick::EndPairing;
   return AfterPick::AskUse;
 }
 
@@ -133,7 +154,6 @@ struct ScreenFacts {
 };
 
 inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
-  const bool bluetooth = f.chosen == OutputKind::Bluetooth;
   switch (row) {
     case ScreenRow::Headphones:
     case ScreenRow::Forget:
@@ -141,8 +161,14 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
     case ScreenRow::Output:
       if (!f.busOpen) return RowBlock::NoBus;
       if (f.pairingBusy) return RowBlock::Busy;
-      if (!bluetooth && !f.switchOn) return RowBlock::HeadphonesOff;
-      if (!bluetooth && !f.haveHeadset) return RowBlock::NoHeadset;
+      switch (f.chosen) {
+        case OutputKind::Speaker:
+          if (!f.switchOn) return RowBlock::HeadphonesOff;
+          if (!f.haveHeadset) return RowBlock::NoHeadset;
+          return RowBlock::None;
+        case OutputKind::Bluetooth:
+          return RowBlock::None;
+      }
       return RowBlock::None;
     case ScreenRow::Pair:
       if (!f.busOpen) return RowBlock::NoBus;
@@ -150,13 +176,24 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
       return f.canPair ? RowBlock::None : RowBlock::Busy;
     case ScreenRow::ConnectNow:
       if (!f.busOpen) return RowBlock::NoBus;
-      if (!bluetooth) return RowBlock::SpeakerChosen;
+      switch (f.chosen) {
+        case OutputKind::Speaker:
+          return RowBlock::SpeakerChosen;
+        case OutputKind::Bluetooth:
+          break;
+      }
       if (f.somethingPlays) return RowBlock::Playing;
       return f.linkBusy ? RowBlock::Busy : RowBlock::None;
     case ScreenRow::TestSound:
       if (!f.busOpen) return RowBlock::NoBus;
       if (f.somethingPlays) return RowBlock::Playing;
-      if (bluetooth && !f.haveHeadset) return RowBlock::NoHeadset;
+      switch (f.chosen) {
+        case OutputKind::Speaker:
+          break;
+        case OutputKind::Bluetooth:
+          if (!f.haveHeadset) return RowBlock::NoHeadset;
+          break;
+      }
       return f.linkBusy ? RowBlock::Busy : RowBlock::None;
   }
   return RowBlock::None;
@@ -167,20 +204,40 @@ inline RowBlock rowBlock(const ScreenRow row, const ScreenFacts& f) {
 // stays until a feature's next start, which sets speaker mode again.
 inline bool restoreAtBoot(const OutputKind chosen, const LinkState state, const bool headphonesOn,
                           const bool haveHeadset) {
-  return (headphonesOn || haveHeadset) && chosen == OutputKind::Speaker && state == LinkState::Closed;
+  switch (chosen) {
+    case OutputKind::Speaker:
+      return (headphonesOn || haveHeadset) && state == LinkState::Closed;
+    case OutputKind::Bluetooth:
+      return false;
+  }
+  return false;
 }
 
 // Before a sleep: the module may be in headset mode, linked or connecting, or in a mode unknown since a
 // restart (a powered module keeps its mode across one).
 inline bool parkBeforeSleep(const OutputKind driverOutput, const bool modeKnown, const bool headsetConnected,
                             const bool connecting) {
-  return driverOutput == OutputKind::Bluetooth || !modeKnown || headsetConnected || connecting;
+  bool driverInHeadsetMode = false;
+  switch (driverOutput) {
+    case OutputKind::Speaker:
+      break;
+    case OutputKind::Bluetooth:
+      driverInHeadsetMode = true;
+      break;
+  }
+  return driverInHeadsetMode || !modeKnown || headsetConnected || connecting;
 }
 
 enum class ParkStep : uint8_t { SelectSpeaker, RenewSpeaker };
 // With the driver already on the speaker, selecting it sends nothing; renewing sends the speaker pair.
 inline ParkStep parkStep(const OutputKind driverOutput) {
-  return driverOutput == OutputKind::Bluetooth ? ParkStep::SelectSpeaker : ParkStep::RenewSpeaker;
+  switch (driverOutput) {
+    case OutputKind::Speaker:
+      return ParkStep::RenewSpeaker;
+    case OutputKind::Bluetooth:
+      return ParkStep::SelectSpeaker;
+  }
+  return ParkStep::RenewSpeaker;
 }
 
 }  // namespace audiocore
