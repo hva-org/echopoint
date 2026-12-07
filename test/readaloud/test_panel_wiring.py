@@ -109,8 +109,7 @@ class RevertTest(unittest.TestCase):
                         "openReadAloudPanel(readaloud::Feature::Narration)")
 
     def test_2_start_ignores_the_panel(self):
-        self.assertOnly(2, r"(pendingReadAloudStart = false;\s*)startReadAloud\(feature\);",
-                        r"\1startReadAloud(readAloud.chooseFeature(*epub));")
+        self.assertOnly(2, r"startReadAloud\(feature\);", "startReadAloud(readAloud.chooseFeature(*epub));")
 
     def test_3_prepare_chooses_its_own(self):
         self.assertOnly(3, r"readAloud\.prepare\(\*epub, firstPage, feature\)",

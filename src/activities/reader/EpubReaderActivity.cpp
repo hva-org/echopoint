@@ -63,7 +63,6 @@
 #include "BookAudioPanelActivity.h"
 #include "ReadAloudPageWords.h"
 #include "audio/AudioOutput.h"
-#include "audio/AudioOwner.h"
 #endif
 #include "activities/settings/TextSettingsActivity.h"
 #include "clippings/ClippingText.h"
@@ -3098,33 +3097,6 @@ void EpubReaderActivity::goToReadingPosition() {
   readAloud.resumeFollowing(spine, -1);  // the page it lands on is learned in the next tick
 }
 
-// A start from the control center, on the page shown. It asks first while another feature holds the
-// speaker, as the panels do. Under a message the reader runs no tick, so the question waits for it.
-void EpubReaderActivity::askThenStartReadAloud(const readaloud::Feature feature) {
-  const audiocore::AudioUser holder = AUDIO_OWNER.holder();
-  const audiocore::AudioUser user = readaloud::userOf(feature);
-  if (!audiocore::startNeedsConfirm(holder, user)) {
-    startReadAloud(feature);
-    return;
-  }
-  char text[160];
-  snprintf(text, sizeof(text), tr(STR_TTS_START_STOPS_OTHER), audiobook::userName(holder), audiobook::userName(user));
-  const char* options[2] = {tr(STR_TTS_PANEL_START), tr(STR_CANCEL)};
-  {
-    RenderLock lock;                   // the render task draws an active popup
-    readAloudPopupEndsOnPlay = false;  // a Play elsewhere does not answer it
-    // The choice runs on the main loop without the render lock (OptionPopup::confirmSelection).
-    readAloudPopup.showMessage("", text, options, 2, 0, [this, feature](const int choice) {
-      if (choice == 0 && !readAloud.active()) {
-        startReadAloud(feature);
-      } else {
-        requestUpdate();
-      }
-    });
-  }
-  requestUpdate();
-}
-
 void EpubReaderActivity::openReadAloudPanel(const readaloud::Feature feature) {
   const readaloud::ReadAloudSettings before = SETTINGS.readAloud;
   readaloud::NarrationInfo narration;
@@ -3193,7 +3165,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     }
     if (pendingReadAloudStart) {
       pendingReadAloudStart = false;
-      if (!readAloud.active() && epub) askThenStartReadAloud(readAloud.chooseFeature(*epub));
+      if (!readAloud.active() && epub) startReadAloud(readAloud.chooseFeature(*epub));
       return;
     }
   }
@@ -3298,13 +3270,8 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
   }
   const Request request = READ_ALOUD.takeRequest();
   if (request == Request::Start) {
-    if (!readAloud.active()) {
-      const readaloud::Feature feature = readAloud.chooseFeature(*epub);
-      if (audiocore::startNeedsConfirm(AUDIO_OWNER.holder(), readaloud::userOf(feature))) {
-        pendingReadAloudStart = true;  // it would stop another feature: the page asks first
-      } else if (prepareReadAloudStart(/*mayImport=*/!covered, stacked, feature)) {
-        readAloudStartPhase = StartPhase::Claim;
-      }
+    if (!readAloud.active() && prepareReadAloudStart(/*mayImport=*/!covered, stacked, readAloud.chooseFeature(*epub))) {
+      readAloudStartPhase = StartPhase::Claim;
     }
   } else if (request != Request::None && readAloud.active()) {
     readAloud.skipParagraph(readAloudView(covered), request == Request::Forward);
