@@ -1,10 +1,16 @@
-"""The read-aloud engines stay apart. The voice (Read Aloud, ReadAloudService) and the narration (Read Along,
-ReadAlongService) share only the session (ReadAloudSession) and its output (MarkedPcmOutput). Each check fails
-when a file names a symbol of the other side:
+"""The read-aloud engines stay apart. The voice (Read Aloud: ReadAloudService, and ReadAloudReader in the reader)
+and the narration (Read Along: ReadAlongService and ReadAlongReader) share only the session (ReadAloudSession),
+its output (MarkedPcmOutput) and the page follower (PageFollower). Each check fails when a file names a symbol of
+the other side:
 
-(1) The Read Along files never name the voice (VOICE_SYMBOLS).
-(2) The Read Aloud files never name the narration (NARRATION_SYMBOLS).
+(1) The Read Along service files never name the voice (VOICE_SYMBOLS).
+(2) The Read Aloud service files never name the narration (NARRATION_SYMBOLS).
 (3) The output files name neither feature, nor the session that knows them (OUTPUT_SYMBOLS and both lists).
+(4) The Read Along reader files never name the voice.
+(5) The Read Aloud reader files never name the narration.
+(6) The page follower files name neither feature.
+
+The reader dispatcher (FeatureReader) joins both features and is not checked.
 
 Names are matched as whole identifiers, outside comments and string or character literals.
 """
@@ -17,10 +23,14 @@ ROOT = Path(__file__).resolve().parents[2]
 ALONG = ("src/audio/ReadAlongService.h", "src/audio/ReadAlongService.cpp")
 ALOUD = ("src/audio/ReadAloudService.h", "src/audio/ReadAloudService.cpp")
 OUTPUT = ("src/audio/MarkedPcmOutput.h", "src/audio/MarkedPcmOutput.cpp")
-FILES = ALONG + ALOUD + OUTPUT
+ALONG_READER = ("src/activities/reader/ReadAlongReader.h", "src/activities/reader/ReadAlongReader.cpp")
+ALOUD_READER = ("src/activities/reader/ReadAloudReader.h", "src/activities/reader/ReadAloudReader.cpp")
+FOLLOWER = ("src/activities/reader/PageFollower.h", "src/activities/reader/PageFollower.cpp")
+FILES = ALONG + ALOUD + OUTPUT + ALONG_READER + ALOUD_READER + FOLLOWER
 
 VOICE_SYMBOLS = (
     "ReadAloudService",
+    "ReadAloudReader",
     "READ_ALOUD_VOICE",
     "VoiceId",
     "SpeechItem",
@@ -32,6 +42,8 @@ VOICE_SYMBOLS = (
 )
 NARRATION_SYMBOLS = (
     "ReadAlongService",
+    "ReadAlongReader",
+    "NarrationBook",
     "READ_ALONG",
     "NarrationSpine",
     "NarrationSpinePtr",
@@ -50,6 +62,9 @@ CHECKS = (
     (1, ALONG, VOICE_SYMBOLS, "the voice"),
     (2, ALOUD, NARRATION_SYMBOLS, "the narration"),
     (3, OUTPUT, OUTPUT_SYMBOLS + VOICE_SYMBOLS + NARRATION_SYMBOLS, "a feature or the session"),
+    (4, ALONG_READER, VOICE_SYMBOLS, "the voice"),
+    (5, ALOUD_READER, NARRATION_SYMBOLS, "the narration"),
+    (6, FOLLOWER, VOICE_SYMBOLS + NARRATION_SYMBOLS, "a feature"),
 )
 
 # Comments and string or character literals.
@@ -128,6 +143,40 @@ class MarkedPcmOutput {
     OUTPUT[1]: """\
 void MarkedPcmOutput::stopStream(const audiocore::AudioUser user) { OUTPUT_LINK.stopStream(user); }
 """,
+    ALONG_READER[0]: """\
+// The narration's side of the reader; the voice's is ReadAloudReader.
+class ReadAlongReader {
+  bool narrateFrom(uint16_t spine, uint32_t offset);
+  NarrationBook& narration_;
+};
+""",
+    ALONG_READER[1]: """\
+bool ReadAlongReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
+  follower_.newGeneration(READ_ALONG.narrate(clips, clip));
+  return true;
+}
+""",
+    ALOUD_READER[0]: """\
+// The voice's side of the reader; a narration plays through ReadAlongReader.
+class ReadAloudReader {
+  bool jumpTo(uint16_t spine, uint32_t offset, int minPage);
+  VoiceId voice_ = VoiceId::EnS;
+};
+""",
+    ALOUD_READER[1]: """\
+bool ReadAloudReader::enqueueSentence(const Utterance& sentence, const int page) {
+  return READ_ALOUD_VOICE.enqueue(item);
+}
+""",
+    FOLLOWER[0]: """\
+// Follows the voice (ReadAloudReader) or the narration (ReadAlongReader).
+class PageFollower {
+  void newGeneration(uint32_t generation);
+};
+""",
+    FOLLOWER[1]: """\
+void PageFollower::newGeneration(const uint32_t generation) { generation_ = generation; }
+""",
 }
 
 
@@ -183,6 +232,37 @@ class PlantedTreeTest(unittest.TestCase):
         for name, change in cases.items():
             with self.subTest(case=name):
                 self.assertOnly(3, planted(*change))
+
+    def test_4_read_along_reader_names_the_voice(self):
+        cases = {
+            "calls the voice": (ALONG_READER[1], "  return true;\n", "  READ_ALOUD_VOICE.flush();\n  return true;\n"),
+            "holds the voice reader": (ALONG_READER[0], "  NarrationBook& narration_;\n", "  ReadAloudReader& aloud_;\n"),
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                self.assertOnly(4, planted(*change))
+
+    def test_5_read_aloud_reader_names_the_narration(self):
+        cases = {
+            "calls the narration": (ALOUD_READER[1], "return READ_ALOUD_VOICE.enqueue(item);",
+                                    "return READ_ALONG.narrate(nullptr, 0) != 0;"),
+            "holds the narration": (ALOUD_READER[0], "  VoiceId voice_ = VoiceId::EnS;\n",
+                                    "  NarrationBook* narration_ = nullptr;\n"),
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                self.assertOnly(5, planted(*change))
+
+    def test_6_follower_names_a_feature(self):
+        cases = {
+            "asks the voice": (FOLLOWER[1], "{ generation_ = generation; }",
+                               "{ generation_ = READ_ALOUD_VOICE.flush(); }"),
+            "holds a feeder": (FOLLOWER[0], "  void newGeneration(uint32_t generation);\n",
+                               "  void newGeneration(uint32_t generation);\n  ReadAlongReader* along_ = nullptr;\n"),
+        }
+        for name, change in cases.items():
+            with self.subTest(case=name):
+                self.assertOnly(6, planted(*change))
 
 
 class RepositoryTest(unittest.TestCase):

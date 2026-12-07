@@ -475,7 +475,7 @@ bool FrontlightPanelActivity::refreshReadAloud() {
     stateText = paused ? tr(STR_AUDIOBOOK_PAUSED) : tr(STR_AUDIOBOOK_PLAYING);
   }
   // A session names its feature. The idle card names none: its Play starts the feature
-  // EpubReaderActivity chooses (ReadAloudReader::chooseFeature).
+  // EpubReaderActivity chooses (FeatureReader::chooseFeature).
   const readaloud::Feature feature = READ_ALOUD.feature();
   const char* title = active ? audiobook::userName(readaloud::userOf(feature)) : tr(STR_TTS_LISTEN_BOOK);
   char line[sizeof(readAloudLine)];

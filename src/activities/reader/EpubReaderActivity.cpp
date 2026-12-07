@@ -2867,11 +2867,11 @@ void EpubReaderActivity::renderStatusBar() const {
 
 #if CROSSPOINT_TTS
 // ---------------------------------------------------------------------------
-// Read aloud. The session and sentence logic is in ReadAloudReader; this is the glue to the page.
+// Read aloud. The session and sentence logic is in FeatureReader; this is the glue to the page.
 // ---------------------------------------------------------------------------
 
-readaloud::ReadAloudReader::Context EpubReaderActivity::readAloudView(const bool covered) const {
-  readaloud::ReadAloudReader::Context view;
+readaloud::FeatureReader::Context EpubReaderActivity::readAloudView(const bool covered) const {
+  readaloud::FeatureReader::Context view;
   view.section = section.get();
   view.spine = currentSpineIndex;
   view.page = section ? section->currentPage : -1;
@@ -2900,7 +2900,7 @@ void EpubReaderActivity::showReadAloudMessage(const std::string& text, const boo
 }
 
 void EpubReaderActivity::showReadAloudError(const readaloud::Error error, const bool repaint) {
-  showReadAloudMessage(readaloud::ReadAloudReader::errorText(error, readAloud.voice()), repaint);
+  showReadAloudMessage(readaloud::FeatureReader::errorText(error, readAloud.voice()), repaint);
 }
 
 // The More panel is open while reading starts, pauses, resumes or ends under it (the control center, the
@@ -3450,9 +3450,9 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
 
 // Caller holds the render lock. Under another screen (`stacked`) nothing is painted or shown: the
 // reader paints the page when it is on top again. Under the toolbar the view does not move either.
-void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, const bool covered,
+void EpubReaderActivity::applyReadAloudAction(const readaloud::FeatureReader::Action& action, const bool covered,
                                               const bool stacked) {
-  using Show = readaloud::ReadAloudReader::Action::Show;
+  using Show = readaloud::FeatureReader::Action::Show;
   // With the style Off no highlight is drawn: each unit the reader moved to needs none.
   if (readAloud.highlightStyle() == readaloud::HighlightStyle::Off) readAloud.settleShade();
   if (action.clean) {

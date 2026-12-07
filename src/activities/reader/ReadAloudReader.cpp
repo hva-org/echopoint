@@ -3,12 +3,9 @@
 #if CROSSPOINT_TTS
 
 #include <Arduino.h>
-#include <ClipWalker.h>
 #include <GfxRenderer.h>
 #include <I18n.h>
 #include <Logging.h>
-#include <MediaOverlay.h>
-#include <PcmPipeline.h>
 #include <Txt.h>
 
 #include <algorithm>
@@ -17,7 +14,6 @@
 
 #include "CrossPointSettings.h"
 #include "ReadAloudPageWords.h"
-#include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
 #include "components/UITheme.h"
 
@@ -95,26 +91,9 @@ void showImportProgress(const uint8_t percent, void* user) {
 
 }  // namespace
 
-HighlightStyle ReadAloudReader::highlightStyle() const { return highlightFor(SETTINGS.readAloud, feature()); }
-
-Feature ReadAloudReader::chooseFeature(const Epub& epub) {
-  return defaultFeature(started_, lastStarted_, narration_.inspect(epub).status == NarrationInfo::Status::Ready);
-}
-
-Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords, const Feature feature) {
+Error ReadAloudReader::prepare(const Epub& epub, const std::vector<Word>& sampleWords, const uint8_t speedIndex) {
   const ReadAloudSettings& settings = SETTINGS.readAloud;
-  narrated_ = feature == Feature::Narration;
-  config_.speedIndex = speedFor(settings, feature);
-  if (narrated_) {
-    // Never the voice instead: the panel offers no Start for narration that cannot play.
-    const NarrationInfo::Status status = narration_.inspect(epub).status;
-    if (status != NarrationInfo::Status::Ready) {
-      LOG_ERR("TTS", "The narration cannot play: status %u", static_cast<unsigned>(status));
-      return status == NarrationInfo::Status::AudioUnsupported ? Error::NarrationAudioUnsupported
-                                                               : Error::NarrationUnreadable;
-    }
-    return Error::None;
-  }
+  config_.speedIndex = speedIndex;
   const Voice language = settings.voiceChoice == VoiceChoice::Auto ? chooseLanguage(epub, sampleWords) : Voice::Unknown;
   voice_ = pickVoice(settings.voiceChoice, settings.size, language);
   config_.voice = voice_;
@@ -137,36 +116,10 @@ Error ReadAloudReader::importWordList(GfxRenderer& renderer) {
   return error;
 }
 
-void ReadAloudReader::takeSpeaker() {
-  // The last prepare()'s feature: no session is open yet, so READ_ALOUD.feature() would give the voice.
-  AUDIO_OWNER.claim(userOf(feature()));
-  if (!OUTPUT_LINK.open()) LOG_ERR("TTS", "Audio bus did not open");  // start() reports it
-}
-
-Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const Context& view,
-                             const uint16_t spine, const uint32_t offset, const int minPage) {
-  stop();
-  Error error = Error::None;
-  if (narrated_) {
-    NarrationConfig narration;
-    narration.bookPath = epub->getPath();
-    narration.tracks = narration_.tracks();
-    narration.speedIndex = config_.speedIndex;
-    error = READ_ALONG.startNarration(narration);
-  } else {
-    error = READ_ALOUD_VOICE.start(config_);
-  }
-  if (error != Error::None) {
-    LOG_ERR("TTS", "Read aloud did not start: error %u", static_cast<unsigned>(error));
-    return error;
-  }
-
-  READ_ALOUD.setBookPath(epub->getPath());
-  started_ = true;  // the control center's Play keeps this feature
-  lastStarted_ = feature();
+void ReadAloudReader::begin(const std::shared_ptr<Epub>& epub, GfxRenderer& renderer, const uint16_t spine,
+                            const uint32_t offset, const int minPage) {
   epub_ = epub;
   renderer_ = &renderer;
-  startFollowing(view, READ_ALOUD.generation());
   jumped_ = true;
   endOfBook_ = false;
   cursorSpine_ = spine;
@@ -179,24 +132,9 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
   lastPlayingId_ = 0;
   loggedWaitSpine_ = -1;
   loggedFailedPage_ = -1;
-  LOG_INF("TTS", "Reading starts at chapter %u offset %u, view chapter %d page %d%s",
-          static_cast<unsigned>(cursorSpine_), static_cast<unsigned>(cursorOffset_), view.spine, view.page,
-          narrated_ ? " (narration)" : "");
-  if (narrated_ && !narrateFrom(spine, offset)) {
-    stop();
-    return Error::NarrationEnded;
-  }
-  return Error::None;
-}
-
-void ReadAloudReader::stop() {
-  if (!active()) return;
-  READ_ALOUD.stop();
-  finish();
 }
 
 void ReadAloudReader::finish() {
-  endFollowing();
   jumped_ = false;
   ringCount_ = ringNext_ = 0;
   endOfBook_ = false;
@@ -204,74 +142,12 @@ void ReadAloudReader::finish() {
   renderer_ = nullptr;
   std::vector<Word>().swap(words_);
   std::vector<Utterance>().swap(sentences_);
-  held_.clear();
-}
-
-std::string ReadAloudReader::errorText(const Error error, const VoiceId voice) {
-  char text[200];
-  switch (error) {
-    case Error::None:
-      return {};
-    case Error::VoiceFileMissing:
-      snprintf(text, sizeof(text), tr(STR_TTS_ERR_VOICE_MISSING), ReadAloudService::voiceFileName(voice));
-      return text;
-    case Error::LexiconFileMissing:
-      return tr(STR_TTS_ERR_WORD_LIST_MISSING);
-    case Error::LexiconImportFailed:
-      return tr(STR_TTS_ERR_WORD_LIST_IMPORT);
-    case Error::NotEnoughMemory:
-      return tr(STR_TTS_ERR_MEMORY);
-    case Error::NarrationNoMemory: {
-      // A refused start says by how much; a failure while playing has no such figure.
-      const audiocore::Shortfall shortfall = READ_ALONG.narrationShortfall();
-      if (shortfall.which == audiocore::MemoryShort::None) return tr(STR_TTS_ERR_NARRATION_MEMORY);
-      snprintf(text, sizeof(text),
-               shortfall.largestBlock() ? tr(STR_TTS_ERR_NARRATION_BLOCK_KB) : tr(STR_TTS_ERR_NARRATION_MEMORY_KB),
-               static_cast<unsigned>(shortfall.haveKb), static_cast<unsigned>(shortfall.needKb));
-      return text;
-    }
-    case Error::EngineInitFailed:
-      return tr(STR_TTS_ERR_ENGINE);
-    case Error::NarrationUnreadable:
-      return tr(STR_TTS_ERR_NARRATION_UNREADABLE);
-    case Error::NarrationAudioUnsupported:
-      return tr(STR_TTS_ERR_NARRATION_AUDIO);
-    case Error::LowMemory: {
-      const auto held = READ_ALOUD.lowMemoryFigures();
-      snprintf(text, sizeof(text), tr(STR_TTS_ERR_LOW_MEMORY), static_cast<unsigned>(held.freeKb),
-               static_cast<unsigned>(held.largestKb));
-      return text;
-    }
-    case Error::NarrationEnded:
-      return tr(STR_TTS_ERR_NARRATION_ENDED);
-    case Error::ShadingStalled:
-      return tr(STR_TTS_ERR_SHADING_STALLED);
-    case Error::OutputFailed:
-      break;
-  }
-  // The output's own reason, in full.
-  text[0] = '\0';
-  OUTPUT_LINK.causeText(READ_ALOUD.outputCause(), audiobook::TextForm::Long, text, sizeof(text));
-  return text;
-}
-
-std::string ReadAloudReader::voiceNoteText() const {
-  char text[200];
-  snprintf(text, sizeof(text), isVoiceSizeM(voice_) ? tr(STR_TTS_NOTE_VOICE_M) : tr(STR_TTS_NOTE_VOICE_S),
-           static_cast<double>(audiobook::playbackSpeed(config_.speedIndex)));
-  return text;
 }
 
 // ---------------------------------------------------------------------------
 // Reading position
 
-bool ReadAloudReader::readingPosition(uint16_t& spine, uint32_t& offset) const {
-  if (!active()) return false;
-  if (hasPlaying()) {
-    spine = playing().spine;
-    offset = playing().start;
-    return known(offset);
-  }
+bool ReadAloudReader::position(uint16_t& spine, uint32_t& offset) const {
   if (ringCount_ > 0) {
     const Meta& oldest = ring_[(ringNext_ + META_RING - ringCount_) % META_RING];
     spine = oldest.spine;
@@ -300,33 +176,12 @@ void ReadAloudReader::remember(const Meta& meta) {
 // ---------------------------------------------------------------------------
 // Tick
 
-ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
-  Action action;
-  if (!active()) return action;
-  adoptLayout(view);
-
-  // The service ended the session: an audiobook started, the control center closed it, or something
-  // failed. A lost output only pauses a session, so it is not why one ended.
-  if (!READ_ALOUD.isActive()) {
-    action.stopped = true;
-    action.clean = takeHighlightRepaints() > 0;
-    action.error = isPauseReason(READ_ALOUD.lastError()) ? Error::None : READ_ALOUD.lastError();
-    if (narrated_ && action.error == Error::NarrationAudioUnsupported) narration_.markAudioUnsupported();
-    LOG_INF("TTS", "The session ended outside the reader (error %u)", static_cast<unsigned>(action.error));
-    finish();
-    return action;
-  }
-  checkView(view, action);
-  if (narrated_) {
-    narrationTick(view, action);
-    return action;
-  }
-
+void ReadAloudReader::tick(const Context& view, Action& action) {
   // The sentence that is being spoken now.
   const Playing playing = READ_ALOUD.playing();
-  if (playing.valid && playing.gen == generation() && playing.id != lastPlayingId_) {
+  if (playing.valid && playing.gen == follower_.generation() && playing.id != lastPlayingId_) {
     lastPlayingId_ = playing.id;
-    if (const Meta* meta = find(playing.id)) showPlaying(*meta, view, action);
+    if (const Meta* meta = find(playing.id)) follower_.showPlaying(*meta, view, action);
   }
 
   // The sentences after it.
@@ -335,14 +190,13 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
       LOG_INF("TTS", "End of the book");
       READ_ALOUD.stop();
       action.stopped = true;
-      action.clean = takeHighlightRepaints() > 0;
-      finish();
+      action.clean = follower_.takeHighlightRepaints() > 0;
     }
-    return action;
+    return;
   }
   // A feed that had to wait (page not built, sentence runs on) loads pages from the card: not
   // again every frame.
-  if (feedWaiting_ && millis() - feedWaitMs_ < FEED_RETRY_MS) return action;
+  if (feedWaiting_ && millis() - feedWaitMs_ < FEED_RETRY_MS) return;
   feedWaiting_ = false;
   for (int pass = 0; pass < 4 && action.show != Action::Show::Spine; ++pass) {
     const int room = MAX_QUEUED - READ_ALOUD.outstanding();
@@ -363,18 +217,15 @@ ReadAloudReader::Action ReadAloudReader::tick(const Context& view) {
     const Meta first = ring_[(ringNext_ + META_RING - ringCount_) % META_RING];
     lastPlayingId_ = first.id;
     action.jumped = true;
-    showPlaying(first, view, action);
+    follower_.showPlaying(first, view, action);
   }
-  return action;
 }
 
 // ---------------------------------------------------------------------------
 // Paragraph skip
 
-bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
-  uint16_t spine = 0;
-  uint32_t from = 0;
-  if (!active() || !readingPosition(spine, from)) return false;
+bool ReadAloudReader::skipTarget(const Context& view, const bool forward, const uint16_t spine, const uint32_t from,
+                                 uint32_t& target, int& minPage) {
   std::optional<Section> other;
   Section* section = view.section && view.spine == spine ? view.section : nullptr;
   if (!section) {
@@ -404,8 +255,8 @@ bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
   sentences_.clear();
   uint32_t ids = 0;  // the sentences are only looked at
   splitUtterances(words_.data(), words_.size(), /*inputEndsChapter=*/true, MAX_CODEPOINTS, spine, ids, sentences_);
-  uint32_t target = paragraphSkipTarget(sentences_, from, forward);
-  int minPage = 0;
+  target = paragraphSkipTarget(sentences_, from, forward);
+  minPage = 0;
   if (!known(target)) {
     if (forward && last + 1 >= pageCount && !section->isBuilding() && !section->isPartial()) {
       // The chapter's last paragraph: past its last page, so the feeder goes on to the next chapter.
@@ -423,12 +274,11 @@ bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
   }
   LOG_INF("TTS", "Skip %s: chapter %u offset %u -> %u", forward ? "forward" : "back", static_cast<unsigned>(spine),
           static_cast<unsigned>(from), static_cast<unsigned>(target));
-  return jumpTo(spine, target, minPage);
+  return true;
 }
 
 bool ReadAloudReader::jumpTo(const uint16_t spine, const uint32_t offset, const int minPage) {
-  if (narrated_) return narrateFrom(spine, offset);
-  newGeneration(READ_ALOUD_VOICE.flush());
+  follower_.newGeneration(READ_ALOUD_VOICE.flush());
   cursorSpine_ = spine;
   cursorOffset_ = offset;
   setPageMin(minPage);
@@ -503,7 +353,7 @@ ReadAloudReader::Feed ReadAloudReader::feedFrom(Section& section, const bool com
   const int pageCount = section.pageCount;
   if (pageCount <= 0) return complete ? Feed::ChapterDone : Feed::Wait;
   // Page numbers from another layout (a font or orientation change) mean nothing here.
-  if (cursorPageLayout_ != layout()) cursorPageMin_ = 0;
+  if (cursorPageLayout_ != follower_.layout()) cursorPageMin_ = 0;
 
   // The page that holds the cursor. An offset past the built pages starts at the last built one.
   const auto holder = section.getPageForVisibleTextOffset(cursorOffset_);
@@ -600,9 +450,10 @@ bool ReadAloudReader::advanceChapter(const Context& view, Action& action) {
     // The reader builds a chapter only for the page it shows. Following, the page goes to the
     // chapter once what was queued is read (the pause is the build); otherwise it waits. A covered
     // page cannot be shown: it waits too.
-    if (following() && !view.covered && view.section && view.spine == cursorSpine_ && READ_ALOUD.outstanding() == 0) {
+    if (follower_.following() && !view.covered && view.section && view.spine == cursorSpine_ &&
+        READ_ALOUD.outstanding() == 0) {
       LOG_INF("TTS", "Chapter %d is not built: showing it so it builds", next);
-      showChapter(next, action);
+      follower_.showChapter(next, action);
     } else {
       if (loggedWaitSpine_ != next) {
         loggedWaitSpine_ = next;
@@ -619,133 +470,20 @@ bool ReadAloudReader::advanceChapter(const Context& view, Action& action) {
 
 bool ReadAloudReader::openCached(Section& section, const int spine, const ReaderRenderSpec& spec) {
   // A failed open takes the storage lock and logs: do not repeat it every frame.
-  if (missSpine_ == spine && missLayout_ == layout() && millis() - missMs_ < MISS_RETRY_MS) return false;
+  if (missSpine_ == spine && missLayout_ == follower_.layout() && millis() - missMs_ < MISS_RETRY_MS) return false;
   if (section.loadSectionFile(spec)) {
     if (missSpine_ == spine) missSpine_ = -1;
     return true;
   }
   missSpine_ = spine;
-  missLayout_ = layout();
+  missLayout_ = follower_.layout();
   missMs_ = millis();
   return false;
 }
 
 void ReadAloudReader::setPageMin(const int page) {
   cursorPageMin_ = page;
-  cursorPageLayout_ = layout();
-}
-
-// ---------------------------------------------------------------------------
-// Narration
-
-ReadAloudReader::Meta ReadAloudReader::clipMeta(const NarrationSpine& spine, const uint32_t clip) {
-  const mediaoverlay::Clip& c = spine.clips[clip];
-  Meta meta;
-  meta.id = mediaoverlay::clipId(spine.spine, clip);
-  meta.spine = spine.spine;
-  meta.start = c.start;
-  meta.end = c.end;
-  // Audio that matched no sentence: a position to follow, never a highlight.
-  meta.silence = (c.flags & mediaoverlay::CLIP_FOUND) == 0;
-  return meta;
-}
-
-NarrationSpinePtr ReadAloudReader::heldSpine(const int spine) const {
-  for (const auto& held : held_) {
-    if (held->spine == spine) return held;
-  }
-  return nullptr;
-}
-
-bool ReadAloudReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
-  for (int s = narration_.narratedFrom(spine); s >= 0; s = narration_.narratedFrom(s + 1)) {
-    NarrationSpinePtr clips = heldSpine(s);
-    if (!clips) clips = narration_.loadSpine(*epub_, s);
-    if (!clips) continue;  // a chapter whose narration cannot be read is skipped
-    const uint32_t clip = s == spine ? mediaoverlay::clipAtOffset(clips->clips, clips->count, offset) : 0;
-    if (clip >= clips->count) continue;  // past the chapter's last clip
-    // Only this chapter and the next narrated one are kept: a skip within the chapter keeps both.
-    const int next = narration_.narratedFrom(s + 1);
-    held_.erase(std::remove_if(held_.begin(), held_.end(),
-                               [s, next](const NarrationSpinePtr& h) { return h->spine != s && h->spine != next; }),
-                held_.end());
-    if (!heldSpine(s)) held_.insert(held_.begin(), clips);
-    answeredAfter_ = -1;
-    nextSearch_ = -1;
-    newGeneration(READ_ALONG.narrate(clips, clip));
-    jumpMeta_ = clipMeta(*clips, clip);
-    cursorSpine_ = jumpMeta_.spine;
-    cursorOffset_ = jumpMeta_.start;
-    jumped_ = true;
-    LOG_INF("TTS", "Narration from chapter %d clip %u (offset %u)", s, static_cast<unsigned>(clip),
-            static_cast<unsigned>(jumpMeta_.start));
-    return true;
-  }
-  LOG_INF("TTS", "No narration from chapter %u offset %u on", static_cast<unsigned>(spine),
-          static_cast<unsigned>(offset));
-  return false;
-}
-
-void ReadAloudReader::narrationTick(const Context& view, Action& action) {
-  // After a start or a skip the highlight and the view move at once, also while paused.
-  if (jumped_) {
-    jumped_ = false;
-    lastPlayingId_ = jumpMeta_.id;
-    action.jumped = true;
-    showPlaying(jumpMeta_, view, action);
-  }
-
-  const Playing playing = READ_ALOUD.playing();
-  if (playing.valid && playing.gen == generation() && playing.id != lastPlayingId_) {
-    lastPlayingId_ = playing.id;
-    const uint16_t spine = mediaoverlay::clipIdSpine(playing.id);
-    const uint32_t clip = mediaoverlay::clipIdIndex(playing.id);
-    // The chapters before the one playing are done.
-    held_.erase(
-        std::remove_if(held_.begin(), held_.end(), [spine](const NarrationSpinePtr& s) { return s->spine < spine; }),
-        held_.end());
-    const NarrationSpinePtr held = heldSpine(spine);
-    if (held && clip < held->count) {
-      const Meta meta = clipMeta(*held, clip);
-      if (meta.silence) {
-        moveSilently(meta);
-      } else {
-        showPlaying(meta, view, action);
-      }
-    }
-  }
-
-  // The service asks for the chapter after the one it started: built now, minutes ahead. One
-  // chapter is parsed per tick, so chapters that fail to load do not hold up the main loop.
-  const int32_t after = READ_ALONG.narrationWantsNextAfter();
-  if (after >= 0 && after != answeredAfter_) {
-    if (nextSearch_ <= after) nextSearch_ = after + 1;
-    const int s = narration_.narratedFrom(nextSearch_);
-    NarrationSpinePtr next = s >= 0 ? heldSpine(s) : nullptr;
-    if (s >= 0 && !next) next = narration_.loadSpine(*epub_, s);
-    if (next || s < 0) {
-      answeredAfter_ = after;
-      nextSearch_ = -1;
-      if (next && !heldSpine(next->spine)) held_.push_back(next);
-      READ_ALONG.queueNextSpine(generation(), after, next);
-    } else {
-      nextSearch_ = s + 1;  // that chapter is skipped
-    }
-  }
-
-  // The last clip of the last chapter was heard, or the narration failed (its error is shown).
-  if (READ_ALOUD.outstanding() == 0) {
-    const Error error = READ_ALOUD.lastError();
-    if (error != Error::None && !isPauseReason(error)) {
-      action.error = error;
-      if (error == Error::NarrationAudioUnsupported) narration_.markAudioUnsupported();
-    }
-    LOG_INF("TTS", "End of the narration (error %u)", static_cast<unsigned>(action.error));
-    READ_ALOUD.stop();
-    action.stopped = true;
-    action.clean = takeHighlightRepaints() > 0;
-    finish();
-  }
+  cursorPageLayout_ = follower_.layout();
 }
 
 }  // namespace readaloud

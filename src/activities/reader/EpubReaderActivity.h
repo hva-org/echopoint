@@ -24,7 +24,7 @@
 #include <ShadeOwed.h>
 #include <SyncWatch.h>
 
-#include "ReadAloudReader.h"
+#include "FeatureReader.h"
 #endif
 
 class EpubReaderActivity final : public ReaderActivity {
@@ -254,8 +254,8 @@ class EpubReaderActivity final : public ReaderActivity {
   bool drawClippingHighlights(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
   void renderStatusBar() const;
 #if CROSSPOINT_TTS
-  // --- Read aloud: the session state and the sentence logic are in ReadAloudReader. ---
-  readaloud::ReadAloudReader readAloud;
+  // --- Read aloud: the session state and the sentence logic are in FeatureReader. ---
+  readaloud::FeatureReader readAloud;
   // A failed start or an unexpected stop, over the page until dismissed.
   OptionPopup readAloudPopup;
   // The message is about a pause: it closes when reading goes on, since the reader does not feed the speech
@@ -314,7 +314,7 @@ class EpubReaderActivity final : public ReaderActivity {
     bool inverted = false;
     bool hasImages = false;
   } lastFullPaint;
-  readaloud::ReadAloudReader::Context readAloudView(bool covered) const;
+  readaloud::FeatureReader::Context readAloudView(bool covered) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
   // Feeds the highlight watch one pass; its verdict asks for a pause.
@@ -330,7 +330,7 @@ class EpubReaderActivity final : public ReaderActivity {
   // nothing is read: at a pause, or when the session ends with the page shown.
   void showVoiceNote();
   void showReadAloudStatus(bool covered);
-  void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
+  void applyReadAloudAction(const readaloud::FeatureReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);
   bool prepareReadAloudStart(bool mayImport, bool stacked, readaloud::Feature feature);
   void finishReadAloudStart(bool stacked);
