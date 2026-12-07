@@ -46,6 +46,20 @@ size_t chapterAt(const ChapterMark* chapters, size_t count, uint16_t track, uint
 // chapter; 0 when the length is unknown.
 uint64_t chapterSeekOffsetMs(uint64_t lengthMs, int32_t permille);
 
+// True when the seek failed, or when a resume to `wantedMs` stopped at the end
+// of a shorter track, which would end at once and lose the place. A place or a
+// duration of 0 never counts as stopped at the end.
+bool placeUnreachable(bool seekOk, bool resume, uint64_t wantedMs, uint64_t actualMs, uint64_t durationMs);
+
+// Where Play starts after a failed resume: the start of the last chapter in
+// `track` at or before `failedMs` that begins before the track's end
+// (`durationMs`, 0 when unknown). Otherwise the start of the track.
+uint64_t restartAfterFailedSeek(const ChapterMark* chapters, size_t count, uint16_t track, uint64_t failedMs,
+                                uint64_t durationMs);
+
+// "4:05", or "1:04:05" from an hour on.
+void formatClock(char* out, size_t size, uint64_t ms);
+
 // Whole minutes for the chapter time labels. Elapsed rounds down and the
 // length up, and the time left is their difference, so both labels change
 // once a minute, together, and add up to the length. The time left can read

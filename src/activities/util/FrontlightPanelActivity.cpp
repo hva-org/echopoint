@@ -366,8 +366,9 @@ bool FrontlightPanelActivity::refreshAudio(const bool endDrag) {
     title = AUDIOBOOK.title();
     char state[64];
     audiobook::playbackStateText(next, state, sizeof(state));
-    if (next.waitingForOutput || next.outputCause != audiocore::OutputCause::None) {
-      // The output's countdown or reason takes the whole line.
+    if (next.waitingForOutput || next.outputCause != audiocore::OutputCause::None ||
+        next.problem != audiobook::PlaybackProblem::None) {
+      // The output's countdown, its reason or a playback problem takes the whole line.
       snprintf(line, sizeof(line), "%s", state);
     } else {
       char chapter[32];

@@ -133,7 +133,9 @@ TEST(Mp4Reader, SeekLandsOnSampleBoundary) {
 
   ASSERT_TRUE(f.reader.seekMs(0, actual));
   EXPECT_EQ(actual, 0u);
+  // Past the end the seek succeeds at the end, and the track ends: a resume there must be judged a failure.
   ASSERT_TRUE(f.reader.seekMs(99999, actual));
+  EXPECT_EQ(actual, f.reader.durationMs());
   EXPECT_EQ(f.reader.nextPacket(buf, sizeof(buf), startMs), 0);
 }
 
