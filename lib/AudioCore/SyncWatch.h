@@ -45,9 +45,9 @@ class SyncWatch {
     uint32_t longestMs = 0;
   };
 
-  // One pass at `nowMs`. `owed`: a unit is read (or, before the sound, the session starts at one) whose
-  // highlight is neither on the page nor known to need none. `exempt`: the highlight need not follow (the
-  // reader does not follow, the page is covered or not loaded, the session is paused or starting).
+  // One pass at `nowMs`. `owedNow`: a unit is read (or, before the sound, the session starts at one) whose
+  // highlight the page has not shown and that is not known to need none. `exempt`: the highlight need not
+  // follow (the page is covered, the reader does not follow, the session is paused or starting).
   //
   // LowMemory: once per memory hold that lasts PAUSE_AFTER_MS while owed. A render-busy pass stops the count
   // and keeps it; any other pass starts it again.
@@ -118,8 +118,8 @@ class SyncWatch {
   bool hasData() const { return fed_; }
   const HoldStats& stats(const SyncHold hold) const { return stats_[static_cast<uint8_t>(hold)]; }
   uint32_t longestOwedMs() const { return longestOwedMs_; }
-  uint32_t pauses() const { return pauses_; }  // LowMemory verdicts
-  uint32_t stalls() const { return stalls_; }  // Stalled verdicts
+  uint32_t memoryPauses() const { return pauses_; }  // LowMemory verdicts
+  uint32_t stalls() const { return stalls_; }        // Stalled verdicts
   uint32_t heldMs() const { return heldMs_; }
 
   void clear() { *this = SyncWatch(); }

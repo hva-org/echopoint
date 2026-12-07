@@ -20,7 +20,8 @@ bool featurePlays();
 
 // One call for each place outside the features that stops, ticks or toggles all of them.
 
-// Saves the audiobook's place and ends every session: a restart, a screen that takes the SD card, the end of sleep.
+// Saves the audiobook's place and ends every session: a restart, a screen that takes the SD card, and sleep once
+// the sleep screen is drawn.
 void closeAll();
 // The first step of sleep: the audiobook pauses (silent during the sleep screen; closeAll() follows), and Read
 // Aloud stops before Bluetooth and the card do.
@@ -31,8 +32,8 @@ void closeAffectedBy(const std::string& path);
 void tickFeatures();
 // Pauses a feature that has played this long without input. Returns whether a feature keeps the device awake.
 bool tickUnattended(unsigned long msSinceInput);
-// The power button's play/pause: the feature that holds a session takes it.
-void toggleHolder();
+// The power button's play/pause: the feature with an open session takes it.
+void togglePlayback();
 
 }  // namespace audiobook
 

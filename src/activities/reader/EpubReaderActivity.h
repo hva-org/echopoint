@@ -305,11 +305,6 @@ class EpubReaderActivity final : public ReaderActivity {
   bool readAloudHeldLogged = false;
   // Whether the highlight keeps up with the speech; a long hold for memory, or a stall, pauses the session.
   audiocore::SyncWatch readAloudWatch;
-  // The unit of the last highlight drawn (render task writes, loop task reads); NO_UNIT after a start.
-  mutable std::atomic<uint64_t> readAloudShown{audiocore::NO_UNIT};
-  // The followed page can show a highlight: a chapter with pages, not the end of the book (loop task, set
-  // under the render lock).
-  bool readAloudPageReady = false;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
     int spine = -1;
@@ -326,6 +321,9 @@ class EpubReaderActivity final : public ReaderActivity {
   audiocore::SyncVerdict watchReadAloud(audiocore::SyncHold hold, bool covered);
   // What the page shows, for whether a highlight can be owed on it.
   audiocore::ShadeView readAloudShadeView(bool covered) const;
+  // After the watch paused the session with the render lock let go: takes the lock again, owes the page its
+  // clean and says why.
+  void sayWatchPause(readaloud::Error error);
   // The watch's figures for the session that ended, once.
   void logReadAloudWatch();
   // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while

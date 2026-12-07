@@ -1434,7 +1434,7 @@ void loop() {
   // The power button's play/pause works on any screen, for a session that is
   // open; with none open it does nothing. Open player and panel screens
   // repaint through the features' revisions.
-  if (mappedInputManager.audiobookToggleClick()) audiobook::toggleHolder();
+  if (mappedInputManager.audiobookToggleClick()) audiobook::togglePlayback();
 #endif
 
   // Refresh the battery icon when USB is plugged or unplugged.

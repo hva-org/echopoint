@@ -50,7 +50,7 @@ TEST(SyncWatchTest, FiveSecondsHeldForMemoryPausesOnce) {
   EXPECT_EQ(run(watch, 0, 4950, gateHold(21 * 1024, 20 * 1024)), 0);
   EXPECT_EQ(watch.feed(5000, SyncHold::LowFree, true, false), SyncVerdict::LowMemory);
   EXPECT_EQ(run(watch, 5050, 20000, SyncHold::LowFree), 0);  // once per hold
-  EXPECT_EQ(watch.pauses(), 1u);
+  EXPECT_EQ(watch.memoryPauses(), 1u);
 }
 
 TEST(SyncWatchTest, ALowLargestBlockCountsAsAMemoryHold) {
@@ -110,7 +110,7 @@ TEST(SyncWatchTest, ANewHoldCanPauseAgain) {
   // The pause makes the session exempt; after a resume, the hold goes on.
   EXPECT_EQ(run(watch, 5050, 8000, SyncHold::LowFree, true, /*exempt=*/true), 0);
   EXPECT_EQ(run(watch, 8050, 13050, SyncHold::LowFree), 1);
-  EXPECT_EQ(watch.pauses(), 2u);
+  EXPECT_EQ(watch.memoryPauses(), 2u);
 }
 
 TEST(SyncWatchTest, TheSummaryCountsRunsAndTheLongest) {
@@ -139,7 +139,7 @@ TEST(SyncWatchTest, FiveSecondsOwedWithTheTickRunningStallsOnce) {
   EXPECT_EQ(watch.feed(5000, SyncHold::None, true, false), SyncVerdict::Stalled);
   EXPECT_EQ(stalls(watch, 5050, 30000, SyncHold::None), 0);  // once per owed run
   EXPECT_EQ(watch.stalls(), 1u);
-  EXPECT_EQ(watch.pauses(), 0u);
+  EXPECT_EQ(watch.memoryPauses(), 0u);
 }
 
 TEST(SyncWatchTest, AHighlightShownInTimeNeverStalls) {
@@ -166,7 +166,7 @@ TEST(SyncWatchTest, RenderAndInputHoldsDoNotCountTowardAStall) {
 TEST(SyncWatchTest, LowMemoryPausesForMemoryNotAsAStall) {
   SyncWatch watch;
   EXPECT_EQ(stalls(watch, 0, 30000, SyncHold::LowFree), 0);
-  EXPECT_EQ(watch.pauses(), 1u);
+  EXPECT_EQ(watch.memoryPauses(), 1u);
 }
 
 TEST(SyncWatchTest, NothingOwedOrExemptNeverStalls) {

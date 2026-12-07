@@ -97,7 +97,7 @@ bool tickUnattended(const unsigned long msSinceInput) {
   return busy;
 }
 
-void toggleHolder() {
+void togglePlayback() {
 #if CROSSPOINT_TTS
   // Read Aloud and an audiobook never run together; whichever is open takes the click.
   if (READ_ALOUD.isActive()) {

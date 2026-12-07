@@ -120,11 +120,9 @@ constexpr uint32_t SYNTH_STACK = 20 * 1024;  // in PSRAM: it must not write flas
 constexpr uint8_t MAX_SILENT_FAILURES = 3;
 constexpr UBaseType_t SYNTH_PRIORITY = 5;
 constexpr uint32_t DRAIN_STOP_MS = 2000;
-// A start's sound waits for the page to show its first highlight; false starts it as soon as it is ready.
+// A start's sound waits for the page to show its first highlight; false starts it as soon as it is ready. The
+// reader's highlight watch ends a wait that lasts: it counts a held start as owed (EpubReaderActivity).
 constexpr bool SOUND_AFTER_FIRST_SHADE = true;
-// A page that cannot show it this long after the sound is ready (a chapter that will not load) lets the sound
-// start. A shown page that does not draw it pauses sooner: the reader's stall watch (5 s).
-constexpr uint32_t FIRST_SHADE_MAX_WAIT_MS = 30000;
 constexpr uint32_t STOP_WAIT_MS = 3000;
 constexpr uint32_t PAUSE_WAIT_MS = 500;
 constexpr size_t LOAD_CHUNK_BYTES = 64 * 1024;
@@ -859,7 +857,7 @@ void ReadAloudService::releaseFirstSound() {
   if (!holdForShade_) return;
   holdForShade_ = false;
   if (heldForShade_) {
-    LOG_INF("TTS", "First highlight shown: the sound waited %lu ms for it",
+    LOG_INF("TTS", "Sound released after %lu ms waiting for the first highlight",
             static_cast<unsigned long>(millis() - shadeHeldSinceMs_));
   }
   heldForShade_ = false;
@@ -887,10 +885,11 @@ void ReadAloudService::toggle() {
 }
 
 ReadAloudService::Step ReadAloudService::step() const {
-  // Held for the first highlight, nothing is left to wait for but the page: the step popup goes, and the page
-  // paint that removes it draws the highlight.
-  if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_ || heldForShade_) return Step::None;
+  if (state_.load() == State::Idle || userPaused_.load() || !awaitingAudio_) return Step::None;
   if (!outputUp_.load() || waiting_) return Step::Output;
+  // Held for the first highlight, the sound waits only for the page: the step popup goes, and the page paint that
+  // removes it draws the highlight. The reader's watch counts this wait because no step is shown.
+  if (heldForShade_) return Step::None;
   if (mode_ == Mode::Narration) return Step::Narration;  // a track opens, and may seek
   // The model loads once; later the voice waits only for its next sentence.
   return state_.load() == State::Loading ? Step::Voice : Step::None;
@@ -1161,11 +1160,7 @@ void ReadAloudService::tickOutput() {
               static_cast<unsigned long>(now - sessionStartedMs_));
       revision_++;
     }
-    if (now - shadeHeldSinceMs_ < FIRST_SHADE_MAX_WAIT_MS) return;
-    LOG_ERR("TTS", "The page showed no highlight in %lu ms: the sound starts",
-            static_cast<unsigned long>(FIRST_SHADE_MAX_WAIT_MS));
-    holdForShade_ = false;
-    heldForShade_ = false;
+    return;
   }
   const audiocore::OutputCause cause = OUTPUT_LINK.startStream(user());
   if (cause != audiocore::OutputCause::None) {

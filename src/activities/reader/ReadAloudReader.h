@@ -24,6 +24,7 @@
 #include <ReadAloudText.h>
 #include <ShadeOwed.h>
 
+#include <atomic>
 #include <memory>
 #include <string>
 #include <vector>
@@ -81,12 +82,17 @@ class ReadAloudReader {
   const Highlight& highlight() const { return highlight_; }
   // The unit whose highlight the page owes (audiocore::shadeTarget), or audiocore::NO_UNIT.
   uint64_t shadeTarget() const;
-  // The target is neither `shown` (the last unit the page drew) nor a unit that needs no highlight.
-  bool shadeOwed(const uint64_t shown) const { return audiocore::shadeOwed(shadeTarget(), shown, settled_); }
-  // The unit the reader moved to last needs no highlight: the readiness wait or a picture page holds it back.
+  // The target was not the highlight of the last page paint, and is not a unit that needs none.
+  bool shadeOwed() const { return audiocore::shadeOwed(shadeTarget(), shown_.load(), settled_); }
+  // The unit the reader moved to last needs no highlight: the readiness wait, a picture page or the style Off.
   void settleShade() {
-    if (havePlaying_) settled_ = audiocore::unitKey(generation_, playing_.id);
+    if (movedTo_ != audiocore::NO_UNIT) settled_ = movedTo_;
   }
+  // Render task, under the render lock: a page paint drew with `unit` as the highlight. Whether its words were
+  // on that page or not, the page now shows what there is to show of it.
+  void noteShown(const uint64_t unit) const { shown_ = unit; }
+  // The highlight of the last page paint, for the log.
+  uint64_t shownUnit() const { return shown_.load(); }
   VoiceId voice() const { return voice_; }
   // The session's speed, into audiobook::PLAYBACK_SPEEDS. Like voice(), it stays after the session ends.
   uint8_t speedIndex() const { return config_.speedIndex; }
@@ -218,7 +224,9 @@ class ReadAloudReader {
   bool havePlaying_ = false;
   uint32_t lastPlayingId_ = 0;
   Highlight highlight_;
-  uint64_t settled_ = audiocore::NO_UNIT;  // the last unit that needs no highlight
+  uint64_t movedTo_ = audiocore::NO_UNIT;                    // the unit of generation_ the reader moved to last
+  uint64_t settled_ = audiocore::NO_UNIT;                    // the last unit that needs no highlight
+  mutable std::atomic<uint64_t> shown_{audiocore::NO_UNIT};  // render task writes (noteShown), loop task reads
 
   // The last page the follower showed, and the last view checked for a way back to the speech.
   int followSpine_ = -1;

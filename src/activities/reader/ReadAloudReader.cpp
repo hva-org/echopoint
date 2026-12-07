@@ -172,7 +172,9 @@ Error ReadAloudReader::start(const std::shared_ptr<Epub>& epub, GfxRenderer& ren
   havePlaying_ = false;
   lastPlayingId_ = 0;
   highlight_ = {};
+  movedTo_ = audiocore::NO_UNIT;
   settled_ = audiocore::NO_UNIT;
+  shown_ = audiocore::NO_UNIT;  // unit ids start again with each session
   followSpine_ = view.spine;
   followPage_ = view.page;
   checkedSpine_ = checkedPage_ = -1;
@@ -267,7 +269,7 @@ std::string ReadAloudReader::voiceNoteText() const {
 uint64_t ReadAloudReader::shadeTarget() const {
   if (!active_) return audiocore::NO_UNIT;
   const Playing playing = READ_ALOUD.playing();
-  return audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, havePlaying_, playing_.id});
+  return audiocore::shadeTarget({playing.valid, playing.gen, playing.id, generation_, movedTo_});
 }
 
 uint16_t ReadAloudReader::takeHighlightRepaints() {
@@ -485,6 +487,7 @@ void ReadAloudReader::showPlaying(const Meta& meta, const Context& view, Action&
   havePlaying_ = true;
   const Highlight before = highlight_;
   const uint64_t unit = audiocore::unitKey(generation_, meta.id);
+  movedTo_ = unit;
   if (meta.silence || !known(meta.start) || !known(meta.end)) {
     highlight_ = Highlight{};
     settled_ = unit;
@@ -569,6 +572,7 @@ bool ReadAloudReader::skipParagraph(const Context& view, const bool forward) {
 bool ReadAloudReader::jumpTo(const uint16_t spine, const uint32_t offset, const int minPage) {
   if (narrated_) return narrateFrom(spine, offset);
   generation_ = READ_ALOUD.flush();
+  movedTo_ = audiocore::NO_UNIT;  // until the first sentence of the new generation
   cursorSpine_ = spine;
   cursorOffset_ = offset;
   setPageMin(minPage);
@@ -817,6 +821,7 @@ bool ReadAloudReader::narrateFrom(const uint16_t spine, const uint32_t offset) {
     answeredAfter_ = -1;
     nextSearch_ = -1;
     generation_ = READ_ALOUD.narrate(clips, clip);
+    movedTo_ = audiocore::NO_UNIT;  // until the first clip of the new generation
     jumpMeta_ = clipMeta(*clips, clip);
     cursorSpine_ = jumpMeta_.spine;
     cursorOffset_ = jumpMeta_.start;
@@ -855,7 +860,7 @@ void ReadAloudReader::narrationTick(const Context& view, Action& action) {
         // The highlight stays on the sentence before; the position moves on.
         playing_ = meta;
         havePlaying_ = true;
-        settled_ = audiocore::unitKey(generation_, meta.id);
+        movedTo_ = settled_ = audiocore::unitKey(generation_, meta.id);
       } else {
         showPlaying(meta, view, action);
       }
