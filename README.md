@@ -93,8 +93,9 @@ The menus on the device still say "CrossPoint".
   own DAC chip is a third place for sound, beside the speaker and Bluetooth
   headphones. Audiobooks, read aloud and book narration all play through it.
   Plug it in first (and unplug any charger), then choose it with **Sound Plays
-  On** on the Audio Output screen: choosing it starts USB-C at once. Nothing switches by itself: unplugging it pauses
-  playback, and you press Play after plugging it back in.
+  On** on the Audio Output screen: choosing it starts USB-C at once. Nothing
+  switches by itself: unplugging it pauses playback, and you press Play after
+  plugging it back in.
 - **Control center**: swipe down from the top edge for one audio card. Read
   aloud shows while it reads; otherwise an open audiobook's card shows, also
   when it is paused. With neither, an open EPUB book shows the read-aloud
