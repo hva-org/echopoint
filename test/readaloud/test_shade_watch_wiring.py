@@ -96,7 +96,7 @@ class RevertTest(unittest.TestCase):
         self.assertOnly(1, READER, r"\s*\|\|\s*READ_ALOUD\.waitsForShade\s*\(\s*\)")
 
     def test_2_style_off_settles(self):
-        self.assertOnly(2, READER, r"\n[ \t]*if \(SETTINGS\.readAloud\.highlight == readaloud::HighlightStyle::Off\) "
+        self.assertOnly(2, READER, r"\n[ \t]*if \(readAloud\.highlightStyle\(\) == readaloud::HighlightStyle::Off\) "
                                    r"readAloud\.settleShade\(\);")
 
     def test_3_paint_reported(self):

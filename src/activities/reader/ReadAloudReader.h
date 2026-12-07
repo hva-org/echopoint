@@ -31,6 +31,7 @@
 
 #include "ReadAloudNarration.h"
 #include "audio/ReadAloudService.h"
+#include "audio/ReadAloudSettings.h"
 
 class GfxRenderer;
 
@@ -72,8 +73,14 @@ class ReadAloudReader {
   };
 
   bool active() const { return active_; }
-  // The last prepare() chose the book's narration over the voice.
+  // The last prepare() was for the book's narration, not the voice.
   bool narrated() const { return narrated_; }
+  Feature feature() const { return narrated_ ? Feature::Narration : Feature::Voice; }
+  // The feature a start that names none uses (the control center's Play): readaloud::defaultFeature() for
+  // this book. Reads the package once per book.
+  Feature chooseFeature(const Epub& epub);
+  // The highlight style of the last prepare()'s feature.
+  HighlightStyle highlightStyle() const;
   // The narration of `epub`, read once per book.
   const NarrationInfo& narrationInfo(const Epub& epub) { return narration_.inspect(epub); }
   bool following() const { return following_; }
@@ -97,10 +104,10 @@ class ReadAloudReader {
   // The session's speed, into audiobook::PLAYBACK_SPEEDS. Like voice(), it stays after the session ends.
   uint8_t speedIndex() const { return config_.speedIndex; }
 
-  // Picks the book's narration, or the voice for `epub` and the saved choices and checks its files.
-  // `sampleWords` are the words of the displayed page, for choosing the language of an untagged
-  // book. Then needsImport() may ask for importWordList() before start().
-  Error prepare(const Epub& epub, const std::vector<Word>& sampleWords);
+  // Readies `feature`: the book's narration, which must play, or the voice for `epub` and the saved
+  // choices, whose files it checks. `sampleWords` are the words of the displayed page, for choosing the
+  // language of an untagged book. Then needsImport() may ask for importWordList() before start().
+  Error prepare(const Epub& epub, const std::vector<Word>& sampleWords, Feature feature);
   static bool needsImport() { return READ_ALOUD.needsImport(); }
   // Copies the English word list into flash with a progress popup drawn straight onto the frame. It
   // blocks the loop for about 20 s: the caller holds the render lock for it.
@@ -243,6 +250,8 @@ class ReadAloudReader {
 
   NarrationBook narration_;
   bool narrated_ = false;
+  bool started_ = false;  // a session started in this book: chooseFeature() keeps its feature
+  Feature lastStarted_ = Feature::Voice;
   // The chapters the narration may still play: the one playing up to the last one queued.
   std::vector<NarrationSpinePtr> held_;
   int32_t answeredAfter_ = -1;  // the service's last request for a next chapter, answered

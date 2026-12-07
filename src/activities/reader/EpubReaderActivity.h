@@ -290,9 +290,9 @@ class EpubReaderActivity final : public ReaderActivity {
   uint32_t readAloudStepDelayMs = 0;
   // The output reason a message last reported for the paused session; a newer reason is reported too.
   audiocore::OutputCause readAloudOutputFailureShown = audiocore::OutputCause::None;
-  // The play row's label the toolbar's More panel drew last (render writes, loop compares): the
-  // panel is drawn again when reading changes under it.
-  mutable std::atomic<StrId> morePlayShown{StrId::STR_TTS_START};
+  // The read-aloud rows' state the toolbar's More panel draws (loop writes, render task reads): the panel is
+  // drawn again when reading changes under it.
+  std::atomic<uint8_t> moreReadAloudKey{0};
   // The next paint only moves the sentence highlight (loop task sets, render task takes).
   std::atomic<bool> highlightOnlyPending{false};
   // True while the render task paints for the highlight only: fast refresh, no refresh count used.
@@ -332,19 +332,19 @@ class EpubReaderActivity final : public ReaderActivity {
   void showReadAloudStatus(bool covered);
   void applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, bool covered, bool stacked);
   void requestHighlightPaint(bool waitForSpeech);
-  bool prepareReadAloudStart(bool mayImport, bool stacked);
+  bool prepareReadAloudStart(bool mayImport, bool stacked, readaloud::Feature feature);
   void finishReadAloudStart(bool stacked);
-  void startReadAloud();
-  void toggleReadAloud();
+  void startReadAloud(readaloud::Feature feature);
+  void pauseOrResumeReadAloud();
   void restartReadAloud();
   void checkReadAloud();
   void stopReadAloud();
   void oweReadAloudClean();
   void goToReadingPosition();
-  void openReadAloudSettings();
+  void openReadAloudPanel(readaloud::Feature feature);
   void showReadAloudMessage(const std::string& text, bool repaint);
   void showReadAloudError(readaloud::Error error, bool repaint);
-  void refreshMorePlayRow();
+  void refreshMoreReadAloudRows();
   bool canPaintHighlightOnly() const;
   void drawReadAloudHighlight(const Page& page, int fontId, int orientedMarginTop, int orientedMarginLeft) const;
 #endif

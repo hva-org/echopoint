@@ -86,3 +86,7 @@ gtest_discover_tests(MediaOverlayTest)
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 add_test(NAME shade_watch_wiring
   COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_shade_watch_wiring.py)
+
+# The calls that tie each read-aloud panel to its feature.
+add_test(NAME panel_wiring
+  COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test_panel_wiring.py)

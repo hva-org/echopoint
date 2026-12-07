@@ -206,6 +206,20 @@ target_link_libraries(AudioSettingsJsonTest PRIVATE
 )
 gtest_discover_tests(AudioSettingsJsonTest)
 
+# Read aloud's saved choices: each feature's speed and highlight, and settings saved before they split.
+add_executable(ReadAloudSettingsJsonTest ReadAloudSettingsJsonTest.cpp)
+target_include_directories(ReadAloudSettingsJsonTest PRIVATE
+  ${REPO_ROOT}/src/audio
+  ${REPO_ROOT}/lib/Audiobook
+  ${REPO_ROOT}/lib/ReadAloudText
+)
+target_include_directories(ReadAloudSettingsJsonTest SYSTEM PRIVATE ${arduinojson_SOURCE_DIR}/src)
+target_link_libraries(ReadAloudSettingsJsonTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(ReadAloudSettingsJsonTest)
+
 # Only OutputLink and the settings loader write the output choice and the saved headphones.
 # test/CMakeLists.txt adds this directory before it finds Python.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)

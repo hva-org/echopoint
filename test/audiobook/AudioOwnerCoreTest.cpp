@@ -214,4 +214,15 @@ TEST_F(AudioOwnerCoreObserverTest, ObserverSilentWithoutChange) {
   EXPECT_EQ(observed.holder(), AudioUser::None);
 }
 
+// The panel's Start asks before it stops another feature, and only then.
+TEST(AudioOwnerStartTest, AStartAsksOnlyWhileAnotherFeatureHoldsTheSpeaker) {
+  using audiocore::startNeedsConfirm;
+  EXPECT_FALSE(startNeedsConfirm(AudioUser::None, AudioUser::ReadAloud));
+  EXPECT_FALSE(startNeedsConfirm(AudioUser::ReadAloud, AudioUser::ReadAloud));  // its own, e.g. a stuck task
+  EXPECT_TRUE(startNeedsConfirm(AudioUser::Audiobook, AudioUser::ReadAloud));   // open, also paused
+  EXPECT_TRUE(startNeedsConfirm(AudioUser::Audiobook, AudioUser::ReadAlong));
+  EXPECT_TRUE(startNeedsConfirm(AudioUser::ReadAlong, AudioUser::ReadAloud));  // the other read-aloud feature
+  EXPECT_TRUE(startNeedsConfirm(AudioUser::ReadAloud, AudioUser::ReadAlong));
+}
+
 }  // namespace

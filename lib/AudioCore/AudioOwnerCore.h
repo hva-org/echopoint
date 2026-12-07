@@ -16,6 +16,12 @@ namespace audiocore {
 
 enum class AudioUser : uint8_t { None, Audiobook, ReadAloud, ReadAlong };
 
+// A start by `user` asks first while another feature holds the speaker: the start stops it. An open
+// audiobook holds the speaker also while paused.
+constexpr bool startNeedsConfirm(const AudioUser holder, const AudioUser user) {
+  return holder != AudioUser::None && holder != user;
+}
+
 class AudioOwnerCore {
  public:
   // Stops `holder`'s playback because `takenBy` claimed the speaker. Does nothing when that feature
