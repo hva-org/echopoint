@@ -58,8 +58,8 @@
 #if CROSSPOINT_AUDIOBOOK
 #include "activities/audio/AudioRestartActivity.h"
 #include "audio/AudioOutput.h"
+#include "audio/AudioOwner.h"
 #include "audio/AudioSessionRecord.h"
-#include "audio/AudiobookService.h"
 #include "audio/HeapHold.h"
 #endif
 #if CROSSPOINT_TTS
@@ -219,10 +219,7 @@ static void armSilentReboot(const uint32_t target) {
 static void silentRestartTo(const uint32_t target, const char* targetName) {
   if (deepSleepInProgress) return;  // sleeping supersedes the heap-defrag reboot
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.close();  // save the position and stop playback
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
+  audiobook::closeAll();
 #endif
   armSilentReboot(target);
   LOG_DBG("MAIN", "Silent restart (target=%s)", targetName);
@@ -263,10 +260,7 @@ void silentRestartToJoinNetwork() {
 void restartToHomeAfterStorageHandoff() {
   if (deepSleepInProgress) return;  // sleeping supersedes the storage handoff reboot
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.close();
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
+  audiobook::closeAll();
 #endif
   armSilentReboot(SILENT_REBOOT_TARGET_HOME);
   LOG_DBG("MAIN", "Restart after storage handoff (target=home)");
@@ -638,10 +632,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   HalPowerManager::Lock powerLock;  // Ensure we are at normal CPU frequency for sleep preparation
   APP_STATE.lastSleepFromReader = activityManager.isReaderActivity();
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.pause();  // silent during the sleep-screen refresh; closed below
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();  // before Bluetooth stops and the card shuts down
+  audiobook::silenceForSleep();  // before Bluetooth stops and the card shuts down; closed below
 #endif
 
   // Light off first: plugin delivery and Sync On Sleep below can hold the device
@@ -672,12 +663,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   activityManager.goToSleep(fromTimeout);
 #if CROSSPOINT_AUDIOBOOK
   // The player screens are gone now; free the book before the card shuts down.
-  AUDIOBOOK.close();
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
-#endif
-#if CROSSPOINT_AUDIOBOOK
+  audiobook::closeAll();
   // The card shuts down below and no loop pass follows: write the session's end now.
   audiobook::sessionBeforeSleep();
   // The audio module can stay powered through the sleep (E-Ink 4 on USB, a failed power-off): it then must hold
@@ -1159,10 +1145,7 @@ void loop() {
   // The session record first: a Play reaches RTC memory before the output step can start the amplifier.
   audiobook::tickSessionRecord(!scene.storageBusy);
   audiobook::tickOutput(!scene.storageBusy);
-  AUDIOBOOK.tick();
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.tick();
+  audiobook::tickFeatures();
 #endif
 #if CROSSPOINT_SD_LOG
   sdlog::tick(!scene.storageBusy);
@@ -1338,19 +1321,8 @@ void loop() {
   idleDisplayWhileAwake();
   bool backgroundWork = activityManager.preventAutoSleep();
 #if CROSSPOINT_AUDIOBOOK
-  // Playback keeps the device awake, but not without end: after hours with no
-  // input (headphones gone quiet, listener asleep) pause and let it sleep.
-  constexpr unsigned long AUDIOBOOK_UNATTENDED_MS = 3UL * 60UL * 60UL * 1000UL;
-  if (AUDIOBOOK.isPlaying() && millis() - lastInputTime >= AUDIOBOOK_UNATTENDED_MS) AUDIOBOOK.pause();
-  backgroundWork = backgroundWork || AUDIOBOOK.isPlaying();  // audiobooks play behind any screen
-#endif
-#if CROSSPOINT_TTS
-  // Same unattended limit for read-aloud. A paused session is not work: it lets the CPU slow down
-  // and the device sleep.
-  if (READ_ALOUD.isActive() && !READ_ALOUD.isPaused() && millis() - lastInputTime >= AUDIOBOOK_UNATTENDED_MS) {
-    READ_ALOUD.pause();
-  }
-  backgroundWork = backgroundWork || READ_ALOUD.isSynthesizingOrPlaying();
+  // Audio keeps the device awake, for hours at most without input.
+  if (audiobook::tickUnattended(millis() - lastInputTime)) backgroundWork = true;
 #endif
   if (userInput || backgroundWork) {
     lastActivityTime = millis();         // Reset inactivity timer
@@ -1459,21 +1431,10 @@ void loop() {
     }
   }
 #if CROSSPOINT_AUDIOBOOK
-  // The power button's play/pause works on any screen, for a book that is
+  // The power button's play/pause works on any screen, for a session that is
   // open; with none open it does nothing. Open player and panel screens
-  // repaint through AUDIOBOOK.revision().
-  if (mappedInputManager.audiobookToggleClick()) {
-#if CROSSPOINT_TTS
-    // Read-aloud and an audiobook never run together; whichever is open takes the click.
-    if (READ_ALOUD.isActive()) {
-      READ_ALOUD.toggle();
-    } else if (AUDIOBOOK.isOpen()) {
-      AUDIOBOOK.toggle();
-    }
-#else
-    if (AUDIOBOOK.isOpen()) AUDIOBOOK.toggle();
-#endif
-  }
+  // repaint through the features' revisions.
+  if (mappedInputManager.audiobookToggleClick()) audiobook::toggleHolder();
 #endif
 
   // Refresh the battery icon when USB is plugged or unplugged.

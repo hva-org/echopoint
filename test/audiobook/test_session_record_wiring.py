@@ -10,8 +10,8 @@ or precede, and fails when the call moves to the wrong side or disappears.
     and before `else if (rebootedFromPanic)`, and opens AudioRestartActivity with replaceActivity().
 (5) In loop(), tickSessionRecord() comes before audiobook::tickOutput(), so a Play is recorded before the output
     step can start the amplifier, and before `if (activityManager.requiresExclusiveStorageLoop())`.
-(6) In enterDeepSleep(), sessionBeforeSleep() comes after the last AUDIOBOOK.close() and READ_ALOUD.stop(), and
-    before Storage.prepareForDeepSleep().
+(6) In enterDeepSleep(), sessionBeforeSleep() comes after the last audiobook::closeAll(), and before
+    Storage.prepareForDeepSleep().
 (7) Both AudioOwnerCore constructions in src/audio/AudioOwner.cpp pass sessionHolderChanged last.
 (8) In storeRtc(), the copy of the first SESSION_CRC_OFFSET bytes comes before the copy at
     audioSessionRtc + SESSION_CRC_OFFSET, with a compiler fence between them.
@@ -19,6 +19,8 @@ or precede, and fails when the call moves to the wrong side or disappears.
     ReadAloudService::startNarrationSession().
 (10) The AUDIO_FAULT serial command in src/main.cpp, and the definitions of isSessionFault() and
     injectSessionFault(), are inside #ifdef CROSSPOINT_SERIAL_TEST_HOOKS.
+(11) closeAll() in src/audio/AudioOwner.cpp calls AUDIOBOOK.close(), and READ_ALOUD.stop() inside
+    #if CROSSPOINT_TTS, so every session has ended when check 6's sessionBeforeSleep() runs.
 
 A function is read from its column-0 definition line to the next column-0 closing brace (or to the end of a
 one-line body), so the files must stay clang-formatted. Comments are ignored; string literals are ignored
@@ -111,6 +113,7 @@ def _defined_guard(name):
 
 
 AUDIOBOOK_GUARD = _defined_guard("CROSSPOINT_AUDIOBOOK")
+TTS_GUARD = _defined_guard("CROSSPOINT_TTS")
 HOOKS_GUARD = _defined_guard("CROSSPOINT_SERIAL_TEST_HOOKS")
 
 
@@ -337,10 +340,7 @@ def check_6(files):
         6,
         "enterDeepSleep",
         (_call("sessionBeforeSleep"), "sessionBeforeSleep()"),
-        after=[
-            (r"\bAUDIOBOOK\.close\s*\(\s*\)", "the last AUDIOBOOK.close()"),
-            (r"\bREAD_ALOUD\.stop\s*\(\s*\)", "the last READ_ALOUD.stop()"),
-        ],
+        after=[(_call("closeAll"), "the last audiobook::closeAll()")],
         before=[(r"\bStorage\.prepareForDeepSleep\s*\(\s*\)", "Storage.prepareForDeepSleep()")],
     )
 
@@ -452,7 +452,21 @@ def check_10(files):
     return problems
 
 
-CHECKS = (check_1, check_2, check_3, check_4, check_5, check_6, check_7, check_8, check_9, check_10)
+def check_11(files):
+    src = files[OWNER]
+    problems = []
+    span = src.body("closeAll", 11, problems)
+    if span is None:
+        return problems
+    if not src.find(r"\bAUDIOBOOK\.close\s*\(\s*\)", span):
+        problems.append(f"(11) {src.rel}: closeAll() does not call AUDIOBOOK.close()")
+    stops = [pos for pos in src.find(r"\bREAD_ALOUD\.stop\s*\(\s*\)", span) if src.inside(pos, TTS_GUARD)]
+    if not stops:
+        problems.append(f"(11) {src.rel}: closeAll() does not call READ_ALOUD.stop() inside #if CROSSPOINT_TTS")
+    return problems
+
+
+CHECKS = (check_1, check_2, check_3, check_4, check_5, check_6, check_7, check_8, check_9, check_10, check_11)
 
 
 def check_files(texts):
@@ -490,19 +504,11 @@ const bleturner::Host host{heap, restartIntoBook, notice};
 
 void enterDeepSleep(bool fromTimeout = false) {
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.pause();  // closed below
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
+  audiobook::silenceForSleep();  // closed below
 #endif
   activityManager.goToSleep(fromTimeout);
 #if CROSSPOINT_AUDIOBOOK
-  AUDIOBOOK.close();
-#endif
-#if CROSSPOINT_TTS
-  READ_ALOUD.stop();
-#endif
-#if CROSSPOINT_AUDIOBOOK
+  audiobook::closeAll();
   OUTPUT_LINK.parkForSleep(audiobook::SLEEP_PARK_MS);
   // The card shuts down below and no loop pass follows: write the session's end now.
   audiobook::sessionBeforeSleep();
@@ -619,6 +625,20 @@ audiocore::AudioOwnerCore& audioOwner() {
                                          sessionHolderChanged);
 #endif
   return owner;
+}
+
+void silenceForSleep() {
+  AUDIOBOOK.pause();
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();
+#endif
+}
+
+void closeAll() {
+  AUDIOBOOK.close();  // saves the position
+#if CROSSPOINT_TTS
+  READ_ALOUD.stop();  // joins its tasks
+#endif
 }
 """,
     RECORD: """\
@@ -921,7 +941,7 @@ class PlantedTreeTest(unittest.TestCase):
         )
         texts = planted(
             move=(MAIN, step, ""),
-            add=(MAIN, "  AUDIOBOOK.close();\n#endif\n", "  AUDIOBOOK.close();\n" + step + "#endif\n"),
+            add=(MAIN, "  audiobook::closeAll();\n", step + "  audiobook::closeAll();\n"),
         )
         self.assertOnly(6, texts)
 
@@ -1007,6 +1027,27 @@ class PlantedTreeTest(unittest.TestCase):
             close=(RECORD, "  esp_restart();\n}\n#endif\n", "  esp_restart();\n}\n"),
         )
         self.assertOnly(10, texts)
+
+
+    def test_11_close_all_ends_both_features(self):
+        self.assertEachOnly(
+            11,
+            {
+                "no audiobook close": (OWNER, "  AUDIOBOOK.close();  // saves the position\n", ""),
+                # The stop in silenceForSleep() does not stand in for this one.
+                "no read-aloud stop": (
+                    OWNER,
+                    "#if CROSSPOINT_TTS\n  READ_ALOUD.stop();  // joins its tasks\n#endif\n",
+                    "",
+                ),
+                "stop outside the TTS guard": (
+                    OWNER,
+                    "#if CROSSPOINT_TTS\n  READ_ALOUD.stop();  // joins its tasks\n#endif\n",
+                    "  READ_ALOUD.stop();  // joins its tasks\n",
+                ),
+                "missing": (OWNER, "void closeAll() {", "void closeEverything() {"),
+            },
+        )
 
 
 class RepositoryTest(unittest.TestCase):

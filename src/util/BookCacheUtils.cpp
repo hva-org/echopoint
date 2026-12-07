@@ -13,10 +13,7 @@
 #if CROSSPOINT_AUDIOBOOK
 #include <BookModel.h>
 
-#include "audio/AudiobookService.h"
-#endif
-#if CROSSPOINT_TTS
-#include "audio/ReadAloudService.h"
+#include "audio/AudioOwner.h"
 #endif
 
 bool isBookCacheDirectoryName(const char* name) {
@@ -39,11 +36,7 @@ bool isBookCacheDirectoryName(const char* name) {
 
 void clearBookCache(const std::string& path) {
 #if CROSSPOINT_AUDIOBOOK
-  // Web and WebDAV renames, moves and overwrites, and OPDS and plugin downloads, come through here.
-  if (AUDIOBOOK.isAffectedBy(path)) AUDIOBOOK.close();
-#endif
-#if CROSSPOINT_TTS
-  if (READ_ALOUD.isAffectedBy(path)) READ_ALOUD.stop();
+  audiobook::closeAffectedBy(path);
 #endif
   if (FsHelpers::hasReflowableBookExtension(path)) {
     Epub(path, "/.crosspoint").clearCache();
@@ -85,10 +78,7 @@ void sleepImageChanged(const char* path) {
 
 bool removeBookFile(const std::string& path) {
 #if CROSSPOINT_AUDIOBOOK
-  if (AUDIOBOOK.isAffectedBy(path)) AUDIOBOOK.close();  // before the file goes
-#endif
-#if CROSSPOINT_TTS
-  if (READ_ALOUD.isAffectedBy(path)) READ_ALOUD.stop();  // before the file goes
+  audiobook::closeAffectedBy(path);  // before the file goes
 #endif
   if (!Storage.remove(path.c_str())) return false;
   sleepImageChanged(path.c_str());
