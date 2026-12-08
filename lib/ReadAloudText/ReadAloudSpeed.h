@@ -1,7 +1,7 @@
 #pragma once
 
-// How read-aloud reaches a listening speed, plus the small PCM helpers the
-// synthesis task uses. Pure code, so it builds and tests on the host.
+// How read-aloud reaches a listening speed, plus the small PCM helpers the voice
+// and the narration use. Pure code, so it builds and tests on the host.
 
 #include <cmath>
 #include <cstddef>
@@ -53,6 +53,14 @@ inline void toPcm16(const float* in, int16_t* out, const size_t count, const flo
   for (size_t i = 0; i < count; i++) {
     const float v = in[i] * gain * 32767.0f;
     out[i] = v >= 32767.0f ? 32767 : v <= -32767.0f ? -32767 : static_cast<int16_t>(std::lrintf(v));
+  }
+}
+
+// int16 samples scaled in place by `gain`, saturating like toPcm16.
+inline void scalePcm16(int16_t* samples, const size_t count, const float gain) {
+  for (size_t i = 0; i < count; i++) {
+    const float v = static_cast<float>(samples[i]) * gain;
+    samples[i] = v >= 32767.0f ? 32767 : v <= -32767.0f ? -32767 : static_cast<int16_t>(std::lrintf(v));
   }
 }
 
