@@ -5,6 +5,7 @@
 #endif
 
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <I18n.h>
 #include <WiFi.h>
 
@@ -14,6 +15,12 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/OtaUpdater.h"
+
+namespace {
+// The progress bar moves in these steps (percent). Where each frame holds up the
+// flash writes (see HalDisplay::flashWritesSpoilFrames), fewer frames keep the update short.
+constexpr unsigned int PROGRESS_STEP = HalDisplay::flashWritesSpoilFrames() ? 5 : 2;
+}  // namespace
 
 void OtaUpdateActivity::onWifiSelectionComplete(const bool success) {
   if (!success) {
@@ -121,8 +128,8 @@ void OtaUpdateActivity::render(RenderLock&&) {
   if (state == UPDATE_IN_PROGRESS) {
     LOG_DBG("OTA", "Update progress: %d / %d", updater.getProcessedSize(), updater.getTotalSize());
     updaterProgress = static_cast<float>(updater.getProcessedSize()) / static_cast<float>(updater.getTotalSize());
-    // Only update every 2% at the most
-    if (static_cast<int>(updaterProgress * 50) == lastUpdaterPercentage / 2) {
+    // Only update once per step at the most
+    if (static_cast<int>(updaterProgress * (100 / PROGRESS_STEP)) == lastUpdaterPercentage / PROGRESS_STEP) {
       return;
     }
     lastUpdaterPercentage = static_cast<int>(updaterProgress * 100);
@@ -188,10 +195,16 @@ void OtaUpdateActivity::runUpdateInstall() {
   requestUpdateAndWait();
   const auto res = updater.installUpdate(
       [](void* ctx) {
+        auto* self = static_cast<OtaUpdateActivity*>(ctx);
+        if (HalDisplay::flashWritesSpoilFrames()) {
+          // The frame (if this step draws one) ends before the next flash write.
+          self->requestUpdateAndWait();
+          return;
+        }
         // immediate=true notifies the render task directly. The default deferred path only
         // sets a flag consumed at the end of ActivityManager::loop(), which never runs while
         // installUpdate() blocks this task.
-        static_cast<OtaUpdateActivity*>(ctx)->requestUpdate(true);
+        self->requestUpdate(true);
       },
       this);
 

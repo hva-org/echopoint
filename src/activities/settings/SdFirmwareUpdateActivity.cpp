@@ -6,6 +6,7 @@
 
 #include <Arduino.h>
 #include <GfxRenderer.h>
+#include <HalDisplay.h>
 #include <HalStorage.h>
 #include <I18n.h>
 #include <Logging.h>
@@ -17,6 +18,17 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "network/FirmwareFlasher.h"
+
+namespace {
+// The progress bar moves in these steps. Where each frame holds up the flash
+// writes (see HalDisplay::flashWritesSpoilFrames), fewer frames keep the update short.
+constexpr unsigned int PROGRESS_STEP = HalDisplay::flashWritesSpoilFrames() ? 5 : 1;
+
+unsigned int shownPercent(size_t written, size_t total) {
+  if (total == 0) return 0;
+  return static_cast<unsigned int>((written * 100) / total) / PROGRESS_STEP * PROGRESS_STEP;
+}
+}  // namespace
 
 void SdFirmwareUpdateActivity::onEnter() {
   Activity::onEnter();
@@ -162,8 +174,14 @@ void SdFirmwareUpdateActivity::performUpdate() {
 
   auto progressCb = +[](size_t written, size_t total, void* ctx) {
     auto* self = static_cast<SdFirmwareUpdateActivity*>(ctx);
+    const unsigned int shownBefore = shownPercent(self->writtenBytes, self->firmwareSize);
     self->writtenBytes = written;
     self->firmwareSize = total;
+    if (HalDisplay::flashWritesSpoilFrames()) {
+      // Draw each new step before the next erase or write starts.
+      if (shownPercent(written, total) != shownBefore) self->requestUpdateAndWait();
+      return;
+    }
     // immediate=true: wake the render task directly. We're in a tight sync
     // loop so the main loop won't drain the requestedUpdate flag for us.
     self->requestUpdate(true);
@@ -231,8 +249,8 @@ void SdFirmwareUpdateActivity::render(RenderLock&&) {
   if (state == State::VALIDATING) {
     renderer.drawCenteredText(UI_10_FONT_ID, top, tr(STR_VALIDATING_FIRMWARE));
   } else if (state == State::UPDATING) {
-    // Throttle redraws to once per percent.
-    const unsigned int pct = firmwareSize > 0 ? static_cast<unsigned int>((writtenBytes * 100) / firmwareSize) : 0;
+    // Throttle redraws to once per step.
+    const unsigned int pct = shownPercent(writtenBytes, firmwareSize);
     if (pct == lastRenderedPercent) {
       return;
     }
