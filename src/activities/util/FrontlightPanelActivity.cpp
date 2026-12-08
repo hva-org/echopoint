@@ -489,10 +489,6 @@ bool FrontlightPanelActivity::refreshReadAloud() {
   } else if ((!active || paused) && READ_ALOUD.lastError() == readaloud::Error::OutputFailed &&
              cause != audiocore::OutputCause::None) {
     OUTPUT_LINK.causeText(cause, audiobook::TextForm::Short, line, sizeof(line));
-  } else if (paused && READ_ALOUD.lastError() == readaloud::Error::LowMemory) {
-    snprintf(line, sizeof(line), "%s", tr(STR_TTS_PAUSED_LOW_MEMORY));
-  } else if (paused && READ_ALOUD.lastError() == readaloud::Error::ShadingStalled) {
-    snprintf(line, sizeof(line), "%s", tr(STR_TTS_PAUSED_SHADING));
   }
   if (line[0] == '\0' && active) {
     // As the audiobook card: "Playing - 1.25x", at the session's own speed.

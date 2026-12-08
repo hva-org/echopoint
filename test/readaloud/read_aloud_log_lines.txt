@@ -67,9 +67,7 @@ INF|TTS|Narration: one step read for %lu ms (a seek in a long MP3 file)
 INF|TTS|Narration: status %u, %u of %u chapters, tracks mp3 %u mp4 %u other %u, %u ms
 INF|TTS|No narration from chapter %u offset %u on
 INF|TTS|Output up after %lu ms
-INF|TTS|Paused for low memory: internal free %u largest %u
 INF|TTS|Paused for output cause %u
-INF|TTS|Paused: the highlight stopped following the speech
 INF|TTS|Read-aloud build: kernels %s, parallel runner %s
 INF|TTS|Reading starts at chapter %u offset %u, view chapter %d page %d%s
 INF|TTS|Ready: load %lu ms (slowest %u KB chunk %lu ms), model %u B, arena %u B, runtime %u B, cores %u (par %s), fast scratch %s, out stage %s, lexicon mmap %u B, kernels %s

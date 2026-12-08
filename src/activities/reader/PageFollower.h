@@ -33,6 +33,7 @@ class PageFollower {
     int page = -1;               // section->currentPage, or -1 without a section
     ReaderRenderSpec spec;       // the layout of the displayed chapter, for a chapter that is not shown
     bool covered = false;        // another screen or the toolbar is over the page: the view must not move
+    bool displayHeld = false;    // too little memory to move the view now: it moves later, to the unit read then
   };
 
   // The sentence being spoken, in chapter offsets. Words that overlap [start, end) are marked.

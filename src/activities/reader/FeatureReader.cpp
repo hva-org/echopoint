@@ -114,16 +114,8 @@ std::string FeatureReader::errorText(const Error error, const VoiceId voice) {
       return tr(STR_TTS_ERR_NARRATION_UNREADABLE);
     case Error::NarrationAudioUnsupported:
       return tr(STR_TTS_ERR_NARRATION_AUDIO);
-    case Error::LowMemory: {
-      const auto held = READ_ALOUD.lowMemoryFigures();
-      snprintf(text, sizeof(text), tr(STR_TTS_ERR_LOW_MEMORY), static_cast<unsigned>(held.freeKb),
-               static_cast<unsigned>(held.largestKb));
-      return text;
-    }
     case Error::NarrationEnded:
       return tr(STR_TTS_ERR_NARRATION_ENDED);
-    case Error::ShadingStalled:
-      return tr(STR_TTS_ERR_SHADING_STALLED);
     case Error::OutputFailed:
       break;
   }

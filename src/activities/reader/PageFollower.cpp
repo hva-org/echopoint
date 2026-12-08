@@ -62,6 +62,7 @@ void PageFollower::endFollowing() {
 void PageFollower::newGeneration(const uint32_t generation) {
   generation_ = generation;
   movedTo_ = audiocore::NO_UNIT;  // until the first unit of the new generation
+  followPending_ = false;         // a turn that waited was for the old generation's unit
 }
 
 void PageFollower::adoptLayout(const Context& view) {
@@ -99,8 +100,10 @@ void PageFollower::checkView(const Context& view, Action& action) {
   }
   resumeIfShowing(view);
 
-  // A turn that waited for the chapter to be loaded again, or for the page to be shown again.
-  if (followPending_ && following_ && havePlaying_ && view.section && !view.covered) followTo(playing_, view, action);
+  // A turn that waited for the chapter to be loaded again, for the page to be shown again, or for memory.
+  if (followPending_ && following_ && havePlaying_ && view.section && !view.covered && !view.displayHeld) {
+    followTo(playing_, view, action);
+  }
 }
 
 void PageFollower::showPlaying(const Meta& meta, const Context& view, Action& action) {
@@ -116,8 +119,8 @@ void PageFollower::showPlaying(const Meta& meta, const Context& view, Action& ac
     highlight_ = Highlight{true, meta.spine, meta.start, meta.end, unit};
   }
   if (following_) {
-    if (view.covered) {
-      followPending_ = true;  // the page turns once it is shown again
+    if (view.covered || view.displayHeld) {
+      followPending_ = true;  // the page turns once it is shown again, or memory allows
     } else {
       followTo(playing_, view, action);
     }

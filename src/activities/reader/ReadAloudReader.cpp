@@ -449,8 +449,8 @@ bool ReadAloudReader::advanceChapter(const Context& view, Action& action) {
   if (!ready) {
     // The reader builds a chapter only for the page it shows. Following, the page goes to the
     // chapter once what was queued is read (the pause is the build); otherwise it waits. A covered
-    // page cannot be shown: it waits too.
-    if (follower_.following() && !view.covered && view.section && view.spine == cursorSpine_ &&
+    // page cannot be shown, nor one that low memory holds: it waits too.
+    if (follower_.following() && !view.covered && !view.displayHeld && view.section && view.spine == cursorSpine_ &&
         READ_ALOUD.outstanding() == 0) {
       LOG_INF("TTS", "Chapter %d is not built: showing it so it builds", next);
       follower_.showChapter(next, action);
