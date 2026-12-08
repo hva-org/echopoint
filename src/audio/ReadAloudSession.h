@@ -46,14 +46,10 @@ enum class Error : uint8_t {
   NarrationUnreadable,        // the narration's audio or clips could not be read
   NarrationAudioUnsupported,  // a codec the player has no decoder for
   NarrationEnded,             // no narration from the reading position on
-  LowMemory,                  // paused: the reader could not follow the speech for lack of memory
-  ShadingStalled,             // paused: the page did not show the highlight of the unit read, or of a start's first
 };
 
 // The reason a session paused, not why it failed: it keeps the session, and resume() or stop() clears it.
-inline bool isPauseReason(const Error error) {
-  return error == Error::OutputFailed || error == Error::LowMemory || error == Error::ShadingStalled;
-}
+inline bool isPauseReason(const Error error) { return error == Error::OutputFailed; }
 
 // Loading: the model is read from the card across tick() calls. Active: the tasks run.
 enum class State : uint8_t { Idle, Loading, Active };
@@ -120,12 +116,6 @@ class ReadAloudSession {
   // resume(). A session already paused for an output reason takes the newer one; an Idle session, or
   // one the user paused, is left alone.
   void pauseFor(audiocore::OutputCause cause);
-  // The reader could not follow the speech for lack of memory: pauses with LowMemory and the figures for its
-  // message. A session that is idle or already paused is left alone. Main loop; may wait for the stream to stop.
-  void pauseForMemory(size_t internalFree, size_t internalLargest);
-  // The page did not show the highlight of the unit read, or of a held start's first unit: pauses with
-  // ShadingStalled. Same rules as pauseForMemory().
-  void pauseForShading();
   // A start keeps its sound, once ready, until the reader lets it go: the page has shown the first unit's
   // highlight, or owes none. A resume clears the hold; the session's own stream restarts never wait. Main loop.
   bool waitsForShade() const { return heldForShade_; }
@@ -167,6 +157,8 @@ class ReadAloudSession {
   State state() const { return state_.load(); }
   // A session exists: loading, playing or paused.
   bool isActive() const { return state_.load() != State::Idle; }
+  // The session's output came up since it started. A pause or an output failure may have stopped it since.
+  bool outputUp() const { return isActive() && outputUp_.load(); }
   // The book being read, so a change to another book leaves the session alone. Main loop only.
   void setBookPath(const std::string& path) { bookPath_ = path; }
   // True when changing `path` (a file or folder) changes the book being read.
@@ -188,12 +180,6 @@ class ReadAloudSession {
   // Why the output failed or refused, for the text of an OutputFailed error. A
   // start, resume() and stop() clear it.
   audiocore::OutputCause outputCause() const { return outputCause_.load(); }
-  // Internal RAM when the reader paused the session for memory (LowMemory), in KB. Main loop.
-  struct LowMemoryFigures {
-    uint16_t freeKb = 0;
-    uint16_t largestKb = 0;
-  };
-  LowMemoryFigures lowMemoryFigures() const { return lowMemory_; }
   // Changes on every observable change.
   uint32_t revision() const { return revision_.load(); }
 
@@ -240,7 +226,6 @@ class ReadAloudSession {
   std::string bookPath_;
   bool readerOpen_ = false;
   ReaderRequest request_ = ReaderRequest::None;
-  LowMemoryFigures lowMemory_;
   // The engine of the session, from open() until releaseEngine(): set in every state but Idle, and while
   // tasksStuck_. A voice start that fails after open() leaves it set while Idle. The last engine opened
   // stays for the status getters that read its queue.

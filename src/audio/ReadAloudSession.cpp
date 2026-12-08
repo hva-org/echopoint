@@ -199,15 +199,6 @@ void ReadAloudSession::pauseFor(const audiocore::OutputCause cause) {
   setError(Error::OutputFailed);
 }
 
-void ReadAloudSession::pauseForMemory(const size_t internalFree, const size_t internalLargest) {
-  if (state_.load() == State::Idle || userPaused_.load()) return;
-  LOG_INF("TTS", "Paused for low memory: internal free %u largest %u", static_cast<unsigned>(internalFree),
-          static_cast<unsigned>(internalLargest));
-  pause();
-  lowMemory_ = {static_cast<uint16_t>(internalFree / 1024), static_cast<uint16_t>(internalLargest / 1024)};
-  setError(Error::LowMemory);
-}
-
 void ReadAloudSession::releaseFirstSound() {
   if (!holdForShade_) return;
   holdForShade_ = false;
@@ -216,13 +207,6 @@ void ReadAloudSession::releaseFirstSound() {
             static_cast<unsigned long>(millis() - shadeHeldSinceMs_));
   }
   heldForShade_ = false;
-}
-
-void ReadAloudSession::pauseForShading() {
-  if (state_.load() == State::Idle || userPaused_.load()) return;
-  LOG_INF("TTS", "Paused: the highlight stopped following the speech");
-  pause();
-  setError(Error::ShadingStalled);
 }
 
 void ReadAloudSession::noteRefusedStart(const audiocore::OutputCause cause) {

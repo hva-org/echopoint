@@ -1,13 +1,16 @@
 """The calls that hold the read-aloud highlight watch together, outside the pure rules in lib/AudioCore/ShadeOwed.h.
 Each check fails when its call disappears from its function:
 
-(1) EpubReaderActivity::watchReadAloud() counts a start's held sound as owed (READ_ALOUD.waitsForShade()): without
-    it, a start held before the reader has a unit stays silent with no pause.
-(2) EpubReaderActivity::applyReadAloudAction() settles each unit while the highlight style is Off: without it, the
-    style Off pauses every session after 5 s.
+(1) EpubReaderActivity::watchReadAloud() counts a start's held sound as owed (READ_ALOUD.waitsForShade()): a held
+    start that never gets a unit is released by the stall, so without it the start would stay silent.
+(2) EpubReaderActivity::applyReadAloudAction() settles each unit while the highlight style is Off: without it,
+    every unit stays owed and the style Off logs a stall after 5 s.
 (3) EpubReaderActivity::drawReadAloudHighlight() reports the unit it paints (noteShown()): without it, every unit
     stays owed.
-(4) ReadAloudSession::resume() clears the hold: Play after a stall pause starts the sound.
+(4) ReadAloudSession::resume() clears the hold: Play after a pause starts a sound whose start was still held.
+(5) EpubReaderActivity::readAloudTick() makes no READ_ALOUD.pause...() call: the display never pauses the speech.
+(6) EpubReaderActivity::readAloudTick() asks the paint gate (readAloudPaintGate.decide()): without it, the view
+    moves under low memory.
 
 A function is read from its column-0 definition line to the next column-0 closing brace, so the files must stay
 clang-formatted. Comments are ignored.
@@ -25,6 +28,9 @@ FILES = (READER, SERVICE)
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
 # (check, file, function, required patterns, what is missing)
+# Check (5) is a ban: see BANS.
+PAUSE_CALL = r"\bREAD_ALOUD\.pause\w*\s*\("
+
 CHECKS = (
     (1, READER, "EpubReaderActivity::watchReadAloud", (r"\bREAD_ALOUD\.waitsForShade\s*\(\s*\)",),
      "does not count a held start as owed (READ_ALOUD.waitsForShade())"),
@@ -35,6 +41,14 @@ CHECKS = (
      "does not report the unit it paints (readAloud.noteShown())"),
     (4, SERVICE, "ReadAloudSession::resume", (r"\bholdForShade_\s*=\s*false\s*;",),
      "does not clear the start's hold (holdForShade_ = false)"),
+    (6, READER, "EpubReaderActivity::readAloudTick", (r"\breadAloudPaintGate\.decide\s*\(",),
+     "does not ask the paint gate (readAloudPaintGate.decide())"),
+)
+
+# (check, file, function, banned pattern, what is wrong)
+BANS = (
+    (5, READER, "EpubReaderActivity::readAloudTick", PAUSE_CALL,
+     "pauses the speech from the display (READ_ALOUD.pause...())"),
 )
 
 
@@ -67,6 +81,12 @@ def check_files(texts):
             continue
         if not all(re.search(p, span) for p in patterns):
             problems.append(f"({number}) {rel}: {function}() {missing}")
+    for number, rel, function, banned, wrong in BANS:
+        span = body(clean[rel], function)
+        if span is None:
+            problems.append(f"({number}) {rel}: no single definition of {function}()")
+        elif re.search(banned, span):
+            problems.append(f"({number}) {rel}: {function}() {wrong}")
     return problems
 
 
@@ -92,6 +112,15 @@ class RevertTest(unittest.TestCase):
         self.assertTrue(problems, f"check {number} passed without its line")
         self.assertEqual([p for p in problems if not p.startswith(f"({number})")], [], problems)
 
+    def assertOnlyAfter(self, number, rel, change):
+        texts = repository()
+        changed = change(texts[rel])
+        self.assertNotEqual(changed, texts[rel], f"the change for check {number} did nothing in {rel}")
+        texts[rel] = changed
+        problems = check_files(texts)
+        self.assertTrue(problems, f"check {number} passed without its change")
+        self.assertEqual([p for p in problems if not p.startswith(f"({number})")], [], problems)
+
     def test_1_held_start_owed(self):
         self.assertOnly(1, READER, r"\s*\|\|\s*READ_ALOUD\.waitsForShade\s*\(\s*\)")
 
@@ -104,6 +133,17 @@ class RevertTest(unittest.TestCase):
 
     def test_4_resume_clears_the_hold(self):
         self.assertOnly(4, SERVICE, r"\n[ \t]*holdForShade_ = false;  // only a start waits for the highlight")
+
+    def test_5_a_pause_call_in_the_tick(self):
+        def insert(text):
+            m = re.search(r"(?m)^void EpubReaderActivity::readAloudTick\([^\n]*\{[ \t]*$", text)
+            self.assertIsNotNone(m, "readAloudTick definition")
+            return text[: m.end()] + "\n  READ_ALOUD.pauseForMemory(1, 2);" + text[m.end() :]
+
+        self.assertOnlyAfter(5, READER, insert)
+
+    def test_6_the_paint_gate_is_asked(self):
+        self.assertOnlyAfter(6, READER, lambda text: text.replace("readAloudPaintGate.decide(", "readAloudPaintGateX("))
 
 
 if __name__ == "__main__":

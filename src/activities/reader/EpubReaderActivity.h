@@ -21,6 +21,7 @@
 #include "ReaderToolbarUi.h"
 #include "components/OptionPopup.h"
 #if CROSSPOINT_TTS
+#include <PaintGate.h>
 #include <ShadeOwed.h>
 #include <SyncWatch.h>
 
@@ -300,10 +301,11 @@ class EpubReaderActivity final : public ReaderActivity {
   // The highlight moved while too little speech was ready and waits for a paint (loop task sets,
   // the next page paint clears).
   std::atomic<bool> highlightPaintDeferred{false};
-  // When the low-memory return began holding the read-aloud tick (0: not held), and whether that was logged.
-  uint32_t readAloudHeldSinceMs = 0;
+  // A low-memory hold of the read-aloud view was logged.
   bool readAloudHeldLogged = false;
-  // Whether the highlight keeps up with the speech; a long hold for memory, or a stall, pauses the session.
+  // Whether the read-aloud view may move on this pass; the speech never waits for it.
+  audiocore::PaintGate readAloudPaintGate;
+  // Whether the highlight keeps up with the speech, for the log; a stall kicks a repaint.
   audiocore::SyncWatch readAloudWatch;
   // The page the last full paint showed. A highlight-only paint is allowed only on the same page.
   struct FullPaint {
@@ -314,24 +316,26 @@ class EpubReaderActivity final : public ReaderActivity {
     bool inverted = false;
     bool hasImages = false;
   } lastFullPaint;
-  readaloud::FeatureReader::Context readAloudView(bool covered) const;
+  readaloud::FeatureReader::Context readAloudView(bool covered, bool displayHeld = false) const;
   EpubReaderMenuActivity::ReadAloudState readAloudMenuState() const;
   void readAloudTick(bool stacked);
-  // Feeds the highlight watch one pass; its verdict asks for a pause.
+  // Feeds the highlight watch one pass; Stalled asks for a repaint.
   audiocore::SyncVerdict watchReadAloud(audiocore::SyncHold hold, bool covered);
   // What the page shows, for whether a highlight can be owed on it.
   audiocore::ShadeView readAloudShadeView(bool covered) const;
-  // After the watch paused the session with the render lock let go: takes the lock again, owes the page its
-  // clean and says why.
-  void sayWatchPause(readaloud::Error error);
   // The watch's figures for the session that ended, once.
   void logReadAloudWatch();
   // Shows the note that the voice could not keep up, once for each voice and speed until a restart. Only while
   // nothing is read: at a pause, or when the session ends with the page shown.
   void showVoiceNote();
   void showReadAloudStatus(bool covered);
-  void applyReadAloudAction(const readaloud::FeatureReader::Action& action, bool covered, bool stacked);
-  void requestHighlightPaint(bool waitForSpeech);
+  // True when it moved the view or asked for a highlight paint.
+  bool applyReadAloudAction(const readaloud::FeatureReader::Action& action, bool covered, bool stacked,
+                            bool displayHeld);
+  // True when a paint was asked for; false when the highlight waits.
+  bool requestHighlightPaint(bool waitForSpeech);
+  // The page's highlight moves only with the next page paint (a picture on the 4 Plus).
+  bool highlightWaitsForPagePaint() const;
   bool prepareReadAloudStart(bool mayImport, bool stacked, readaloud::Feature feature);
   void finishReadAloudStart(bool stacked);
   void startReadAloud(readaloud::Feature feature);
