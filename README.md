@@ -35,7 +35,9 @@ not released upstream yet, and on an SDK fork; see
 CrossPoint focuses on reading and leaves other features to forks
 (see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
 focus, as are games, so EchoPoint adds them for these two devices and keeps
-the rest of CrossPoint.
+the rest of CrossPoint. The one exception is a fix for ink bleed on the Plus
+([#5](https://github.com/hva-org/echopoint/issues/5)); see
+[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
 
 EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
 The menus on the device still say "CrossPoint".
@@ -264,7 +266,9 @@ E-Ink 4 build uses both as well: the fork also keeps the E-Ink 4's UI at scale
 1.0, which upstream has not taken yet. For the Plus, the fork also powers the
 panel off after every frame instead of holding it on for 1 s
 ([#5](https://github.com/hva-org/echopoint/issues/5)). Leave the fork only when
-upstream has all three.
+upstream has all three. For the same issue, the app's SD-card and online
+firmware updates let each progress frame on the Plus finish before the next
+flash write.
 
 From 2.3.0-echo.1 every release has the Plus firmware next to the E-Ink 4
 firmware. Before that, the Plus had separate beta pre-releases whose tags
@@ -418,8 +422,9 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`). In
    conflicts, take upstream's behavior, and keep every commit that
    `git log --no-merges upstream/develop..origin/main` lists: mainly the Plus
-   code from #4277 and EchoPoint's audiobooks, read aloud, games, README,
-   licence notes, version and release files.
+   code from #4277, EchoPoint's audiobooks, read aloud, games, README,
+   licence notes, version and release files, and the Plus update-progress fix
+   for [#5](https://github.com/hva-org/echopoint/issues/5).
 3. **Overlaps.** Git reports only lines that conflict. Also look for changes
    in `develop` that break #4277 code without a conflict, such as deleted
    source files or new build flags, and report them on #4277. EchoPoint keeps
@@ -442,7 +447,10 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
 
 When upstream merges #4277 or #166, its version of the Plus code may differ
 from the copy EchoPoint carries. Expect conflicts in the Plus files, and take
-upstream's version. Point `.gitmodules` back to `Free-Ink/freeink-sdk`, with
+upstream's version, except EchoPoint's two fixes for
+[#5](https://github.com/hva-org/echopoint/issues/5) until upstream has them:
+the power-off after every frame in `EpdiyDriver.cpp` (checked by
+`run_epdiy_sleep.py`) and the update progress frames. Point `.gitmodules` back to `Free-Ink/freeink-sdk`, with
 `branch = main`, only when the upstream SDK has the Plus support, the E-Ink 4
 uiScale 1.0 change and powers the Plus panel off after every frame.
 
