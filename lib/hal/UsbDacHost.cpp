@@ -50,7 +50,7 @@ constexpr uint32_t LIB_STACK = 5120;
 constexpr uint32_t STATS_MS = 5000;
 constexpr uint32_t WATCH_MS = 1000;
 constexpr uint8_t WATCH_STRIKES = 2;  // consecutive bad samples before the watch stops a session
-// Teardown waits, each bounded so that all of them fit in stopNow()'s 2 s.
+// Teardown waits, each bounded so that all of them fit in stopNow()'s 3 s.
 constexpr uint32_t PORT_OFF_MS = 200;
 constexpr uint32_t TRANSFERS_MS = 300;
 constexpr uint32_t LIB_EXIT_MS = 300;
@@ -267,7 +267,7 @@ void UsbDacHost::session() {
   Fail cause = beginSession();
   End end = End::Failed;
   if (cause == Fail::None) end = runSession(cause);
-  endSession();
+  endSession(end);
   switch (end) {
     case End::Stopped:
       LOG_INF(TAG, "stop: requested");
@@ -344,7 +344,7 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
     LOG_ERR(TAG, "boost did not reach OTG, VBUS_STAT %u", status & 0x07);
     return Fail::RestartNeeded;
   }
-  power::routeToOtg(true);
+  power::routeToOtg();
   routed_ = true;
 
   if (!g_hooked) {
@@ -458,17 +458,45 @@ UsbDacHost::End UsbDacHost::runSession(Fail& cause) {
 }
 
 // Teardown order matters: the reference firmware crashed in proc_req_callback
-// when the host was uninstalled with the root port still powered.
-void UsbDacHost::endSession() {
+// when the host was uninstalled with the root port still powered. An unplugged
+// device is closed before the root port goes off: esp-usb recycles its port when
+// it is freed, and aborts if the port is no longer in recovery by then.
+void UsbDacHost::endSession(const End end) {
   tearingDown_ = true;
   watching_ = false;
+  const bool hadBoost = boosted_.load();
   // A charger or PC fights the boost for VBUS: end the boost before anything else.
   if (watchTrip_.load()) releaseBoost();
   streamOpen_ = false;
   for (uint32_t waited = 0; writers_.load() > 0 && waited < WRITER_EXIT_MS; waited += 2) delay(2);
   streaming_ = false;
 
-  if (hostInstalled_) {
+  // A control transfer that timed out comes back once the device is gone.
+  const auto awaitControl = [this] {
+    for (const uint32_t start = millis();
+         ctrl_ && ctrlAbandoned_ && !ctrlDone_ && client_ && millis() - start < TRANSFERS_MS;) {
+      usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
+    }
+  };
+  // An unplug the session loop has not seen yet.
+  if (client_) usb_host_client_handle_events(client_, 0);
+  bool portOffSafe = true;
+  if (device_ && (end == End::Detached || deviceGone_.load())) {
+    allFree_ = false;
+    awaitControl();
+    closeDevice();
+    // The host task sees ALL_FREE only after the port's recycle has run.
+    for (const uint32_t start = millis(); !device_ && !allFree_ && millis() - start < TRANSFERS_MS;) {
+      usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
+    }
+    if (!allFree_) {
+      LOG_ERR(TAG, "the unplugged device was not freed");
+      restartNeeded_ = true;
+      portOffSafe = false;  // a recycle still to come would abort with the port off
+    }
+  }
+
+  if (hostInstalled_ && portOffSafe) {
     const esp_err_t err = usb_host_lib_set_root_port_power(false);
     if (err != ESP_OK) LOG_ERR(TAG, "root port power off: %s", esp_err_to_name(err));
   }
@@ -483,11 +511,7 @@ void UsbDacHost::endSession() {
   }
   deviceGone_ = false;
   newDevice_ = 0;
-  // A control transfer that timed out comes back now that the device is gone.
-  for (const uint32_t start = millis();
-       ctrl_ && ctrlAbandoned_ && !ctrlDone_ && client_ && millis() - start < TRANSFERS_MS;) {
-    usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
-  }
+  awaitControl();
   if (device_) closeDevice();
   if (ctrl_) {
     if (!ctrlAbandoned_ || ctrlDone_) {
@@ -517,7 +541,7 @@ void UsbDacHost::endSession() {
       restartNeeded_ = true;
     }
   }
-  if (hostInstalled_ && !libRunning_ && !client_) {
+  if (hostInstalled_ && !libRunning_ && !client_ && portOffSafe) {
     const esp_err_t err = usb_host_uninstall();
     if (err == ESP_OK) {
       hostInstalled_ = false;
@@ -530,6 +554,7 @@ void UsbDacHost::endSession() {
   }
 
   releasePower();
+  if (hadBoost) logPortOff();
   if (g_hooked) {
     esp_log_set_vprintf(g_previousVprintf);
     g_previousVprintf = nullptr;
@@ -549,7 +574,27 @@ void UsbDacHost::endSession() {
 // side: each part runs once.
 void UsbDacHost::releasePower() {
   releaseBoost();
-  if (routed_.exchange(false)) power::routeToOtg(false);
+  if (routed_.exchange(false)) power::releaseRoute();
+}
+
+// The port once the boost has ended: 0x1F bit 7 sets when VBUS is gone, so a
+// DAC that still makes sound with the session off shows here.
+void UsbDacHost::logPortOff() {
+  constexpr uint32_t VBUS_GONE_MS = 200;
+  uint8_t ctrl1 = 0, ctrl3 = 0, status1 = 0, fault = 0;
+  uint32_t waited = 0;
+  bool read = power::readStatus(ctrl1, ctrl3, status1, fault);
+  for (; read && (fault & 0x80) == 0 && waited < VBUS_GONE_MS; waited += 10) {
+    delay(10);
+    read = power::readStatus(ctrl1, ctrl3, status1, fault);
+  }
+  int16_t ma = 0;
+  if (!read || !power::readGauge(power::GAUGE_CURRENT, ma)) {
+    LOG_ERR(TAG, "port off: charger or gauge did not answer");
+    return;
+  }
+  LOG_INF(TAG, "port off: VBUS %s after %u ms, 18=%02x 1f=%02x, battery %d mA", (fault & 0x80) ? "gone" : "present",
+          static_cast<unsigned>(waited), ctrl3, fault, static_cast<int>(ma));
 }
 
 void UsbDacHost::releaseBoost() {
@@ -574,6 +619,7 @@ void UsbDacHost::libLoop() {
   for (;;) {
     uint32_t flags = 0;
     usb_host_lib_handle_events(pdMS_TO_TICKS(50), &flags);
+    if (flags & USB_HOST_LIB_EVENT_FLAGS_ALL_FREE) allFree_ = true;
     if (flags & USB_HOST_LIB_EVENT_FLAGS_NO_CLIENTS) usb_host_device_free_all();
     watchPower();
     if (!stopLib_) continue;
@@ -976,8 +1022,9 @@ UsbDacHost::Fail UsbDacHost::startStream() {
   return Fail::None;
 }
 
-// The device is already gone (the root port is off), so there is nothing to
-// halt or reset: wait for the transfers to come back, then free everything.
+// The device is already gone (unplugged, or the root port is off), so there is
+// nothing to halt or reset: wait for the transfers to come back, then free
+// everything.
 void UsbDacHost::closeDevice() {
   streaming_ = false;
   if (inFlight_ > 0) {

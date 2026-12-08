@@ -166,8 +166,13 @@ inline bool recoverAfterReset() {
   return true;
 }
 
-// Data lines to the USB-OTG controller (true) or to USB Serial/JTAG.
-inline void routeToOtg(const bool otg) { freeink::metalioplus::routeUsbToOtg(otg); }
+// Data lines to the USB-OTG controller.
+inline void routeToOtg() { freeink::metalioplus::routeUsbToOtg(true); }
+
+// Data lines back to USB Serial/JTAG, with GPIO36 not driven, as after a reset;
+// the pull-up keeps it high. With GPIO36 driven high after a session, a DAC in
+// the port hissed until a restart; at boot it stays silent (2026-12-08).
+inline void releaseRoute() { pinMode(freeink::metalioplus::USB_SWITCH_GPIO, INPUT_PULLUP); }
 }  // namespace metalio_plus_usb
 }  // namespace echopoint
 

@@ -106,9 +106,10 @@ class UsbDacHost {
   void session();
   Fail beginSession();
   End runSession(Fail& cause);
-  void endSession();
+  void endSession(End end);
   void releasePower();
   void releaseBoost();
+  void logPortOff();
   void openDevice(uint8_t address, Fail& cause);
   bool parseUac2(const uint8_t* config, size_t length);
   bool configureStream();
@@ -144,6 +145,7 @@ class UsbDacHost {
   // Host task and its power watch.
   std::atomic<bool> libRunning_{false};
   std::atomic<bool> stopLib_{false};
+  std::atomic<bool> allFree_{false};  // latched ALL_FREE: a freed device's port has been recycled
   std::atomic<bool> watching_{false};
   std::atomic<bool> watchTrip_{false};
   std::atomic<int16_t> batteryMa_{0};
