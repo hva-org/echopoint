@@ -10,14 +10,18 @@ are ours.
 It is built only for the Metalio E-Ink 4 Plus envs that set
 `ECHOPOINT_USB_DAC`, for the USB-C DAC output (`lib_ignore` everywhere else).
 It replaces the prebuilt esp-usb 1.5.0 in the Arduino S31 libraries, which
-cannot run a USB audio class 2 DAC:
+cannot run a USB audio class 2 DAC, or runs it with more internal RAM:
 
 - enumeration refuses configuration descriptors over 256 bytes;
 - the balanced FIFO split limits periodic OUT endpoints to 512 bytes;
 - it cannot put the transfer buffers in PSRAM on the S31 (esp-usb 1.6.0 added
   that), so a session keeps about 10 KB more in internal RAM.
 
-This copy can go once the prebuilt esp-usb has all three fixes above.
+This copy can go once the prebuilt esp-usb has all three fixes above. The
+unplug teardown in `UsbDacHost` also relies on this copy's event order:
+`usb_host_lib_handle_events()` returns `USB_HOST_LIB_EVENT_FLAGS_ALL_FREE` only
+after the freed device's root port has been recycled. Check that order in any
+other esp-usb.
 
 `include/echopoint_usb_host_config.h` sets the options that fix this: a
 1024-byte control transfer size, a FIFO split with more room for periodic OUT,

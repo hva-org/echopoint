@@ -55,6 +55,8 @@ constexpr uint32_t PORT_OFF_MS = 200;
 constexpr uint32_t TRANSFERS_MS = 300;
 constexpr uint32_t LIB_EXIT_MS = 300;
 constexpr uint32_t WRITER_EXIT_MS = 150;
+constexpr uint32_t UNPLUG_SEEN_MS = 10;  // the host task's turn before the teardown order is chosen
+constexpr uint32_t VBUS_GONE_MS = 200;
 constexpr uint32_t WRITE_WAIT_MS = 100;
 
 // USB Audio Device Class 2.0 codes.
@@ -305,7 +307,7 @@ UsbDacHost::Fail UsbDacHost::beginSession() {
     LOG_ERR(TAG, "refused: charger part 0x%02x not 0x%02x", part, power::PART_CODE);
     return Fail::RestartNeeded;
   }
-  // Before the VBUS check: with the boost on, 0x1F reads "absent" by itself.
+  // Before the VBUS check: with the boost on, 0x1F reads "present" by itself.
   if (ctrl3 & power::EN_OTG) {
     LOG_ERR(TAG, "refused: boost already on (18=%02x), restart the device", ctrl3);
     return Fail::RestartNeeded;
@@ -478,8 +480,12 @@ void UsbDacHost::endSession(const End end) {
       usb_host_client_handle_events(client_, pdMS_TO_TICKS(10));
     }
   };
-  // An unplug the session loop has not seen yet.
-  if (client_) usb_host_client_handle_events(client_, 0);
+  // An unplug the session loop has not seen yet. The host task (same priority, same core) turns its port event
+  // into DEV_GONE during the delay; handling client events alone would not let it run.
+  if (client_) {
+    delay(UNPLUG_SEEN_MS);
+    usb_host_client_handle_events(client_, 0);
+  }
   bool portOffSafe = true;
   if (device_ && (end == End::Detached || deviceGone_.load())) {
     allFree_ = false;
@@ -554,7 +560,7 @@ void UsbDacHost::endSession(const End end) {
   }
 
   releasePower();
-  if (hadBoost) logPortOff();
+  if (hadBoost) logBoostOff();
   if (g_hooked) {
     esp_log_set_vprintf(g_previousVprintf);
     g_previousVprintf = nullptr;
@@ -577,10 +583,9 @@ void UsbDacHost::releasePower() {
   if (routed_.exchange(false)) power::releaseRoute();
 }
 
-// The port once the boost has ended: 0x1F bit 7 sets when VBUS is gone, so a
-// DAC that still makes sound with the session off shows here.
-void UsbDacHost::logPortOff() {
-  constexpr uint32_t VBUS_GONE_MS = 200;
+// After the boost has ended: whether VBUS left the port (0x1F bit 7), the
+// boost bit (0x18) and the battery current.
+void UsbDacHost::logBoostOff() {
   uint8_t ctrl1 = 0, ctrl3 = 0, status1 = 0, fault = 0;
   uint32_t waited = 0;
   bool read = power::readStatus(ctrl1, ctrl3, status1, fault);
@@ -590,10 +595,10 @@ void UsbDacHost::logPortOff() {
   }
   int16_t ma = 0;
   if (!read || !power::readGauge(power::GAUGE_CURRENT, ma)) {
-    LOG_ERR(TAG, "port off: charger or gauge did not answer");
+    LOG_ERR(TAG, "boost off: charger or gauge did not answer");
     return;
   }
-  LOG_INF(TAG, "port off: VBUS %s after %u ms, 18=%02x 1f=%02x, battery %d mA", (fault & 0x80) ? "gone" : "present",
+  LOG_INF(TAG, "boost off: VBUS %s after %u ms, 18=%02x 1f=%02x, battery %d mA", (fault & 0x80) ? "gone" : "present",
           static_cast<unsigned>(waited), ctrl3, fault, static_cast<int>(ma));
 }
 
@@ -1022,9 +1027,9 @@ UsbDacHost::Fail UsbDacHost::startStream() {
   return Fail::None;
 }
 
-// The device is already gone (unplugged, or the root port is off), so there is
-// nothing to halt or reset: wait for the transfers to come back, then free
-// everything.
+// The device is already gone (unplugged, or the root port is off): no request
+// goes to it. Halting and flushing the endpoints returns the transfers in
+// flight; then everything is freed.
 void UsbDacHost::closeDevice() {
   streaming_ = false;
   if (inFlight_ > 0) {

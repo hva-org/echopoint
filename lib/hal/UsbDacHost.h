@@ -109,7 +109,7 @@ class UsbDacHost {
   void endSession(End end);
   void releasePower();
   void releaseBoost();
-  void logPortOff();
+  void logBoostOff();
   void openDevice(uint8_t address, Fail& cause);
   bool parseUac2(const uint8_t* config, size_t length);
   bool configureStream();
