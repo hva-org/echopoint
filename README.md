@@ -261,8 +261,10 @@ which is not released upstream yet, and on an SDK fork,
 `echopoint/metalio-eink4-plus`), until the SDK takes the Plus
 ([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)). The
 E-Ink 4 build uses both as well: the fork also keeps the E-Ink 4's UI at scale
-1.0, which upstream has not taken yet. Leave the fork only when upstream has
-both.
+1.0, which upstream has not taken yet. For the Plus, the fork also powers the
+panel off after every frame instead of holding it on for 1 s
+([#5](https://github.com/hva-org/echopoint/issues/5)). Leave the fork only when
+upstream has all three.
 
 From 2.3.0-echo.1 every release has the Plus firmware next to the E-Ink 4
 firmware. Before that, the Plus had separate beta pre-releases whose tags
@@ -405,8 +407,10 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    `git fetch --multiple origin upstream`, branch from
    `origin/echopoint/metalio-eink4-plus`, and merge that commit. If #166 has
    new commits, merge them too (`git fetch upstream pull/166/head`, then
-   `git merge FETCH_HEAD`). Keep #166 and the commit that keeps the E-Ink 4 at
-   uiScale 1.0; otherwise take upstream's code. Run the host tests in
+   `git merge FETCH_HEAD`). Keep #166, the commit that keeps the E-Ink 4 at
+   uiScale 1.0 and the commit that powers the Plus panel off after every frame
+   (`run_epdiy_sleep.py` fails if a merge brings the 1 s hold back); otherwise
+   take upstream's code. Run the host tests in
    `test/host` of each SDK library the merge changed. Push the branch to
    `hva-org/freeink-sdk` before the app points at it.
 2. **App.** Branch from `origin/main`, merge `upstream/develop`, and set
@@ -439,8 +443,8 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
 When upstream merges #4277 or #166, its version of the Plus code may differ
 from the copy EchoPoint carries. Expect conflicts in the Plus files, and take
 upstream's version. Point `.gitmodules` back to `Free-Ink/freeink-sdk`, with
-`branch = main`, only when the upstream SDK has both the Plus support and the
-E-Ink 4 uiScale 1.0 change.
+`branch = main`, only when the upstream SDK has the Plus support, the E-Ink 4
+uiScale 1.0 change and powers the Plus panel off after every frame.
 
 ## License
 
