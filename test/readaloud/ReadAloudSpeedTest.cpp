@@ -123,6 +123,31 @@ TEST(ToPcm16, AppliesGainBelowFullScale) {
   EXPECT_EQ(out[0], 6553);  // 0.1 * 2 * 32767 = 6553.4
 }
 
+TEST(ScalePcm16, AppliesGainAndRounds) {
+  int16_t samples[] = {0, 1000, -1000, 16384};
+  scalePcm16(samples, 4, gainFromDb(3.0f));  // x1.41254
+  EXPECT_EQ(samples[0], 0);
+  EXPECT_EQ(samples[1], 1413);  // 1412.54
+  EXPECT_EQ(samples[2], -1413);
+  EXPECT_EQ(samples[3], 23143);  // 23143.0
+}
+
+TEST(ScalePcm16, SaturatesInsteadOfWrapping) {
+  int16_t samples[] = {30000, -30000, 32767, -32768};
+  scalePcm16(samples, 4, gainFromDb(3.0f));
+  EXPECT_EQ(samples[0], 32767);
+  EXPECT_EQ(samples[1], -32767);
+  EXPECT_EQ(samples[2], 32767);
+  EXPECT_EQ(samples[3], -32767);
+}
+
+TEST(ScalePcm16, LeavesSamplesPastTheCountAlone) {
+  int16_t samples[] = {1000, 1000};
+  scalePcm16(samples, 1, 2.0f);
+  EXPECT_EQ(samples[0], 2000);
+  EXPECT_EQ(samples[1], 1000);
+}
+
 TEST(Fnv1a, MatchesKnownByteSequence) {
   // Bytes 0x01 0x00 0x02 0x00 (samples 1 and 2, little-endian).
   uint32_t h = FNV1A_SEED;

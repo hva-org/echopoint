@@ -22,6 +22,7 @@
 #include <Mp3Reader.h>
 #include <Mp4Reader.h>
 #include <PcmPipeline.h>
+#include <ReadAloudSpeed.h>
 #include <esp_heap_caps.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -49,6 +50,9 @@ constexpr uint64_t MAX_MP3_SCAN_BYTES = 16 * 1024 * 1024;
 // Inside a long index scan: the core-0 idle task, and so its watchdog, gets a turn this often.
 constexpr TickType_t SCAN_YIELD_TICKS = pdMS_TO_TICKS(100);
 constexpr uint16_t EMPTY_CLIP_SILENCE_MS = 20;  // so a clip with no audio still reaches the output
+// Narration can be mastered quieter than the voice after its makeup gain: one measured book is about -21 LUFS with
+// peaks at full scale. 3 dB more clips only its rare loudest samples.
+constexpr float NARRATION_GAIN_DB = 3.0f;
 // Decoded and dropped before a clip after a seek: an MP3 frame can use up to 511 bytes of the
 // frames before it, which is 5 to 15 frames of a low-bitrate audiobook.
 constexpr uint32_t PREROLL_MS = 500;
@@ -635,6 +639,7 @@ void ReadAlongService::narrationDecoderLoop() {
     audiobook::AudioDecoder decoder;
     audiobook::PcmPipeline pipeline;
     const float speed = audiobook::playbackSpeed(shared.config.speedIndex);
+    const float gain = gainFromDb(NARRATION_GAIN_DB);
     bool ready = false;
     audiobook::Codec activeCodec = audiobook::Codec::Mp3;
     uint16_t activeTrack = UINT16_MAX;
@@ -649,6 +654,7 @@ void ReadAlongService::narrationDecoderLoop() {
       for (;;) {
         const size_t n = pipeline.read(shared.mono, SAMPLES_PER_MESSAGE);
         if (n == 0) return true;
+        scalePcm16(shared.mono, n, gain);
         if (!out_.send(MessageType::Pcm, generation, id, shared.mono, n, nullptr)) return false;
       }
     };
