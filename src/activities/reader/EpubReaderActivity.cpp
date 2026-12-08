@@ -1833,7 +1833,7 @@ void EpubReaderActivity::render(RenderLock&& lock) {
     return;
   }
 #if CROSSPOINT_TTS
-  readAloudStepShown = readaloud::ReadAloudService::Step::None;  // this paint covers it
+  readAloudStepShown = readaloud::Step::None;  // this paint covers it
   if (readAloudPopup.isActive()) {
     renderer.clearScreen();
     readAloudPopup.processRender(renderer, mappedInput);
@@ -2867,11 +2867,11 @@ void EpubReaderActivity::renderStatusBar() const {
 
 #if CROSSPOINT_TTS
 // ---------------------------------------------------------------------------
-// Read aloud. The session and sentence logic is in ReadAloudReader; this is the glue to the page.
+// Read aloud. The session and sentence logic is in FeatureReader and its parts; this is the glue to the page.
 // ---------------------------------------------------------------------------
 
-readaloud::ReadAloudReader::Context EpubReaderActivity::readAloudView(const bool covered) const {
-  readaloud::ReadAloudReader::Context view;
+readaloud::FeatureReader::Context EpubReaderActivity::readAloudView(const bool covered) const {
+  readaloud::FeatureReader::Context view;
   view.section = section.get();
   view.spine = currentSpineIndex;
   view.page = section ? section->currentPage : -1;
@@ -2900,7 +2900,7 @@ void EpubReaderActivity::showReadAloudMessage(const std::string& text, const boo
 }
 
 void EpubReaderActivity::showReadAloudError(const readaloud::Error error, const bool repaint) {
-  showReadAloudMessage(readaloud::ReadAloudReader::errorText(error, readAloud.voice()), repaint);
+  showReadAloudMessage(readaloud::FeatureReader::errorText(error, readAloud.voice()), repaint);
 }
 
 // The More panel is open while reading starts, pauses, resumes or ends under it (the control center, the
@@ -2945,7 +2945,7 @@ bool EpubReaderActivity::prepareReadAloudStart(const bool mayImport, const bool 
   std::vector<readaloud::Word> firstPage;
   if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
   readaloud::Error error = readAloud.prepare(*epub, firstPage, feature);
-  if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+  if (error == readaloud::Error::None && readAloud.needsImport()) {
     if (!mayImport) {
       pendingReadAloudStart = true;
       return false;
@@ -3029,7 +3029,7 @@ void EpubReaderActivity::restartReadAloud() {
     }
     // The session read on goes on with the same feature.
     error = readAloud.prepare(*epub, firstPage, readAloud.feature());
-    if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+    if (error == readaloud::Error::None && readAloud.needsImport()) {
       error = readAloud.importWordList(renderer);
     }
     if (error == readaloud::Error::None) {
@@ -3061,7 +3061,7 @@ void EpubReaderActivity::checkReadAloud() {
       if (const auto loaded = section->loadPage(section->currentPage)) readaloud::collectPageWords(*loaded, firstPage);
     }
     error = readAloud.prepare(*epub, firstPage, readaloud::Feature::Voice);
-    if (error == readaloud::Error::None && readaloud::ReadAloudReader::needsImport()) {
+    if (error == readaloud::Error::None && readAloud.needsImport()) {
       error = readAloud.importWordList(renderer);
       imported = true;
     }
@@ -3174,7 +3174,7 @@ void EpubReaderActivity::readAloudTick(const bool stacked) {
     highlightOnlyPending = false;
     highlightPaintDeferred = false;
   }
-  using Request = readaloud::ReadAloudService::ReaderRequest;
+  using Request = readaloud::ReadAloudSession::ReaderRequest;
   if (!readAloud.active() && readAloudStartPhase == StartPhase::None && READ_ALOUD.pendingRequest() == Request::None) {
     readAloudHeldSinceMs = 0;  // a hold ends with its session
     readAloudHeldLogged = false;
@@ -3313,8 +3313,7 @@ audiocore::ShadeView EpubReaderActivity::readAloudShadeView(const bool covered) 
   view.covered = covered;
   view.following = readAloud.following();
   view.paused = READ_ALOUD.isPaused();
-  view.starting =
-      readAloudStartPhase != StartPhase::None || READ_ALOUD.step() != readaloud::ReadAloudService::Step::None;
+  view.starting = readAloudStartPhase != StartPhase::None || READ_ALOUD.step() != readaloud::Step::None;
   return view;
 }
 
@@ -3358,7 +3357,7 @@ void EpubReaderActivity::logReadAloudWatch() {
 // Loop task, under the render lock. The step popup allocates nothing; the failure message copies a
 // short text.
 void EpubReaderActivity::showReadAloudStatus(const bool covered) {
-  using Step = readaloud::ReadAloudService::Step;
+  using Step = readaloud::Step;
   const bool outputFailed =
       READ_ALOUD.isActive() && READ_ALOUD.isPaused() && READ_ALOUD.lastError() == readaloud::Error::OutputFailed;
   const audiocore::OutputCause cause = READ_ALOUD.outputCause();
@@ -3451,9 +3450,9 @@ void EpubReaderActivity::requestHighlightPaint(const bool waitForSpeech) {
 
 // Caller holds the render lock. Under another screen (`stacked`) nothing is painted or shown: the
 // reader paints the page when it is on top again. Under the toolbar the view does not move either.
-void EpubReaderActivity::applyReadAloudAction(const readaloud::ReadAloudReader::Action& action, const bool covered,
+void EpubReaderActivity::applyReadAloudAction(const readaloud::FeatureReader::Action& action, const bool covered,
                                               const bool stacked) {
-  using Show = readaloud::ReadAloudReader::Action::Show;
+  using Show = readaloud::FeatureReader::Action::Show;
   // With the style Off no highlight is drawn: each unit the reader moved to needs none.
   if (readAloud.highlightStyle() == readaloud::HighlightStyle::Off) readAloud.settleShade();
   if (action.clean) {

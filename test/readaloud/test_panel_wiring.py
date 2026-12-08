@@ -7,7 +7,7 @@ disappears from its function:
 (3) prepareReadAloudStart() readies the feature it was given, not one of its own choosing.
 (4) restartReadAloud() keeps the session's feature: a settings change never switches the voice and the
     narration.
-(5) ReadAloudReader::prepare() takes the feature it is given: deciding by the book's narration again would let
+(5) FeatureReader::prepare() takes the feature it is given: deciding by the book's narration again would let
     the voice read in place of a narration that cannot play.
 (6) BookAudioPanelActivity::buildScreen() gives each drawn row its place as the tap value: the list drops a tap
     whose value is not below listCount(), so a row id there would leave most settings rows dead to touch.
@@ -23,9 +23,9 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 READER = "src/activities/reader/EpubReaderActivity.cpp"
-FOLLOWER = "src/activities/reader/ReadAloudReader.cpp"
+DISPATCHER = "src/activities/reader/FeatureReader.cpp"
 PANEL = "src/activities/reader/BookAudioPanelActivity.cpp"
-FILES = (READER, FOLLOWER, PANEL)
+FILES = (READER, DISPATCHER, PANEL)
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
 
@@ -41,7 +41,7 @@ CHECKS = (
      "does not prepare the feature it was given"),
     (4, READER, "EpubReaderActivity::restartReadAloud", (r"\breadAloud\.prepare\s*\([^;]*,\s*readAloud\.feature\s*\(\s*\)\s*\)",),
      "does not keep the session's feature"),
-    (5, FOLLOWER, "ReadAloudReader::prepare", (r"\bnarrated_\s*=\s*feature\s*==\s*Feature::Narration\s*;",),
+    (5, DISPATCHER, "FeatureReader::prepare", (r"\bprepared_\s*=\s*feature\s*;",),
      "does not take the feature it is given"),
     (6, PANEL, "BookAudioPanelActivity::buildScreen",
      (r"\.actionValue\s*=\s*static_cast<int16_t>\(\s*i\s*\)", r"\bdrawnOrder\s*\[\s*i\s*\]\s*=\s*row\s*;"),
@@ -127,8 +127,9 @@ class RevertTest(unittest.TestCase):
         self.assertOnly(7, r"row = drawnOrder\[event\.value\];", "row = static_cast<Row>(event.value);", rel=PANEL)
 
     def test_5_prepare_decides_by_the_book(self):
-        self.assertOnly(5, r"narrated_ = feature == Feature::Narration;",
-                        "narrated_ = narration_.inspect(epub).status == NarrationInfo::Status::Ready;", rel=FOLLOWER)
+        self.assertOnly(5, r"prepared_ = feature;",
+                        "prepared_ = narration_.inspect(epub).status == NarrationInfo::Status::Ready ? Feature::Narration"
+                        " : Feature::Voice;", rel=DISPATCHER)
 
 
 if __name__ == "__main__":

@@ -182,7 +182,7 @@ void BookAudioPanelActivity::lineTexts(const Shown now, char (&state)[LINE_CAP],
   switch (now) {
     case Shown::Starting:
       text = tr(STR_TTS_STARTING);
-      if (ReadAloudService::stepText(READ_ALOUD.step(), state, LINE_CAP) > 0) text = nullptr;
+      if (ReadAloudSession::stepText(READ_ALOUD.step(), state, LINE_CAP) > 0) text = nullptr;
       break;
     case Shown::Playing:
       text = tr(STR_AUDIOBOOK_PLAYING);

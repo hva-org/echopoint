@@ -7,7 +7,7 @@ Each check fails when its call disappears from its function:
     style Off pauses every session after 5 s.
 (3) EpubReaderActivity::drawReadAloudHighlight() reports the unit it paints (noteShown()): without it, every unit
     stays owed.
-(4) ReadAloudService::resume() clears the hold: Play after a stall pause starts the sound.
+(4) ReadAloudSession::resume() clears the hold: Play after a stall pause starts the sound.
 
 A function is read from its column-0 definition line to the next column-0 closing brace, so the files must stay
 clang-formatted. Comments are ignored.
@@ -19,7 +19,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 READER = "src/activities/reader/EpubReaderActivity.cpp"
-SERVICE = "src/audio/ReadAloudService.cpp"
+SERVICE = "src/audio/ReadAloudSession.cpp"
 FILES = (READER, SERVICE)
 
 _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.S)
@@ -33,7 +33,7 @@ CHECKS = (
      "does not settle units while the style is Off"),
     (3, READER, "EpubReaderActivity::drawReadAloudHighlight", (r"\breadAloud\.noteShown\s*\(",),
      "does not report the unit it paints (readAloud.noteShown())"),
-    (4, SERVICE, "ReadAloudService::resume", (r"\bholdForShade_\s*=\s*false\s*;",),
+    (4, SERVICE, "ReadAloudSession::resume", (r"\bholdForShade_\s*=\s*false\s*;",),
      "does not clear the start's hold (holdForShade_ = false)"),
 )
 

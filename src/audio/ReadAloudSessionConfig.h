@@ -8,8 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
-// Shared by the two parts of ReadAloudService (ReadAloudService.cpp, ReadAloudNarrationPlayer.cpp):
-// the voice and the narration feed the same message buffer and output task.
+// Shared by the read-aloud engines (ReadAloudService.cpp, ReadAlongService.cpp) and their output
+// (MarkedPcmOutput.cpp): the voice and the narration feed the same message buffer and output task.
 namespace readaloud {
 
 constexpr size_t SAMPLES_PER_MESSAGE = 512;
