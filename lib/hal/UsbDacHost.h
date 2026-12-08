@@ -71,21 +71,11 @@ class UsbDacHost {
   // True once the ring is empty, false after `timeoutMs`.
   bool drain(uint32_t timeoutMs);
 
-  // What one session takes from internal RAM, for features that must leave room before it starts. Sources:
-  // the host install measured about 14 KB; the 8 OUT transfers hold 1024 B of DMA data each plus about
-  // 3.7 KB of headers and packet descriptors; 2 feedback transfers add little. DMA-capable RAM is internal
-  // RAM, so the DMA parts are in both figures: SESSION_INTERNAL_BYTES is the total, SESSION_DMA_BYTES its
-  // DMA-capable part. Each session logs its measured "session cost" to tune these.
-  static constexpr uint32_t HOST_INTERNAL_BYTES = 14 * 1024;
-  // Internal DMA RAM besides the transfer buffers: the isochronous pipes' descriptor lists (2 x 2 x 64 x 8 =
-  // 2048 B), the control transfer (~520 B) and the enumeration transfer (~1032 B).
-  static constexpr uint32_t HOST_DMA_BYTES = 3600;
-  static constexpr uint32_t TRANSFER_DATA_BYTES = 8 * 1024;
-  static constexpr uint32_t TRANSFER_HEADER_BYTES = 3800;
-  static constexpr uint32_t FEEDBACK_BYTES = 512;
-  static constexpr uint32_t SESSION_INTERNAL_BYTES =
-      HOST_INTERNAL_BYTES + HOST_DMA_BYTES + TRANSFER_DATA_BYTES + TRANSFER_HEADER_BYTES + FEEDBACK_BYTES;
-  static constexpr uint32_t SESSION_DMA_BYTES = HOST_DMA_BYTES + TRANSFER_DATA_BYTES;
+  // What one session takes from internal RAM, for features that must leave room before it starts. With
+  // the transfer buffers in internal RAM a session measured 16,292 B ("session cost", 2026-12-08); about
+  // 10 KB of that (8 KB of transfer data, 2 KB of descriptor lists) is now in PSRAM, plus a margin.
+  // Internal and DMA-capable free RAM dropped by the same amount, so the figure counts for both.
+  static constexpr uint32_t SESSION_BYTES = 8 * 1024;
 
  private:
   enum class End : uint8_t { Stopped, Detached, Failed };

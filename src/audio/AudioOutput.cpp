@@ -824,8 +824,8 @@ size_t OutputLink::usbRowText(char* out, const size_t cap) const {
 audiocore::MemoryReserve OutputLink::readAloudReserve() const {
 #if ECHOPOINT_USB_DAC
   return audiocore::usbSessionReserve(chosen(), halAudio.usbStage() == HalAudio::UsbStage::Streaming,
-                                      {UsbDacHost::SESSION_INTERNAL_BYTES, UsbDacHost::SESSION_DMA_BYTES},
-                                      halAudio.channelUp(), CHANNEL_DMA_BYTES);
+                                      {UsbDacHost::SESSION_BYTES, UsbDacHost::SESSION_BYTES}, halAudio.channelUp(),
+                                      CHANNEL_DMA_BYTES);
 #else
   return {};
 #endif

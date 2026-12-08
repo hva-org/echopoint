@@ -12,6 +12,6 @@
   "build": {
     "includeDir": "include",
     "srcDir": "src",
-    "flags": ["-Iprivate_include", "-include echopoint_usb_host_config.h"]
+    "flags": ["-Iprivate_include", "-include echopoint_usb_host_config.h", "-DECHOPOINT_USB_HOST_CONFIG_REV=2"]
   }
 }

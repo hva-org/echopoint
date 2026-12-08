@@ -14,18 +14,24 @@ cannot run a USB audio class 2 DAC:
 
 - enumeration refuses configuration descriptors over 256 bytes;
 - the balanced FIFO split limits periodic OUT endpoints to 512 bytes;
-- its interrupt handler runs from flash, so isochronous streams lose packets
-  on a high-speed port (esp-usb issue #654).
-
-The interrupt handler is now in IRAM, but the prebuilt HAL functions it calls
-are not: they still run from flash.
+- it cannot put the transfer buffers in PSRAM on the S31 (esp-usb 1.6.0 added
+  that), so a session keeps about 10 KB more in internal RAM.
 
 This copy can go once the prebuilt esp-usb has all three fixes above.
 
 `include/echopoint_usb_host_config.h` sets the options that fix this: a
 1024-byte control transfer size, a FIFO split with more room for periodic OUT,
-and the interrupt handler in IRAM. It also sets two defaults that the prebuilt
-sdkconfig lacks.
+and the transfer buffers in PSRAM. It also sets two defaults that the prebuilt
+sdkconfig lacks. It is force-included by a compiler flag, which PlatformIO's
+dependency scan and build cache key do not follow: after editing it, bump
+`ECHOPOINT_USB_HOST_CONFIG_REV` in `library.json`, or the old objects stay in
+`.pio/build` and come back from `.cache`.
+
+The interrupt handler stays in flash. In IRAM (PR #659, the fix for esp-usb
+issue #654, lost isochronous packets) it and its callbacks took 3.2 KB of
+internal RAM in every output mode. The USBDAC stream log's skip and bad counts
+show lost packets. `hcd_dwc.c` keeps `_buffer_fill` and `_buffer_exec` in IRAM
+either way (1.2 KB).
 
 The linker takes these objects before the prebuilt archive, so no member of
 `libespressif__usb.a` is pulled in.
