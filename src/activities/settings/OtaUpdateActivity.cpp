@@ -197,8 +197,10 @@ void OtaUpdateActivity::runUpdateInstall() {
       [](void* ctx) {
         auto* self = static_cast<OtaUpdateActivity*>(ctx);
         if (HalDisplay::flashWritesSpoilFrames()) {
-          // The frame (if this step draws one) ends before the next flash write.
-          self->requestUpdateAndWait();
+          // Called once per whole percent. Draw each step and let the frame end
+          // before the next flash write.
+          const auto pct = static_cast<uint64_t>(self->updater.getProcessedSize()) * 100 / self->updater.getTotalSize();
+          if (pct % PROGRESS_STEP == 0) self->requestUpdateAndWait();
           return;
         }
         // immediate=true notifies the render task directly. The default deferred path only
