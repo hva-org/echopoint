@@ -4,12 +4,13 @@
 // module facts. OutputLink performs the actions it returns.
 #include <AudioOwnerCore.h>  // AudioUser; AudioUser::None is a user action from the Audio Output screen
 #include <OutputCause.h>
+#include <UsbDacBuild.h>
 
 #include <cstdint>
 
 namespace audiocore {
 
-enum class OutputKind : uint8_t { Speaker, Bluetooth };
+enum class OutputKind : uint8_t { Speaker, Bluetooth, UsbDac };
 enum class RequestKind : uint8_t {
   Start,     // a book or session starts: the speaker commands are re-sent once
   Play,      // Play, Resume, Connect Now, Test Sound or an output change: one connect, one re-link at most
@@ -46,7 +47,9 @@ enum class Action : uint8_t {
   Probe,         // probeClock(); the result comes back through onProbe()
   PlayTone,      // playTestTone(1000 ms, volume)
   SavePick,      // save the pick's address and name; repeated until onPickSaved()
+  UsbMode,       // selectOutput(UsbDac): the module parks in speaker mode and the USB session starts
 };
+enum class UsbStage : uint8_t { Off, Starting, Waiting, Streaming, Failed };  // = UsbDacHost::Stage
 enum class Verdict : uint8_t { None, Working, Ready, Refused };
 
 struct ModuleFacts {  // HalAudio queries, read once per tick
@@ -68,6 +71,9 @@ struct ModuleFacts {  // HalAudio queries, read once per tick
   uint32_t rxBytes = 0;  // since boot
   bool streaming = false;
   uint32_t stallMs = 0;  // HalAudio::stallMs()
+  UsbStage usbStage = UsbStage::Off;
+  OutputCause usbCause = OutputCause::None;  // why the session failed, already mapped
+  uint32_t usbDetaches = 0;                  // monotonic: a device detach or a power-watch stop
 };
 struct Choice {  // the user's settings
   OutputKind output = OutputKind::Speaker;
@@ -95,6 +101,7 @@ class OutputPolicy {
   static constexpr uint32_t RESTORE_SETTLE_MS = 10000;  // from Restoring's speaker command to Idle at most
   static constexpr uint32_t PROGRESS_STEP_MS = 2000;    // revision() cadence while a request works
   static constexpr uint8_t MAX_REROUTES = 2;            // NotNeeded results in a row before Failed(ModuleBusy)
+  static constexpr uint32_t USB_WAIT_MS = 5000;         // a started session waits this long for a device
 
   OutputPoll request(AudioUser who, RequestKind kind, const Choice& c, const ModuleFacts& f, uint32_t now);
   OutputPoll poll(AudioUser who, uint32_t now) const;
@@ -150,8 +157,12 @@ class OutputPolicy {
     bool renewed = false;      // the speaker commands were queued for this request
     bool connectSent = false;  // a connect of ours was queued for this request
     bool relinked = false;
-    uint8_t step = 0;      // clock check ladder
-    uint8_t reroutes = 0;  // NotNeeded results in a row
+    uint8_t step = 0;         // clock check ladder
+    uint8_t reroutes = 0;     // NotNeeded results in a row
+    bool usbIssued = false;   // UsbMode was issued for this request
+    bool usbQueued = false;   // and came back Queued
+    bool usbWaiting = false;  // the session was seen Waiting
+    uint32_t usbWaitSince = 0;
   };
 
   // Moves revision_ when anything shown changed during a call.
@@ -171,6 +182,10 @@ class OutputPolicy {
   int32_t budgetLeft(const uint32_t now) const { return static_cast<int32_t>(REQUEST_CAP_MS) - since(req_.start, now); }
   uint32_t shown() const;
   bool continueAllowed(AudioUser who, const ModuleFacts& f) const;
+  // None, or why a Continue on the chosen output is refused: the link or the USB device broke since the
+  // holder's last Ready.
+  OutputCause continueRefusal(AudioUser who, const Choice& c, const ModuleFacts& f) const;
+  bool usbDetachedSince(AudioUser who, const ModuleFacts& f) const;
   bool dropsSince(AudioUser who, const ModuleFacts& f) const;  // the link dropped since who's last Ready
   // A Continue whose link dropped after it was accepted, even if the module linked again since. A
   // Continue is accepted only on a ready link, so it is routed straight to Checking, which checks this.
@@ -178,6 +193,9 @@ class OutputPolicy {
   void record(AudioUser who, RequestKind kind, const ModuleFacts& f, uint32_t now);
   void clearRequest(LinkState next);
   void route(const Choice& c, const ModuleFacts& f, uint32_t now);
+  void routeUsb(const ModuleFacts& f, uint32_t now);
+  void advanceUsb(const Choice& c, const ModuleFacts& f, uint32_t now);
+  void tickUsbLease(const Choice& c, const ModuleFacts& f);
   void issue(Action a, LinkState next);
   void enterChecking(uint32_t now);
   void succeed();
@@ -214,11 +232,15 @@ class OutputPolicy {
   // Facts of the last tick, for results that arrive after it.
   uint32_t sentSeen_ = 0;
   uint32_t dropsSeen_ = 0;
+  uint32_t usbDetachesSeen_ = 0;
   OutputKind chosenSeen_ = OutputKind::Speaker;
 
   // linkDrops at each feature's last Ready on Bluetooth; epochSet_ false means none yet.
   uint32_t readyEpoch_[4] = {};
   bool epochSet_[4] = {};
+  // usbDetaches at each feature's last Ready on USB-C.
+  uint32_t usbEpoch_[4] = {};
+  bool usbEpochSet_[4] = {};
 
   PairPhase phase_ = PairPhase::None;
   bool scanSent_ = false;
@@ -229,9 +251,15 @@ class OutputPolicy {
 };
 
 inline OutputCause OutputPolicy::refusalAtOnce(const Choice& c) {
-  if (c.output != OutputKind::Bluetooth) return OutputCause::None;
-  if (!c.headphonesOn) return OutputCause::HeadphonesOff;
-  if (!c.haveHeadset) return OutputCause::NoHeadset;
+  switch (c.output) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:
+      return OutputCause::None;
+    case OutputKind::Bluetooth:
+      if (!c.headphonesOn) return OutputCause::HeadphonesOff;
+      if (!c.haveHeadset) return OutputCause::NoHeadset;
+      return OutputCause::None;
+  }
   return OutputCause::None;
 }
 
@@ -274,9 +302,9 @@ inline OutputPoll OutputPolicy::request(const AudioUser who, const RequestKind k
     }
   }
 
-  if (kind == RequestKind::Continue && c.output == OutputKind::Bluetooth && !continueAllowed(who, f)) {
-    refused.cause = OutputCause::HeadphonesLost;
-    return refused;
+  if (kind == RequestKind::Continue) {
+    refused.cause = continueRefusal(who, c, f);
+    if (refused.cause != OutputCause::None) return refused;
   }
   if (leavePairing) phase_ = PairPhase::None;
   record(who, kind, f, now);
@@ -395,6 +423,7 @@ inline Action OutputPolicy::tick(const Choice& c, const ModuleFacts& f, const ui
   const Revise revise{*this};
   sentSeen_ = f.commandsSent;
   dropsSeen_ = f.linkDrops;
+  usbDetachesSeen_ = f.usbDetaches;
   chosenSeen_ = c.output;
 
   Action a = Action::None;
@@ -438,6 +467,7 @@ inline void OutputPolicy::onCommand(const Action a, const CmdResult r, const uin
     case CmdResult::Queued:
       // A re-link connects too: after it, no further connect of ours in this request.
       if (a == Action::ConnectSaved || a == Action::Relink) req_.connectSent = true;
+      if (a == Action::UsbMode) req_.usbQueued = true;
       req_.reroutes = 0;
       sentAtIssue_ = sentSeen_;
       state_ = LinkState::WaitGap;
@@ -518,6 +548,9 @@ inline void OutputPolicy::onTone(const OutputCause cause, const uint32_t now) {
   readyShown_ = true;
 }
 
+static_assert(static_cast<uint32_t>(OutputCause::UsbNoMemory) < 32, "shown() keeps the cause in 5 bits");
+static_assert(static_cast<uint32_t>(Action::UsbMode) < 16, "shown() keeps the action in 4 bits");
+
 inline uint32_t OutputPolicy::shown() const {
   return static_cast<uint32_t>(state_) | static_cast<uint32_t>(cause_) << 4 | static_cast<uint32_t>(phase_) << 9 |
          static_cast<uint32_t>(hasRequest_) << 12 | static_cast<uint32_t>(req_.who) << 13 |
@@ -529,6 +562,29 @@ inline bool OutputPolicy::continueAllowed(const AudioUser who, const ModuleFacts
   const auto i = static_cast<uint8_t>(who);
   return f.halOutput == OutputKind::Bluetooth && f.headsetReady && f.linkedToSaved && epochSet_[i] &&
          readyEpoch_[i] == f.linkDrops;
+}
+
+inline bool OutputPolicy::usbDetachedSince(const AudioUser who, const ModuleFacts& f) const {
+  const auto i = static_cast<uint8_t>(who);
+  return usbEpochSet_[i] && usbEpoch_[i] != f.usbDetaches;
+}
+
+inline OutputCause OutputPolicy::continueRefusal(const AudioUser who, const Choice& c, const ModuleFacts& f) const {
+  switch (c.output) {
+    case OutputKind::Speaker:
+      break;
+    case OutputKind::Bluetooth:
+      if (!continueAllowed(who, f)) return OutputCause::HeadphonesLost;
+      break;
+    case OutputKind::UsbDac:
+      if constexpr (HAS_USB_DAC) {
+        // After an idle power-off the session is Off and route() starts it again; only a detach breaks.
+        const auto i = static_cast<uint8_t>(who);
+        if (!usbEpochSet_[i] || usbDetachedSince(who, f)) return OutputCause::UsbDacLost;
+      }
+      break;
+  }
+  return OutputCause::None;
 }
 
 inline bool OutputPolicy::dropsSince(const AudioUser who, const ModuleFacts& f) const {
@@ -569,35 +625,80 @@ inline void OutputPolicy::clearRequest(const LinkState next) {
 inline void OutputPolicy::route(const Choice& c, const ModuleFacts& f, const uint32_t now) {
   if (!f.open) {
     issue(Action::Open, LinkState::Closed);
-  } else if (c.output == OutputKind::Speaker) {
-    if (f.halOutput != OutputKind::Speaker) {
-      issue(Action::SpeakerMode, LinkState::Switching);
-    } else if (!f.modeKnown && !f.commandsQueued) {
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (!f.modeKnown) {
-      req_.renewed = true;  // the queued switch sends the speaker commands
+    return;
+  }
+  switch (c.output) {
+    case OutputKind::Speaker:
+      if (f.halOutput != OutputKind::Speaker) {
+        issue(Action::SpeakerMode, LinkState::Switching);
+      } else if (!f.modeKnown && !f.commandsQueued) {
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (!f.modeKnown) {
+        req_.renewed = true;  // the queued switch sends the speaker commands
+        state_ = LinkState::Switching;
+      } else if (req_.kind == RequestKind::Start && !req_.renewed) {
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (!f.modeSettled) {
+        state_ = LinkState::Switching;
+      } else {
+        enterChecking(now);
+      }
+      break;
+    case OutputKind::Bluetooth:
+      if (f.halOutput != OutputKind::Bluetooth) {
+        issue(Action::ConnectSaved, LinkState::Switching);
+      } else if (f.headsetReady && f.linkedToSaved) {
+        enterChecking(now);
+      } else if (f.headsetConnected && f.linkedToSaved) {
+        state_ = LinkState::Linked;
+      } else if (f.link == ModuleLink::Connecting) {
+        // The module retries, or a connect of ours is queued: no command of ours yet.
+        state_ = LinkState::Connecting;
+        connectSince_ = now;
+      } else {
+        issue(Action::ConnectSaved, LinkState::Switching);
+      }
+      break;
+    case OutputKind::UsbDac:
+      if constexpr (HAS_USB_DAC) routeUsb(f, now);
+      break;
+  }
+}
+
+// The module needs its UART open to be parked, so Open comes first. A request's first route restarts a
+// session that is Off or Failed; after that, Off or Failed ends the request.
+inline void OutputPolicy::routeUsb(const ModuleFacts& f, const uint32_t now) {
+  const bool ended = f.usbStage == UsbStage::Off || f.usbStage == UsbStage::Failed;
+  if (f.halOutput != OutputKind::UsbDac || (ended && !req_.usbIssued)) {
+    req_.usbIssued = true;
+    issue(Action::UsbMode, LinkState::Switching);
+    return;
+  }
+  switch (f.usbStage) {
+    case UsbStage::Starting:
       state_ = LinkState::Switching;
-    } else if (req_.kind == RequestKind::Start && !req_.renewed) {
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (!f.modeSettled) {
+      break;
+    case UsbStage::Waiting:
       state_ = LinkState::Switching;
-    } else {
+      if (!req_.usbWaiting) {
+        req_.usbWaiting = true;
+        req_.usbWaitSince = now;
+      } else if (reached(req_.usbWaitSince, now, USB_WAIT_MS)) {
+        latch(LinkState::Failed, OutputCause::UsbDacNotFound);
+      }
+      break;
+    case UsbStage::Streaming:
       enterChecking(now);
-    }
-  } else if (f.halOutput != OutputKind::Bluetooth) {
-    issue(Action::ConnectSaved, LinkState::Switching);
-  } else if (f.headsetReady && f.linkedToSaved) {
-    enterChecking(now);
-  } else if (f.headsetConnected && f.linkedToSaved) {
-    state_ = LinkState::Linked;
-  } else if (f.link == ModuleLink::Connecting) {
-    // The module retries, or a connect of ours is queued: no command of ours yet.
-    state_ = LinkState::Connecting;
-    connectSince_ = now;
-  } else {
-    issue(Action::ConnectSaved, LinkState::Switching);
+      break;
+    case UsbStage::Failed:
+      latch(LinkState::Failed, f.usbCause);
+      break;
+    case UsbStage::Off:
+      // The session ended while it started.
+      if (req_.usbQueued) latch(LinkState::Failed, OutputCause::UsbDacNotFound);
+      break;
   }
 }
 
@@ -615,10 +716,22 @@ inline void OutputPolicy::enterChecking(const uint32_t now) {
 inline void OutputPolicy::succeed() {
   if (req_.who != AudioUser::None) {
     state_ = LinkState::Ready;
-    if (chosenSeen_ == OutputKind::Bluetooth) {
-      const auto i = static_cast<uint8_t>(req_.who);
-      readyEpoch_[i] = dropsSeen_;
-      epochSet_[i] = true;
+    switch (chosenSeen_) {
+      case OutputKind::Speaker:
+        break;
+      case OutputKind::Bluetooth: {
+        const auto i = static_cast<uint8_t>(req_.who);
+        readyEpoch_[i] = dropsSeen_;
+        epochSet_[i] = true;
+        break;
+      }
+      case OutputKind::UsbDac:
+        if constexpr (HAS_USB_DAC) {
+          const auto i = static_cast<uint8_t>(req_.who);
+          usbEpoch_[i] = usbDetachesSeen_;
+          usbEpochSet_[i] = true;
+        }
+        break;
     }
   } else if (toneWanted_) {
     pending_ = Action::PlayTone;
@@ -643,18 +756,27 @@ inline void OutputPolicy::latch(const LinkState s, const OutputCause cause) {
 // Speaker: probe, speaker commands again, probe, wait, probe. Bluetooth: probe, wait, probe, one re-link
 // when it fits the budget, probe.
 inline void OutputPolicy::noClock(const uint32_t now) {
-  if (chosenSeen_ == OutputKind::Speaker) {
-    if (req_.step == 0) {
-      req_.step = 1;
-      req_.renewed = true;
-      issue(Action::RenewSpeaker, LinkState::Switching);
-    } else if (req_.step == 1) {
-      req_.step = 2;
-      checkAt_ = now + CHECK_RETRY_MS;
-    } else {
-      latch(LinkState::Failed, OutputCause::NoClock);
-    }
-    return;
+  switch (chosenSeen_) {
+    case OutputKind::Speaker:
+      if (req_.step == 0) {
+        req_.step = 1;
+        req_.renewed = true;
+        issue(Action::RenewSpeaker, LinkState::Switching);
+      } else if (req_.step == 1) {
+        req_.step = 2;
+        checkAt_ = now + CHECK_RETRY_MS;
+      } else {
+        latch(LinkState::Failed, OutputCause::NoClock);
+      }
+      return;
+    case OutputKind::UsbDac:  // a USB request never probes
+      if constexpr (HAS_USB_DAC) {
+        latch(LinkState::Failed, OutputCause::NoClock);
+        return;
+      }
+      break;
+    case OutputKind::Bluetooth:
+      break;
   }
   if (req_.step == 0) {
     req_.step = 1;
@@ -675,9 +797,16 @@ inline bool OutputPolicy::expired(const Choice& c, const ModuleFacts& f, const u
     latch(LinkState::Failed, capCause(f));
     return true;
   }
-  if (c.output == OutputKind::Bluetooth && !c.headphonesOn) {
-    latch(LinkState::Failed, OutputCause::HeadphonesOff);
-    return true;
+  switch (c.output) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:
+      break;
+    case OutputKind::Bluetooth:
+      if (!c.headphonesOn) {
+        latch(LinkState::Failed, OutputCause::HeadphonesOff);
+        return true;
+      }
+      break;
   }
   return false;
 }
@@ -729,8 +858,14 @@ inline Action OutputPolicy::tickRequest(const Choice& c, const ModuleFacts& f, c
 }
 
 inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const uint32_t now) {
-  const bool bluetooth = c.output == OutputKind::Bluetooth;
+  const bool bluetooth = c.output == OutputKind::Bluetooth;  // only for the link-loss checks
   const bool linked = f.headsetConnected && f.linkedToSaved;
+  if constexpr (HAS_USB_DAC) {
+    if (c.output == OutputKind::UsbDac) {
+      advanceUsb(c, f, now);
+      return;
+    }
+  }
   switch (state_) {
     case LinkState::Closed:
       if (f.open) route(c, f, now);
@@ -739,13 +874,20 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
       if (f.commandsSent != sentAtIssue_) state_ = LinkState::Switching;
       break;
     case LinkState::Switching:
-      if (!bluetooth) {
-        if (!f.commandsQueued && f.modeSettled) enterChecking(now);
-      } else if (linked) {
-        state_ = LinkState::Linked;
-      } else if (!f.commandsQueued) {
-        state_ = LinkState::Connecting;
-        connectSince_ = now;
+      switch (c.output) {
+        case OutputKind::Speaker:
+          if (!f.commandsQueued && f.modeSettled) enterChecking(now);
+          break;
+        case OutputKind::UsbDac:  // advanceUsb
+          break;
+        case OutputKind::Bluetooth:
+          if (linked) {
+            state_ = LinkState::Linked;
+          } else if (!f.commandsQueued) {
+            state_ = LinkState::Connecting;
+            connectSince_ = now;
+          }
+          break;
       }
       break;
     case LinkState::Connecting: {
@@ -770,7 +912,17 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
       }
       break;
     case LinkState::Checking: {
-      const bool setupReady = bluetooth ? f.headsetReady && f.linkedToSaved : !f.commandsQueued && f.modeSettled;
+      bool setupReady = false;
+      switch (c.output) {
+        case OutputKind::Speaker:
+          setupReady = !f.commandsQueued && f.modeSettled;
+          break;
+        case OutputKind::UsbDac:  // advanceUsb
+          break;
+        case OutputKind::Bluetooth:
+          setupReady = f.headsetReady && f.linkedToSaved;
+          break;
+      }
       if (bluetooth && (!f.headsetConnected || continueBroken(c, f))) {
         latch(LinkState::Lost, OutputCause::HeadphonesLost);
       } else if (f.halOutput != c.output) {
@@ -789,8 +941,67 @@ inline void OutputPolicy::advance(const Choice& c, const ModuleFacts& f, const u
   }
 }
 
+// USB-C: the session's own stage drives the request; a Streaming session needs no clock check.
+inline void OutputPolicy::advanceUsb(const Choice& c, const ModuleFacts& f, const uint32_t now) {
+  switch (state_) {
+    case LinkState::Closed:
+      if (f.open) route(c, f, now);
+      break;
+    case LinkState::WaitGap:  // UsbMode sends no module command to wait for
+    case LinkState::Switching:
+      routeUsb(f, now);
+      break;
+    case LinkState::Checking:
+      if (usbDetachedSince(req_.who, f) && req_.kind == RequestKind::Continue) {
+        latch(LinkState::Lost, OutputCause::UsbDacLost);
+      } else if (f.halOutput != c.output) {
+        latch(LinkState::Failed, OutputCause::OutputChanged);
+      } else if (f.usbStage == UsbStage::Streaming) {
+        succeed();
+      } else if (f.usbStage == UsbStage::Failed) {
+        latch(LinkState::Failed, f.usbCause);
+      } else {
+        state_ = LinkState::Switching;  // the session fell back while checking
+      }
+      break;
+    default:
+      break;
+  }
+}
+
+inline void OutputPolicy::tickUsbLease(const Choice& c, const ModuleFacts& f) {
+  if (usbDetachedSince(req_.who, f)) {
+    if (f.usbStage == UsbStage::Failed && f.usbCause != OutputCause::None) {
+      latch(LinkState::Failed, f.usbCause);
+    } else {
+      latch(LinkState::Lost, OutputCause::UsbDacLost);
+    }
+  } else if (f.halOutput != c.output) {
+    latch(LinkState::Failed, OutputCause::OutputChanged);
+  } else if (f.streaming && f.stallMs >= STALL_MS) {
+    latch(LinkState::Failed, OutputCause::OutputStalled);
+  } else if (!f.streaming && f.usbStage != UsbStage::Streaming) {
+    // The idle rule powered the session off; that is no detach. The holder's Continue starts it again.
+    clearRequest(LinkState::Idle);
+  }
+}
+
 inline Action OutputPolicy::tickLease(const Choice& c, const ModuleFacts& f) {
-  const bool bluetooth = c.output == OutputKind::Bluetooth;
+  const bool bluetooth = c.output == OutputKind::Bluetooth;  // only for the link-loss checks
+  bool speakerModeReset = false;
+  switch (c.output) {
+    case OutputKind::Speaker:
+      speakerModeReset = !f.modeKnown;
+      break;
+    case OutputKind::UsbDac:
+      if constexpr (HAS_USB_DAC) {
+        tickUsbLease(c, f);
+        return Action::None;
+      }
+      break;
+    case OutputKind::Bluetooth:
+      break;
+  }
   if (bluetooth && !c.headphonesOn) {
     latch(LinkState::Failed, OutputCause::HeadphonesOff);
   } else if (bluetooth && (!f.headsetConnected || dropsSince(req_.who, f))) {
@@ -798,7 +1009,7 @@ inline Action OutputPolicy::tickLease(const Choice& c, const ModuleFacts& f) {
     latch(LinkState::Lost, OutputCause::HeadphonesLost);
   } else if (f.halOutput != c.output) {
     latch(LinkState::Failed, OutputCause::OutputChanged);
-  } else if (!bluetooth && !f.modeKnown) {
+  } else if (speakerModeReset) {
     // Only HalAudio's late-connect renew changes the speaker mode under a lease.
     latch(LinkState::Failed, OutputCause::SpeakerReset);
   } else if (f.streaming && f.stallMs >= STALL_MS) {
@@ -875,12 +1086,18 @@ inline Action OutputPolicy::tickRestoring(const Choice& c, const ModuleFacts& f,
   const bool waiting = !reached(restoreSince_, now, RESTORE_FREE_MS);
   if (waiting && phase_ == PairPhase::Picking && f.headsetConnected && f.linkedToPick) return Action::SavePick;
   if (waiting && f.busy) return Action::None;
-  if (c.output == OutputKind::Speaker && (f.halOutput != OutputKind::Speaker || !f.modeKnown)) {
-    restoreSent_ = true;
-    restoreSince_ = now;
-    return Action::SpeakerMode;
+  switch (c.output) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:  // the USB mode parks the module in speaker mode; the next request starts USB
+      if (f.halOutput != OutputKind::Speaker || !f.modeKnown) {
+        restoreSent_ = true;
+        restoreSince_ = now;
+        return Action::SpeakerMode;
+      }
+      break;
+    case OutputKind::Bluetooth:
+      break;  // a linked pick stays up and no connect is sent
   }
-  // Bluetooth chosen: a linked pick stays up and no connect is sent.
   return finishRestore(c, f, now);
 }
 
@@ -890,9 +1107,12 @@ inline Action OutputPolicy::finishRestore(const Choice& c, const ModuleFacts& f,
   restoreSent_ = false;
   if (!hasRequest_) return Action::None;
   // A Continue recorded before Restoring needs the same unbroken link now.
-  if (req_.kind == RequestKind::Continue && c.output == OutputKind::Bluetooth && !continueAllowed(req_.who, f)) {
-    latch(LinkState::Lost, OutputCause::HeadphonesLost);
-    return Action::None;
+  if (req_.kind == RequestKind::Continue) {
+    const OutputCause refusal = continueRefusal(req_.who, c, f);
+    if (refusal != OutputCause::None) {
+      latch(LinkState::Lost, refusal);
+      return Action::None;
+    }
   }
   route(c, f, now);
   return tickRequest(c, f, now);

@@ -5,6 +5,7 @@
 #include <I18n.h>
 #include <Logging.h>
 
+#include "AudioOutput.h"
 #include "AudioSessionRecord.h"
 #include "AudiobookService.h"
 #if CROSSPOINT_TTS
@@ -59,6 +60,9 @@ void closeAll() {
   AUDIOBOOK.close();  // saves the position and stops playback
 #if CROSSPOINT_TTS
   READ_ALOUD.stop();
+#endif
+#if HAL_AUDIO_USB_DAC
+  OUTPUT_LINK.closeUsb();  // the USB host and the port must be released before the card or flash is taken
 #endif
 }
 

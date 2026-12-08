@@ -363,9 +363,26 @@ bool ReadAloudService::allocateSession() {
   const auto dma = HalMemory::getDmaHeap();
   LOG_INF("TTS", "DMA RAM with the audio channel held: free %u largest %u", static_cast<unsigned>(dma.freeBytes),
           static_cast<unsigned>(dma.largestBlockBytes));
+#if ECHOPOINT_USB_DAC
+  // USB-C: the session that starts after this gate takes its memory too.
+  const audiocore::MemoryReserve reserve = OUTPUT_LINK.readAloudReserve();
+  const size_t internalFloor = MIN_INTERNAL_FREE + reserve.internalBytes;
+  const size_t dmaFloor = MIN_DMA_FREE + reserve.dmaBytes;
+  LOG_INF("TTS",
+          "Gate: internal free %u largest %u, DMA free %u largest %u; floors internal %u largest %u, DMA %u largest "
+          "%u; USB-C reserve internal %u DMA %u",
+          static_cast<unsigned>(internal.freeBytes), static_cast<unsigned>(internal.largestBlockBytes),
+          static_cast<unsigned>(dma.freeBytes), static_cast<unsigned>(dma.largestBlockBytes),
+          static_cast<unsigned>(internalFloor), static_cast<unsigned>(MIN_INTERNAL_LARGEST),
+          static_cast<unsigned>(dmaFloor), static_cast<unsigned>(MIN_DMA_LARGEST),
+          static_cast<unsigned>(reserve.internalBytes), static_cast<unsigned>(reserve.dmaBytes));
+#else
+  constexpr size_t internalFloor = MIN_INTERNAL_FREE;
+  constexpr size_t dmaFloor = MIN_DMA_FREE;
+#endif
   if (psram.largestBlockBytes < std::max(modelBytes_, arenaReserve_) || psram.freeBytes < psramNeeded + PSRAM_MARGIN ||
-      internal.freeBytes < MIN_INTERNAL_FREE || internal.largestBlockBytes < MIN_INTERNAL_LARGEST ||
-      dma.freeBytes < MIN_DMA_FREE || dma.largestBlockBytes < MIN_DMA_LARGEST) {
+      internal.freeBytes < internalFloor || internal.largestBlockBytes < MIN_INTERNAL_LARGEST ||
+      dma.freeBytes < dmaFloor || dma.largestBlockBytes < MIN_DMA_LARGEST) {
     LOG_ERR("TTS", "Not enough memory for this voice");
     return false;
   }

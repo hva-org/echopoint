@@ -32,6 +32,9 @@ class AudioControls {
     VolumeLow,
     VolumeHigh,
     Audiobook,
+#if ECHOPOINT_USB_DAC
+    Usb,
+#endif
   };
   // The icon at the largest generated size that fits in `size` pixels.
   static freeink::ui::BitmapRef icon(Icon icon, int16_t size);
@@ -57,7 +60,7 @@ class AudioControls {
   // An outlined icon button. Disabled: no outline and no tap.
   void iconButton(Screen& screen, freeink::ui::Rect rect, Icon icon, freeink::ui::ActionId action, int16_t value,
                   bool enabled = true);
-  // The audio output button: the speaker or headphones icon with its state. Working: gray background, as the
+  // The audio output button: the speaker, headphones or USB-C icon with its state. Working: gray background, as the
   // play disc while it waits. Linked: a dot in the top-right corner.
   void outputButton(Screen& screen, freeink::ui::Rect rect, audiocore::OutputBadge badge, freeink::ui::ActionId action,
                     int16_t value);

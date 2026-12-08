@@ -15,6 +15,13 @@
 #include "AudiobookService.h"
 #include "CrossPointSettings.h"
 #include "I18nKeys.h"
+#if ECHOPOINT_USB_DAC
+#include "UsbDacHost.h"
+#endif
+
+#if ECHOPOINT_USB_DAC && !HAL_AUDIO_USB_DAC
+#error "ECHOPOINT_USB_DAC is for the Metalio E-Ink 4 Plus only"
+#endif
 
 namespace audiobook {
 
@@ -51,6 +58,8 @@ constexpr uint32_t TEST_TONE_MS = 1000;
 constexpr int SHORT_NAME_BYTES = 12;
 // The I2S channel's DMA ring: 6 descriptors x 240 frames x 8 B = 11,520 B.
 constexpr unsigned CHANNEL_DMA_KB = 12;
+// The same ring in bytes: what USB-C mode frees when the channel is allocated.
+[[maybe_unused]] constexpr uint32_t CHANNEL_DMA_BYTES = 6 * 240 * 8;
 constexpr char RESTORE_BUSY[] = "restore: module still busy";
 
 [[maybe_unused]] constexpr const char* STATE_NAMES[] = {"Closed",     "Idle",   "WaitGap",  "Switching",
@@ -59,14 +68,40 @@ constexpr char RESTORE_BUSY[] = "restore: module still busy";
 static_assert(sizeof(STATE_NAMES) / sizeof(STATE_NAMES[0]) == static_cast<size_t>(LinkState::Restoring) + 1,
               "one name per LinkState");
 
+// The USB-C causes are named only in builds that have the output; other builds never see them.
 [[maybe_unused]] constexpr const char* CAUSE_NAMES[] = {
-    "None",           "NoBus",         "NoHeadset",     "HeadphonesOff", "HeadsetNotFound", "NoAnswer",
-    "ModuleSilent",   "NoClock",       "NoDmaMemory",   "AmpFailed",     "WriterBusy",      "ModuleBusy",
-    "HeadphonesLost", "OutputStalled", "OutputChanged", "SpeakerReset",  "Pairing"};
+    "None",
+    "NoBus",
+    "NoHeadset",
+    "HeadphonesOff",
+    "HeadsetNotFound",
+    "NoAnswer",
+    "ModuleSilent",
+    "NoClock",
+    "NoDmaMemory",
+    "AmpFailed",
+    "WriterBusy",
+    "ModuleBusy",
+    "HeadphonesLost",
+    "OutputStalled",
+    "OutputChanged",
+    "SpeakerReset",
+    "Pairing",
+#if ECHOPOINT_USB_DAC
+    "UsbDacNotFound",
+    "UsbDacUnsupported",
+    "UsbPortPowered",
+    "UsbDacLost",
+    "UsbRestartNeeded",
+    "UsbNoMemory",
+#endif
+};
+constexpr size_t CAUSE_COUNT = sizeof(CAUSE_NAMES) / sizeof(CAUSE_NAMES[0]);
 [[maybe_unused]] constexpr const char* PROBE_NAMES[] = {"Ok", "NoClock", "NoChannel", "WriterBusy"};
 static_assert(sizeof(PROBE_NAMES) / sizeof(PROBE_NAMES[0]) == static_cast<size_t>(ProbeResult::WriterBusy) + 1,
               "one name per ProbeResult");
-static_assert(sizeof(CAUSE_NAMES) / sizeof(CAUSE_NAMES[0]) == static_cast<size_t>(OutputCause::Pairing) + 1,
+static_assert(CAUSE_COUNT ==
+                  static_cast<size_t>(audiocore::HAS_USB_DAC ? OutputCause::UsbNoMemory : OutputCause::Pairing) + 1,
               "one name per OutputCause");
 
 CmdResult toResult(const HalAudio::Cmd cmd) {
@@ -104,6 +139,18 @@ ProbeResult toProbe(const HalAudio::Probe probe) {
   return ProbeResult::NoClock;
 }
 
+OutputKind toKind(const HalAudio::Output output) {
+  switch (output) {
+    case HalAudio::Output::Speaker:
+      return OutputKind::Speaker;
+    case HalAudio::Output::Headphones:
+      return OutputKind::Bluetooth;
+    case HalAudio::Output::UsbDac:
+      return OutputKind::UsbDac;
+  }
+  return OutputKind::Speaker;
+}
+
 ModuleLink toModuleLink(const HalAudio::Link link) {
   switch (link) {
     case HalAudio::Link::Scanning:
@@ -132,6 +179,33 @@ audiocore::LinkEnd toLinkEnd(const HalAudio::LinkEnd end) {
   return audiocore::LinkEnd::None;
 }
 
+#if ECHOPOINT_USB_DAC
+OutputCause usbFailCause(const HalAudio::UsbFail fail) {
+  switch (fail) {
+    case HalAudio::UsbFail::Unsupported:
+      return OutputCause::UsbDacUnsupported;
+    case HalAudio::UsbFail::PortPowered:
+      return OutputCause::UsbPortPowered;
+    case HalAudio::UsbFail::RestartNeeded:
+      return OutputCause::UsbRestartNeeded;
+    case HalAudio::UsbFail::NoMemory:
+      return OutputCause::UsbNoMemory;
+    case HalAudio::UsbFail::None:
+      break;
+  }
+  return OutputCause::None;
+}
+
+// A stream or tone that USB-C could not carry: a session that streams again has stopped taking audio; else
+// the session's own failure, else no device.
+OutputCause usbNotReadyCause() {
+  if (halAudio.usbStage() == HalAudio::UsbStage::Streaming) return OutputCause::OutputStalled;
+  const OutputCause failed =
+      halAudio.usbStage() == HalAudio::UsbStage::Failed ? usbFailCause(halAudio.usbFail()) : OutputCause::None;
+  return failed != OutputCause::None ? failed : OutputCause::UsbDacNotFound;
+}
+#endif
+
 OutputCause toneCause(const HalAudio::Tone tone) {
   switch (tone) {
     case HalAudio::Tone::Played:
@@ -142,6 +216,10 @@ OutputCause toneCause(const HalAudio::Tone tone) {
       return OutputCause::NoDmaMemory;
     case HalAudio::Tone::AmpFailed:
       return OutputCause::AmpFailed;
+    case HalAudio::Tone::UsbNotReady:
+#if ECHOPOINT_USB_DAC
+      return usbNotReadyCause();
+#endif
     case HalAudio::Tone::WriterBusy:
       break;
   }
@@ -156,6 +234,10 @@ OutputCause toCause(const HalAudio::StreamStart start) {
       return OutputCause::NoDmaMemory;
     case HalAudio::StreamStart::AmpFailed:
       return OutputCause::AmpFailed;
+    case HalAudio::StreamStart::UsbNotReady:
+#if ECHOPOINT_USB_DAC
+      return usbNotReadyCause();
+#endif
     case HalAudio::StreamStart::WriterBusy:
       break;
   }
@@ -180,17 +262,52 @@ void fitName(const char* name, const TextForm form, char* out, const size_t cap)
   snprintf(out, cap, "%.*s", keep, name);
 }
 
+#if ECHOPOINT_USB_DAC
+// The USB-C causes; the other causes never reach it.
+const char* usbCauseText(const OutputCause cause, const bool brief) {
+  const auto text = [brief](const StrId shortId, const StrId longId) { return I18N.get(brief ? shortId : longId); };
+  switch (cause) {
+    case OutputCause::UsbDacNotFound:
+      return text(StrId::STR_USB_DAC_NOT_FOUND_SHORT, StrId::STR_USB_DAC_NOT_FOUND);
+    case OutputCause::UsbDacUnsupported:
+      return text(StrId::STR_USB_DAC_UNSUPPORTED_SHORT, StrId::STR_USB_DAC_UNSUPPORTED);
+    case OutputCause::UsbPortPowered:
+      return text(StrId::STR_USB_DAC_POWERED_SHORT, StrId::STR_USB_DAC_POWERED);
+    case OutputCause::UsbDacLost:
+      return text(StrId::STR_USB_DAC_LOST_SHORT, StrId::STR_USB_DAC_LOST);
+    case OutputCause::UsbRestartNeeded:
+      return text(StrId::STR_USB_DAC_RESTART_SHORT, StrId::STR_USB_DAC_RESTART);
+    case OutputCause::UsbNoMemory:
+      return text(StrId::STR_USB_DAC_NO_MEMORY_SHORT, StrId::STR_USB_DAC_NO_MEMORY);
+    default:
+      break;
+  }
+  return tr(STR_AUDIOBOOK_START_FAILED);
+}
+
+bool isUsbCause(const OutputCause cause) {
+  return cause >= OutputCause::UsbDacNotFound && cause <= OutputCause::UsbNoMemory;
+}
+#endif
+
 const char* headsetName() {
   const char* name = SETTINGS.audio.headsetName;
   return name[0] != '\0' ? name : tr(STR_AUDIOBOOK_HEADPHONES);
 }
 
 // At boot the module is set to the speaker. After a search it returns to the speaker (Speaker chosen) or
-// only waits (Bluetooth chosen).
-const char* restoringText(const PairPhase phase) {
+// only waits (Bluetooth or USB-C chosen). USB-C parks the module in speaker mode too, but no sound comes from
+// the speaker, so its text says the module is waited for.
+const char* restoringText(const PairPhase phase, const OutputKind chosen) {
   if (phase == PairPhase::None) return tr(STR_AUDIOBOOK_OUT_SPEAKER_MODE);
-  return SETTINGS.audio.output == AudioSettings::OUTPUT_HEADPHONES ? tr(STR_AUDIOBOOK_OUT_WAIT_MODULE)
-                                                                   : tr(STR_AUDIOBOOK_OUT_RETURNING);
+  switch (chosen) {
+    case OutputKind::Speaker:
+      return tr(STR_AUDIOBOOK_OUT_RETURNING);
+    case OutputKind::UsbDac:
+    case OutputKind::Bluetooth:
+      return tr(STR_AUDIOBOOK_OUT_WAIT_MODULE);
+  }
+  return tr(STR_AUDIOBOOK_OUT_RETURNING);
 }
 
 // Whether a mode switch is the headset's: from the last command, or the chosen output before one.
@@ -203,8 +320,16 @@ bool headsetSwitch(const Action last, const OutputKind chosen) {
     case Action::Relink:
       return true;
     default:
-      return chosen == OutputKind::Bluetooth;
+      break;
   }
+  switch (chosen) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:
+      return false;
+    case OutputKind::Bluetooth:
+      return true;
+  }
+  return false;
 }
 
 }  // namespace
@@ -217,6 +342,9 @@ OutputLink& OutputLink::instance() {
 void OutputLink::tick(const bool storageFree) {
   halAudio.poll();
   const uint32_t now = millis();
+#if ECHOPOINT_USB_DAC
+  tickUsbIdle(now);
+#endif
   const bool wasRestoring = policy_.state() == LinkState::Restoring;
   const Action action = policy_.tick(choice(), facts(), now);
   // With Bluetooth chosen Restoring sends no command, so ending it while the module is busy means it
@@ -328,7 +456,17 @@ void OutputLink::releaseChannel(const AudioUser user) {
 
 void OutputLink::chooseOutput(const UserChoice token, const OutputKind output) {
   if (!canChoose() || output == chosen()) return;
-  applyChoice(token, output == OutputKind::Bluetooth ? ChoiceEdit::ChooseBluetooth : ChoiceEdit::ChooseSpeaker);
+  switch (output) {
+    case OutputKind::Speaker:
+      applyChoice(token, ChoiceEdit::ChooseSpeaker);
+      break;
+    case OutputKind::UsbDac:
+      applyChoice(token, ChoiceEdit::ChooseUsbDac);
+      break;
+    case OutputKind::Bluetooth:
+      applyChoice(token, ChoiceEdit::ChooseBluetooth);
+      break;
+  }
 }
 
 void OutputLink::setHeadphonesOn(const UserChoice token, const bool on) {
@@ -396,12 +534,31 @@ bool OutputLink::canPick() const { return policy_.canPick(choice(), facts()); }
 
 bool OutputLink::canForget() const { return haveHeadset() && !policy_.pairingBusy(); }
 
-bool OutputLink::canTestTone() const { return !busy() && (chosen() == OutputKind::Speaker || haveHeadset()); }
+bool OutputLink::canTestTone() const {
+  if (busy()) return false;
+  switch (chosen()) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:
+      return true;
+    case OutputKind::Bluetooth:
+      return haveHeadset();
+  }
+  return false;
+}
 
 bool OutputLink::canSetHeadphones() const { return !policy_.pairingBusy(); }
 
 OutputKind OutputLink::chosen() const {
-  return SETTINGS.audio.output == AudioSettings::OUTPUT_HEADPHONES ? OutputKind::Bluetooth : OutputKind::Speaker;
+  switch (SETTINGS.audio.output) {
+    case AudioSettings::OUTPUT_HEADPHONES:
+      return OutputKind::Bluetooth;
+#if ECHOPOINT_USB_DAC
+    case AudioSettings::OUTPUT_USB_DAC:
+      return OutputKind::UsbDac;
+#endif
+    default:
+      return OutputKind::Speaker;
+  }
 }
 
 bool OutputLink::haveHeadset() const { return SETTINGS.audio.headsetAddress[0] != '\0'; }
@@ -425,7 +582,7 @@ uint32_t OutputLink::revision() const { return policy_.revision() + halAudio.rev
 size_t OutputLink::statusText(char* out, const size_t cap) const {
   if (cap == 0) return 0;
   const LinkState state = policy_.state();
-  if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase()));
+  if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase(), chosen()));
   if (state == LinkState::Pairing) {
     switch (policy_.pairPhase()) {
       case PairPhase::Scanning:
@@ -449,9 +606,13 @@ size_t OutputLink::statusText(char* out, const size_t cap) const {
     fitName(outputName(), TextForm::Short, name, sizeof(name));
     return written(snprintf(out, cap, tr(STR_AUDIOBOOK_OUT_READY_PLAY), name), cap);
   }
-  if (chosen() == OutputKind::Speaker) {
-    out[0] = '\0';
-    return 0;
+  switch (chosen()) {
+    case OutputKind::Speaker:
+    case OutputKind::UsbDac:
+      out[0] = '\0';
+      return 0;
+    case OutputKind::Bluetooth:
+      break;
   }
   if (halAudio.headsetConnected() && linkedTo(SETTINGS.audio.headsetAddress)) {
     fitName(headsetName(), TextForm::Short, name, sizeof(name));
@@ -475,7 +636,7 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
     fitName(pickName(), TextForm::Short, name, sizeof(name));
     snprintf(phase, sizeof(phase), tr(STR_AUDIOBOOK_OUT_CONNECTING), name);
   } else if (!policy_.working()) {
-    if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase()));
+    if (state == LinkState::Restoring) return copyText(out, cap, restoringText(policy_.pairPhase(), chosen()));
     return 0;
   } else {
     // Read at the last progress step, so the text moves every 2 s and not with each module event.
@@ -487,6 +648,12 @@ size_t OutputLink::progressText(char* out, const size_t cap) const {
         break;
       case LinkState::WaitGap:
       case LinkState::Switching: {
+#if ECHOPOINT_USB_DAC
+        if (chosen() == OutputKind::UsbDac) {
+          return copyText(out, cap,
+                          tr(STR_USB_DAC_STARTING));  // no countdown: the request's budget is not the USB-C wait
+        }
+#endif
         // A route sends SpeakerMode only from headset mode: the headphones are being let go.
         const Action last = policy_.lastAction();
         copyText(phase, sizeof(phase),
@@ -523,6 +690,17 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
       break;
     case OutputCause::NoBus:
       return copyText(out, cap, tr(STR_AUDIOBOOK_START_FAILED));
+    case OutputCause::UsbDacNotFound:
+    case OutputCause::UsbDacUnsupported:
+    case OutputCause::UsbPortPowered:
+    case OutputCause::UsbDacLost:
+    case OutputCause::UsbRestartNeeded:
+    case OutputCause::UsbNoMemory:
+#if ECHOPOINT_USB_DAC
+      return copyText(out, cap, usbCauseText(cause, brief));
+#else
+      return copyText(out, cap, tr(STR_AUDIOBOOK_START_FAILED));
+#endif
     case OutputCause::NoHeadset:
     case OutputCause::HeadphonesOff:
       if (brief) return copyText(out, cap, tr(STR_AUDIOBOOK_OUT_NO_HEADSET_SHORT));
@@ -541,8 +719,12 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
       return copyText(out, cap,
                       text(StrId::STR_AUDIOBOOK_OUT_MODULE_SILENT_SHORT, StrId::STR_AUDIOBOOK_OUT_MODULE_SILENT));
     case OutputCause::NoClock:
-      if (chosen() == OutputKind::Bluetooth) {
-        return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_NO_SOUND_SHORT, StrId::STR_AUDIOBOOK_OUT_NO_SOUND));
+      switch (chosen()) {
+        case OutputKind::Speaker:
+        case OutputKind::UsbDac:
+          break;
+        case OutputKind::Bluetooth:
+          return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_NO_SOUND_SHORT, StrId::STR_AUDIOBOOK_OUT_NO_SOUND));
       }
       return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_NO_CLOCK_SHORT, StrId::STR_AUDIOBOOK_OUT_NO_CLOCK));
     case OutputCause::NoDmaMemory:
@@ -563,6 +745,11 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
       }
       return copyText(out, cap, tr(STR_AUDIOBOOK_OUT_LOST));
     case OutputCause::OutputStalled:
+#if ECHOPOINT_USB_DAC
+      if (chosen() == OutputKind::UsbDac) {
+        return copyText(out, cap, text(StrId::STR_USB_DAC_STALLED_SHORT, StrId::STR_USB_DAC_STALLED));
+      }
+#endif
       return copyText(out, cap, text(StrId::STR_AUDIOBOOK_OUT_STALLED_SHORT, StrId::STR_AUDIOBOOK_OUT_STALLED));
     case OutputCause::OutputChanged: {
       // The switch's own request tells how it went.
@@ -591,7 +778,22 @@ size_t OutputLink::causeText(const OutputCause cause, const TextForm form, char*
 }
 
 const char* OutputLink::outputName() const {
-  return chosen() == OutputKind::Bluetooth ? headsetName() : tr(STR_AUDIOBOOK_SPEAKER);
+  switch (chosen()) {
+    case OutputKind::Speaker:
+      return tr(STR_AUDIOBOOK_SPEAKER);
+    case OutputKind::UsbDac:
+#if ECHOPOINT_USB_DAC
+      if (halAudio.usbStage() == HalAudio::UsbStage::Streaming && halAudio.usbDeviceName()[0] != '\0') {
+        return halAudio.usbDeviceName();
+      }
+      return tr(STR_USB_DAC_NAME);
+#else
+      return tr(STR_AUDIOBOOK_SPEAKER);
+#endif
+    case OutputKind::Bluetooth:
+      return headsetName();
+  }
+  return tr(STR_AUDIOBOOK_SPEAKER);
 }
 
 size_t OutputLink::outputShortName(char* out, const size_t cap) const {
@@ -607,6 +809,71 @@ audiocore::OutputBadge OutputLink::badge() const {
                       linkedTo(SETTINGS.audio.headsetAddress);
   return audiocore::outputBadge(chosen(), working, linked);
 }
+
+size_t OutputLink::usbRowText(char* out, const size_t cap) const {
+  if (cap == 0) return 0;
+  out[0] = '\0';
+#if ECHOPOINT_USB_DAC
+  const char* device = halAudio.usbDeviceName();
+  if (halAudio.usbStage() == HalAudio::UsbStage::Streaming && device[0] != '\0') return copyText(out, cap, device);
+  if (lastUsbCause_ != OutputCause::None) return causeText(lastUsbCause_, TextForm::Short, out, cap);
+#endif
+  return 0;
+}
+
+audiocore::MemoryReserve OutputLink::readAloudReserve() const {
+#if ECHOPOINT_USB_DAC
+  return audiocore::usbSessionReserve(chosen(), halAudio.usbStage() == HalAudio::UsbStage::Streaming,
+                                      {UsbDacHost::SESSION_BYTES, UsbDacHost::SESSION_BYTES}, halAudio.channelUp(),
+                                      CHANNEL_DMA_BYTES);
+#else
+  return {};
+#endif
+}
+
+#if ECHOPOINT_USB_DAC
+bool OutputLink::closeUsb() {
+  if (!halAudio.stopUsbNow()) LOG_ERR("OUT", "The USB-C session did not stop in time");
+  return halAudio.usbReleased();
+}
+
+// A session ends when nothing uses it (usbIdleStep): another output is chosen, no request waits for a device,
+// or no stream ran for USB_IDLE_MS. An idle stop is no detach: the policy does not latch it.
+void OutputLink::tickUsbIdle(const uint32_t now) {
+  const LinkState state = policy_.state();
+  const bool becameReady = state == LinkState::Ready && usbLastState_ != LinkState::Ready;
+  usbLastState_ = state;
+  const HalAudio::UsbStage stage = halAudio.usbStage();
+  const bool named = halAudio.usbDeviceName()[0] != '\0';
+  if (stage != usbShownStage_ || named != usbShownNamed_) {
+    usbShownStage_ = stage;
+    usbShownNamed_ = named;
+    revision_++;  // the Audio Output row shows the stage and the device name
+  }
+  if (stage == HalAudio::UsbStage::Off || stage == HalAudio::UsbStage::Failed) usbStopSent_ = false;
+  if (stage == HalAudio::UsbStage::Streaming) lastUsbCause_ = OutputCause::None;  // the last session worked
+  const audiocore::UsbIdleResult idle =
+      audiocore::usbIdleStep(static_cast<audiocore::UsbStage>(stage), chosen(), halAudio.isStreaming(),
+                             policy_.working(), becameReady, usbActiveAt_, now);
+  usbActiveAt_ = idle.activeMs;
+  if (idle.step == audiocore::UsbIdleStep::None || usbStopSent_) return;
+  switch (idle.step) {
+    case audiocore::UsbIdleStep::StopNotChosen:
+      LOG_INF("OUT", "USB-C not chosen: session off");
+      break;
+    case audiocore::UsbIdleStep::StopUnused:
+      LOG_INF("OUT", "USB-C session unused: off");
+      break;
+    case audiocore::UsbIdleStep::StopIdle:
+      LOG_INF("OUT", "USB-C idle for %u s: session off", static_cast<unsigned>(audiocore::USB_IDLE_MS / 1000));
+      break;
+    case audiocore::UsbIdleStep::None:
+      break;
+  }
+  usbStopSent_ = true;
+  halAudio.stopUsbAsync();
+}
+#endif
 
 bool OutputLink::restoreChosen() {
   if (!audiocore::restoreAtBoot(chosen(), policy_.state(), headphonesOn(), haveHeadset())) return false;
@@ -630,14 +897,16 @@ bool OutputLink::restoreChosen() {
 }
 
 bool OutputLink::parkForSleep(const uint32_t budgetMs) {
+#if ECHOPOINT_USB_DAC
+  closeUsb();  // the boost and the port go back before sleep
+#endif
   // No I2C on the way into sleep: opening the bus or a stream switches the amplifier.
   if (!halAudio.isOpen()) return true;
   if (halAudio.isStreaming()) {
     LOG_ERR("OUT", "Sleep park skipped: a stream still runs");
     return false;
   }
-  const OutputKind driver =
-      halAudio.output() == HalAudio::Output::Headphones ? OutputKind::Bluetooth : OutputKind::Speaker;
+  const OutputKind driver = toKind(halAudio.output());
   const bool connecting = halAudio.link() == HalAudio::Link::Connecting || halAudio.awaitsLateConnect();
   if (!audiocore::parkBeforeSleep(driver, halAudio.modeKnown(), halAudio.headsetConnected(), connecting)) {
     return true;
@@ -677,7 +946,7 @@ audiocore::Choice OutputLink::choice() const {
 ModuleFacts OutputLink::facts() const {
   ModuleFacts f;
   f.open = halAudio.isOpen();
-  f.halOutput = halAudio.output() == HalAudio::Output::Headphones ? OutputKind::Bluetooth : OutputKind::Speaker;
+  f.halOutput = toKind(halAudio.output());
   f.modeKnown = halAudio.modeKnown();
   f.modeSettled = halAudio.modeSettled();
   f.commandsQueued = halAudio.commandsQueued();
@@ -694,6 +963,19 @@ ModuleFacts OutputLink::facts() const {
   f.rxBytes = halAudio.rxBytes();
   f.streaming = halAudio.isStreaming();
   f.stallMs = halAudio.stallMs();
+#if ECHOPOINT_USB_DAC
+  static_assert(
+      static_cast<int>(HalAudio::UsbStage::Off) == static_cast<int>(audiocore::UsbStage::Off) &&
+          static_cast<int>(HalAudio::UsbStage::Starting) == static_cast<int>(audiocore::UsbStage::Starting) &&
+          static_cast<int>(HalAudio::UsbStage::Waiting) == static_cast<int>(audiocore::UsbStage::Waiting) &&
+          static_cast<int>(HalAudio::UsbStage::Streaming) == static_cast<int>(audiocore::UsbStage::Streaming) &&
+          static_cast<int>(HalAudio::UsbStage::Failed) == static_cast<int>(audiocore::UsbStage::Failed),
+      "the USB stage enums line up");
+  // Detaches first: a power-watch trip between the reads then shows as Failed with its cause, not as Lost.
+  f.usbDetaches = halAudio.usbDetaches();
+  f.usbStage = static_cast<audiocore::UsbStage>(halAudio.usbStage());
+  if (f.usbStage == audiocore::UsbStage::Failed) f.usbCause = usbFailCause(halAudio.usbFail());
+#endif
   return f;
 }
 
@@ -759,9 +1041,18 @@ void OutputLink::perform(const Action action, const uint32_t now, const bool sto
       // Blocks the main loop for about a second; HalAudio logs whether the tone played.
       const OutputCause cause = toneCause(halAudio.playTestTone(TEST_TONE_MS, SETTINGS.audio.volume));
       if (cause == OutputCause::NoDmaMemory) noteDma();
+#if ECHOPOINT_USB_DAC
+      usbActiveAt_ = millis();  // the tone blocked for about a second
+#endif
       policy_.onTone(cause, now);
       return;
     }
+    case Action::UsbMode:
+#if ECHOPOINT_USB_DAC
+      usbStopSent_ = false;  // a restart in the tick the old session ended is never seen Off by tickUsbIdle
+#endif
+      result = toResult(halAudio.selectOutput(HalAudio::Output::UsbDac));
+      break;
     case Action::SavePick:
       // USB Drive owns the card meanwhile; the policy asks again on the next tick.
       if (!storageFree) return;
@@ -784,9 +1075,13 @@ void OutputLink::logChange(const uint32_t now) {
   if (state == loggedState_ && cause == loggedCause_ && step == loggedCheckStep_) return;
   [[maybe_unused]] const uint32_t ms = now - requestAt_;
   LOG_INF("OUT", "%s -> %s cause %s %u.%u s rx %u B %u lines", STATE_NAMES[static_cast<size_t>(loggedState_)],
-          STATE_NAMES[static_cast<size_t>(state)], CAUSE_NAMES[static_cast<size_t>(cause)],
+          STATE_NAMES[static_cast<size_t>(state)],
+          static_cast<size_t>(cause) < CAUSE_COUNT ? CAUSE_NAMES[static_cast<size_t>(cause)] : "?",
           static_cast<unsigned>(ms / 1000), static_cast<unsigned>(ms % 1000 / 100),
           static_cast<unsigned>(halAudio.rxBytes()), static_cast<unsigned>(halAudio.rxLines()));
+#if ECHOPOINT_USB_DAC
+  if (isUsbCause(cause)) lastUsbCause_ = cause;
+#endif
   loggedState_ = state;
   loggedCause_ = cause;
   loggedCheckStep_ = step;
@@ -835,10 +1130,14 @@ void OutputLink::noteProbe(const ProbeResult result, const uint8_t stepBefore) {
   const char* text = "no clock after all steps";
   if (!policy_.latched()) {
     const bool later = policy_.checkStep() >= 2;
-    if (chosen() == OutputKind::Bluetooth) {
-      text = later ? "no clock: reconnect" : "no clock: waiting";
-    } else {
-      text = later ? "no clock: waiting" : "no clock: speaker mode again";
+    switch (chosen()) {
+      case OutputKind::Speaker:
+      case OutputKind::UsbDac:
+        text = later ? "no clock: waiting" : "no clock: speaker mode again";
+        break;
+      case OutputKind::Bluetooth:
+        text = later ? "no clock: reconnect" : "no clock: waiting";
+        break;
     }
   }
   halAudio.note(text);

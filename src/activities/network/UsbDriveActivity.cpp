@@ -1,6 +1,7 @@
 #include "UsbDriveActivity.h"
 
 #if CROSSPOINT_AUDIOBOOK
+#include "audio/AudioOutput.h"
 #include "audio/AudioOwner.h"
 #endif
 #if CROSSPOINT_SD_LOG
@@ -40,7 +41,14 @@ void UsbDriveActivity::onEnter() {
 #if CROSSPOINT_SD_LOG
   sdlog::flush();  // the card is the host's until the restart
 #endif
-  if (!Storage.beginUsbDrive()) {
+  // The USB host and TinyUSB cannot own the controller together: never start TinyUSB over a live session.
+#if HAL_AUDIO_USB_DAC
+  const bool usbHostFree = OUTPUT_LINK.closeUsb();
+  if (!usbHostFree) LOG_ERR("USB", "The USB-C session is not released; USB Drive not started");
+#else
+  constexpr bool usbHostFree = true;
+#endif
+  if (!usbHostFree || !Storage.beginUsbDrive()) {
     LOG_ERR("USB", "Unable to start USB Drive");
     preparing = false;
     startFailed = true;

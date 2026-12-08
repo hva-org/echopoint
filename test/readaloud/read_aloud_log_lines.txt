@@ -51,11 +51,13 @@ INF|TTS|Chapter %d is not built: showing it so it builds
 INF|TTS|DMA RAM with the audio channel held: free %u largest %u
 INF|TTS|End of the book
 INF|TTS|End of the narration (error %u)
+INF|TTS|Gate: internal free %u largest %u, DMA free %u largest %u; floors internal %u largest %u, DMA %u largest %u; USB-C reserve internal %u DMA %u
 INF|TTS|Language: book tag '%s' (%s), page text %s, speaking %s
 INF|TTS|Memory after: PSRAM free %u largest %u; internal free %u largest %u
 INF|TTS|Memory before: PSRAM free %u largest %u need %u; internal free %u largest %u
 INF|TTS|Narration decoder: %s, track %u; internal free %u largest %u low %u
 INF|TTS|Narration from chapter %d clip %u (offset %u)
+INF|TTS|Narration gate: internal free %u largest %u, DMA free %u; floors internal %u largest %u, DMA %u largest %u; USB-C reserve internal %u DMA %u
 INF|TTS|Narration memory before: PSRAM free %u largest %u need %u; internal free %u largest %u; DMA free %u largest %u
 INF|TTS|Narration speed pipeline: %u Hz %u ch; internal free %u largest %u low %u
 INF|TTS|Narration start: %u tracks, speed %.2f, battery %u%%; PSRAM free %u; internal free %u largest %u

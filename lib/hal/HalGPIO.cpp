@@ -6,6 +6,9 @@
 #include <SPI.h>
 #include <XteinkDetect.h>
 #include <esp_sleep.h>
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
+#include "UsbDacHost.h"
+#endif
 
 #if FREEINK_DEVICE_LILYGO
 #include <BoardT5S3.h>
@@ -315,6 +318,10 @@ bool HalGPIO::verifyPowerButtonWakeup() {
 }
 
 bool HalGPIO::isUsbConnected() const {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
+  // While we drive the port, the charger's input-present bit cannot mean a charger.
+  if (usbDac.boostOurs()) return false;
+#endif
   if (!deviceIsX3() && BoardConfig::ACTIVE.usbDetect >= 0) {
     return digitalRead(BoardConfig::ACTIVE.usbDetect) == (BoardConfig::ACTIVE.usbDetectActiveHigh ? HIGH : LOW);
   }

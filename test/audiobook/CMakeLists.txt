@@ -188,19 +188,39 @@ gtest_discover_tests(ShadeOwedTest)
 
 add_executable(OutputPolicyTest OutputPolicyTest.cpp)
 target_include_directories(OutputPolicyTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_compile_definitions(OutputPolicyTest PRIVATE ECHOPOINT_USB_DAC=1)
 target_link_libraries(OutputPolicyTest PRIVATE
   crosspoint_test_common
   GTest::gtest_main
 )
 gtest_discover_tests(OutputPolicyTest)
 
+# The same policy built without the USB-C output, as the other boards build it.
+add_executable(OutputPolicyNoUsbTest OutputPolicyTest.cpp)
+target_include_directories(OutputPolicyNoUsbTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(OutputPolicyNoUsbTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(OutputPolicyNoUsbTest TEST_PREFIX NoUsb.)
+
 add_executable(OutputRulesTest OutputRulesTest.cpp)
 target_include_directories(OutputRulesTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_compile_definitions(OutputRulesTest PRIVATE ECHOPOINT_USB_DAC=1)
 target_link_libraries(OutputRulesTest PRIVATE
   crosspoint_test_common
   GTest::gtest_main
 )
 gtest_discover_tests(OutputRulesTest)
+
+# The same rules built without the USB-C output, as the other boards build them.
+add_executable(OutputRulesNoUsbTest OutputRulesTest.cpp)
+target_include_directories(OutputRulesNoUsbTest PRIVATE ${REPO_ROOT}/lib/AudioCore)
+target_link_libraries(OutputRulesNoUsbTest PRIVATE
+  crosspoint_test_common
+  GTest::gtest_main
+)
+gtest_discover_tests(OutputRulesNoUsbTest TEST_PREFIX NoUsb.)
 
 # ArduinoJson as test/plugin_event_budget declares it; that directory is added first, so its
 # declaration wins.
@@ -213,9 +233,11 @@ add_executable(AudioSettingsJsonTest
 )
 target_include_directories(AudioSettingsJsonTest PRIVATE
   ${REPO_ROOT}/src/audio
+  ${REPO_ROOT}/lib/AudioCore
   ${REPO_ROOT}/lib/MetalioBtModule
   ${REPO_ROOT}/lib/Audiobook
 )
+target_compile_definitions(AudioSettingsJsonTest PRIVATE ECHOPOINT_USB_DAC=1)
 target_include_directories(AudioSettingsJsonTest SYSTEM PRIVATE ${arduinojson_SOURCE_DIR}/src)
 target_link_libraries(AudioSettingsJsonTest PRIVATE
   crosspoint_test_common

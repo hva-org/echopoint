@@ -101,6 +101,12 @@ class OutputLink {
   size_t outputShortName(char* out, size_t cap) const;
   // The output icon in the player and the control center.
   audiocore::OutputBadge badge() const;
+  // The USB-C row's subtitle: the device name while streaming, else the last USB cause (short), else "".
+  // Returns the length written.
+  size_t usbRowText(char* out, size_t cap) const;
+  // Heap the next USB-C session takes that is not taken yet; zero unless USB-C is chosen and its session is
+  // not streaming. Read Aloud adds it to its internal and DMA floors.
+  audiocore::MemoryReserve readAloudReserve() const;
 
   // main.cpp only, without a UserChoice (output_writers_guard).
   // Once per boot with the speaker chosen, and the headphones switch On or headphones saved: opens the bus and
@@ -111,6 +117,11 @@ class OutputLink {
   // until AT+MODE=1 has left the UART, or budgetMs. When it cuts a connect short, it also waits for that
   // connect's late answer, up to SLEEP_PARK_CONNECT_MS instead. True when sent or not needed.
   bool parkForSleep(uint32_t budgetMs);
+#if HAL_AUDIO_USB_DAC
+  // Ends the USB-C session and waits for it (a few seconds at most): USB Drive, an update, a restart and sleep.
+  // True when it is fully released; USB Drive does not start otherwise.
+  bool closeUsb();
+#endif
 
  private:
   OutputLink() = default;
@@ -119,6 +130,9 @@ class OutputLink {
   void perform(audiocore::Action action, uint32_t now, bool storageFree);
   void logChange(uint32_t now);
   void noteDma();
+#if HAL_AUDIO_USB_DAC
+  void tickUsbIdle(uint32_t now);
+#endif
   audiocore::OutputPoll requestPolicy(audiocore::AudioUser user, audiocore::RequestKind kind, uint32_t now);
   void cancelFeatureRequest(uint32_t now);
   void endPairingAt(uint32_t now);
@@ -144,6 +158,16 @@ class OutputLink {
   audiocore::LinkState loggedState_ = audiocore::LinkState::Closed;
   audiocore::OutputCause loggedCause_ = audiocore::OutputCause::None;
   uint8_t loggedCheckStep_ = 0;
+#if HAL_AUDIO_USB_DAC
+  // Last time the USB-C session was in use, for the idle rule; the last USB cause, for the chooser's row.
+  uint32_t usbActiveAt_ = 0;
+  audiocore::OutputCause lastUsbCause_ = audiocore::OutputCause::None;
+  audiocore::LinkState usbLastState_ = audiocore::LinkState::Closed;
+  bool usbStopSent_ = false;
+  // The stage and name last seen, so a change bumps revision().
+  HalAudio::UsbStage usbShownStage_ = HalAudio::UsbStage::Off;
+  bool usbShownNamed_ = false;
+#endif
 };
 
 }  // namespace audiobook

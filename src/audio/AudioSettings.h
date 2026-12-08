@@ -6,6 +6,7 @@
 #include <ArduinoJson.h>
 #include <BtModuleProtocol.h>
 #include <PcmPipeline.h>
+#include <UsbDacBuild.h>
 
 #include <cstdint>
 #include <cstring>
@@ -15,6 +16,7 @@ namespace audiobook {
 struct AudioSettings {
   static constexpr uint8_t OUTPUT_SPEAKER = 0;
   static constexpr uint8_t OUTPUT_HEADPHONES = 1;
+  static constexpr uint8_t OUTPUT_USB_DAC = 2;  // kept only in builds with the USB-C output
   static constexpr uint8_t DEFAULT_VOLUME = 60;
   static constexpr uint8_t VOLUME_STEP = 10;
 
@@ -28,20 +30,27 @@ struct AudioSettings {
 };
 
 // Audio Output actions on the saved choice.
-enum class ChoiceEdit : uint8_t { ChooseSpeaker, ChooseBluetooth, HeadphonesOn, HeadphonesOff, Forget };
+enum class ChoiceEdit : uint8_t { ChooseSpeaker, ChooseBluetooth, ChooseUsbDac, HeadphonesOn, HeadphonesOff, Forget };
 
 struct ChoiceChange {
   bool saved = false;          // a field changed: write the file
   bool outputChanged = false;  // the output changed: pause the holder and switch the module
 };
 
-// Bluetooth output requires the switch On; a choice that breaks this becomes the speaker.
+// A saved output value: the speaker and Bluetooth are always kept; USB-C only in a build that has it.
+inline uint8_t clampOutput(const uint8_t value, const bool hasUsbDac) {
+  if (value == AudioSettings::OUTPUT_HEADPHONES) return value;
+  if (value == AudioSettings::OUTPUT_USB_DAC && hasUsbDac) return value;
+  return AudioSettings::OUTPUT_SPEAKER;
+}
+
+// Bluetooth output requires the switch On; a choice that breaks this becomes the speaker. USB-C does not.
 inline void keepChoiceValid(AudioSettings& s) {
-  if (!s.btOn) s.output = AudioSettings::OUTPUT_SPEAKER;
+  if (!s.btOn && s.output == AudioSettings::OUTPUT_HEADPHONES) s.output = AudioSettings::OUTPUT_SPEAKER;
 }
 
 // One Audio Output action. Choosing Bluetooth needs the switch On and a saved headset. Turning the switch
-// Off, or forgetting the headset, moves the output to the speaker.
+// Off, or forgetting the headset, moves a Bluetooth output to the speaker.
 inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {
   const uint8_t output = s.output;
   const bool on = s.btOn;
@@ -53,6 +62,9 @@ inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {
     case ChoiceEdit::ChooseBluetooth:
       if (s.btOn && hadHeadset) s.output = AudioSettings::OUTPUT_HEADPHONES;
       break;
+    case ChoiceEdit::ChooseUsbDac:
+      if constexpr (audiocore::HAS_USB_DAC) s.output = AudioSettings::OUTPUT_USB_DAC;
+      break;
     case ChoiceEdit::HeadphonesOn:
       s.btOn = true;
       break;
@@ -62,7 +74,7 @@ inline ChoiceChange applyChoiceEdit(AudioSettings& s, const ChoiceEdit edit) {
     case ChoiceEdit::Forget:
       s.headsetAddress[0] = '\0';
       s.headsetName[0] = '\0';
-      s.output = AudioSettings::OUTPUT_SPEAKER;
+      if (s.output == AudioSettings::OUTPUT_HEADPHONES) s.output = AudioSettings::OUTPUT_SPEAKER;
       break;
   }
   keepChoiceValid(s);
@@ -86,7 +98,7 @@ inline void readJson(AudioSettings& s, JsonVariantConst doc) {
   const JsonVariantConst audio = doc["audio"];
   if (audio.isNull()) return;
   const uint8_t output = audio["output"] | s.output;
-  if (output <= AudioSettings::OUTPUT_HEADPHONES) s.output = output;
+  s.output = clampOutput(output, audiocore::HAS_USB_DAC);
   const uint8_t speed = audio["speed"] | s.speedIndex;
   if (speed < PLAYBACK_SPEED_COUNT) s.speedIndex = speed;
   const uint8_t volume = audio["volume"] | s.volume;
