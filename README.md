@@ -261,7 +261,7 @@ reader, audiobooks, the speaker, Bluetooth headphones, a USB-C DAC (see
 which is not released upstream yet, and on an SDK fork,
 [hva-org/freeink-sdk](https://github.com/hva-org/freeink-sdk) (branch
 `echopoint/metalio-eink4-plus`), until the SDK takes the Plus
-([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)). The
+([freeink-sdk#262](https://github.com/Free-Ink/freeink-sdk/pull/262)). The
 E-Ink 4 build uses both as well: the fork also keeps the E-Ink 4's UI at scale
 1.0, which upstream has not taken yet. For the Plus, the fork also powers the
 panel off after every frame instead of holding it on for 1 s
@@ -395,7 +395,7 @@ EchoPoint follows CrossPoint's `develop` branch and the SDK commit it pins.
 CrossPoint's Plus support
 ([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277))
 and the SDK's Plus support
-([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)) are not
+([freeink-sdk#262](https://github.com/Free-Ink/freeink-sdk/pull/262)) are not
 merged yet, so EchoPoint carries both. A sync has these steps.
 
 Once, add the upstream remotes:
@@ -409,12 +409,13 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    find the SDK commit that upstream `develop` pins:
    `git ls-tree upstream/develop freeink-sdk`. In `freeink-sdk/`, run
    `git fetch --multiple origin upstream`, branch from
-   `origin/echopoint/metalio-eink4-plus`, and merge that commit. If #166 has
-   new commits, merge them too (`git fetch upstream pull/166/head`, then
-   `git merge FETCH_HEAD`). Keep #166, the commit that keeps the E-Ink 4 at
-   uiScale 1.0 and the commit that powers the Plus panel off after every frame
-   (`run_epdiy_sleep.py` fails if a merge brings the 1 s hold back); otherwise
-   take upstream's code. Run the host tests in
+   `origin/echopoint/metalio-eink4-plus`, and merge that commit. Then merge
+   the SDK commit that #4277 pins (in the app folder,
+   `git fetch upstream pull/4277/head`, then `git ls-tree FETCH_HEAD freeink-sdk`).
+   It is on #262's branch, `feat/metalio-eink4-plus-s31`. Keep #262, the
+   commit that keeps the E-Ink 4 at uiScale 1.0 and the commit that powers the
+   Plus panel off after every frame (`run_epdiy_sleep.py` fails if a merge
+   brings the 1 s hold back); otherwise take upstream's code. Run the host tests in
    `test/host` of each SDK library the merge changed. Push the branch to
    `hva-org/freeink-sdk` before the app points at it.
 2. **App.** Branch from `origin/main`, merge `upstream/develop`, and set
@@ -445,7 +446,7 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    or force-push this branch, and keep the fork: each release's license file
    links its SDK commit there.
 
-When upstream merges #4277 or #166, its version of the Plus code may differ
+When upstream merges #4277 or #262, its version of the Plus code may differ
 from the copy EchoPoint carries. Expect conflicts in the Plus files, and take
 upstream's version, except EchoPoint's two fixes for
 [#5](https://github.com/hva-org/echopoint/issues/5) until upstream has them:
