@@ -363,6 +363,7 @@ class GfxRenderer {
 #if CROSSPOINT_GRAY_UI
   bool displayGrayFrameLogicalRect(int x, int y, int w, int h) const;
 #else
+  // cppcheck-suppress functionStatic // a member only in builds without the gray UI
   bool displayGrayFrameLogicalRect(int, int, int, int) const { return false; }
 #endif
 
