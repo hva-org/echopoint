@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="800" viewBox="0 0 480 800" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">
+  <rect width="480" height="800" fill="#fff"/>
+  <!-- Illustration of the Book narration panel (BookAudioPanelActivity, Feature::Narration), opened from
+       the reader menu while the book's own narration plays. Lyra theme, Metalio E-Ink 4, 480x800 portrait, touch.
+       Rows: BookAudioPanelActivity::layoutRows() (src/activities/reader/BookAudioPanelActivity.cpp:130-164),
+       values: valueText()/narrationText() (same file, 201-277). Geometry: UiListActivity::drawChrome ->
+       BaseTheme::drawHeader, LyraMetrics (src/components/themes/lyra/LyraTheme.h), uiThemeTokens()
+       (src/components/UIThemeTokens.h) and FreeInkUI list() (freeink-sdk .../components/lists/list.h).
+       Sample book: Pride and Prejudice with an EPUB 3 Media Overlay, no narrator in its metadata.
+       Icons: Lucide (ISC license). -->
+
+  <!-- ===== Header: GUI.drawHeader(Rect{0, topPadding 10, 480, headerHeight 84}, "Book narration") ===== -->
+  <!-- Back button, icon_header_back_32 (arrow-left), 48px box at (4,40) -->
+  <g transform="translate(12 48) scale(1.3333)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m12 19-7-7 7-7"/>
+    <path d="M19 12H5"/>
+  </g>
+  <!-- Title: headerTitle() = userName(ReadAlong) = STR_AUDIOBOOK_NAME_NARRATION, UI 12 bold -->
+  <text x="50" y="71" font-size="25" font-weight="bold" fill="#000">Book narration</text>
+  <!-- Battery: percent label (small font) + 16x12 glyph with nub, top-right strip -->
+  <text x="436" y="26" font-size="16.7" text-anchor="end" fill="#000">82%</text>
+  <rect x="440.5" y="14.5" width="15" height="11" fill="none" stroke="#000" stroke-width="1"/>
+  <rect x="456" y="17" width="2" height="6" fill="#000"/>
+  <rect x="442" y="16" width="9" height="8" fill="#000"/>
+  <!-- Header underline (headerUnderlineSize = 3) -->
+  <rect x="0" y="91" width="480" height="3" fill="#000"/>
+
+  <!-- ===== List: band y=110 (94 + verticalSpacing 16) to 800 (buttonHintsHeight 0 on touch).
+       Rows x 20..460 (listInset 20), 56px tall (listTouchMinRowHeight), 6px gap (listTouchRowGap);
+       label UI 12 at x 28 (listSidePadding 8), value UI 10 right-aligned at x 452.
+       Shown::Playing, narration Ready: 10 rows fit, so no scroll indicator. ===== -->
+  <!-- Selection on RowState (index 0) as the panel opens: Lyra light pill, LightGray, radius 6 -->
+  <rect x="20" y="110" width="440" height="56" rx="6" ry="6" fill="#c4c4c4"/>
+
+  <g fill="#000">
+    <!-- Row 0: STR_TTS_STATUS, value STR_AUDIOBOOK_PLAYING -->
+    <text x="28" y="147" font-size="25">Status</text>
+    <text x="452" y="146" font-size="20.8" text-anchor="end">Playing</text>
+    <!-- Row 1: playLabel() while playing = STR_TTS_PANEL_PAUSE -->
+    <text x="28" y="209" font-size="25">Pause</text>
+    <!-- Row 2: STR_TTS_PANEL_STOP -->
+    <text x="28" y="271" font-size="25">Stop</text>
+    <!-- Row 3: STR_AUDIOBOOK_HEADPHONES_SETTINGS; outputStatus() is empty for the speaker -->
+    <text x="28" y="333" font-size="25">Audio Output</text>
+    <!-- Row 4: STR_TTS_NARRATION, value STR_TTS_FORMAT_MEDIA_OVERLAY (status Ready) -->
+    <text x="28" y="395" font-size="25">Narration</text>
+    <text x="452" y="394" font-size="20.8" text-anchor="end">EPUB 3 Media Overlay</text>
+    <!-- (RowNarrator is left out: the sample book names no narrator) -->
+    <!-- Row 5: STR_TTS_NARRATION_LENGTH, value STR_TTS_HOURS_MINUTES (sample length) -->
+    <text x="28" y="457" font-size="25">Length</text>
+    <text x="452" y="456" font-size="20.8" text-anchor="end">11 h 35 min</text>
+    <!-- Row 6: STR_TTS_NARRATION_AUDIO, value STR_TTS_AUDIO_FILES with "MP3" (sample: one file per chapter) -->
+    <text x="28" y="519" font-size="25">Audio</text>
+    <text x="452" y="518" font-size="20.8" text-anchor="end">MP3, 61 files</text>
+    <!-- Row 7: STR_TTS_NARRATED, value STR_TTS_NARRATED_OF (narrated chapters of the spine items) -->
+    <text x="28" y="581" font-size="25">Narrated</text>
+    <text x="452" y="580" font-size="20.8" text-anchor="end">61 of 63 chapters</text>
+    <!-- Row 8: STR_TTS_SPEED, speedText(narrationSpeedIndex = DEFAULT_SPEED_INDEX) = "1x" -->
+    <text x="28" y="643" font-size="25">Speed</text>
+    <text x="452" y="642" font-size="20.8" text-anchor="end">1x</text>
+    <!-- Row 9: STR_TTS_HIGHLIGHT, narrationHighlight default = STR_TTS_HIGHLIGHT_UNDERLINE -->
+    <text x="28" y="705" font-size="25">Highlight</text>
+    <text x="452" y="704" font-size="20.8" text-anchor="end">Underline</text>
+  </g>
+  <!-- No button hints: LyraTheme::drawButtonHints returns on touch boards -->
+</svg>

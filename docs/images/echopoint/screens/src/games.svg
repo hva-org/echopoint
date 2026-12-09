@@ -1,0 +1,154 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="800" viewBox="0 0 480 800" font-family="Noto Sans, DejaVu Sans, Arial, sans-serif">
+  <!-- Illustration of SudokuActivity (portrait, Medium game in progress), Lyra theme, Metalio E-Ink 4, UI scale 1.0.
+       Geometry follows src/activities/games/GameActivity.cpp (layout, drawButton) and
+       src/activities/games/SudokuActivity.cpp (controlsExtent, boardRect, keyRect, drawCell, drawGame).
+       Layout: area {10,102,460,688}; board {10,127,459,459}, cell 51; keypad y=620..728; actions y=736..790.
+       Fonts: board digits NotoSans 18 (37.5px, line 51, ascender 41); UI 12 = 25px; small font = 16.7px.
+       Icons: Lucide (ISC license). -->
+  <rect width="480" height="800" fill="#fff"/>
+
+  <!-- ===== Header: GUI.drawHeader (BaseTheme.cpp:383) -> fui::header; band y=10..94, 3px rule ===== -->
+  <!-- Back button, icon_header_back_32 (arrow-left), 48px box at (4,40) -->
+  <g transform="translate(12 48) scale(1.3333)" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="m12 19-7-7 7-7"/>
+    <path d="M19 12H5"/>
+  </g>
+  <!-- Title tr(STR_GAMES_SUDOKU), title font (UI 12 bold), left aligned after the back icon -->
+  <text x="50" y="71" font-size="25" font-weight="bold" fill="#000">Sudoku</text>
+  <!-- Right label: subtitle() = difficulty tr(STR_GAMES_MEDIUM), small font, right edge 462 (480 - headerSidePadding 18),
+       bottom-aligned to the title line (header.h rightLabel) -->
+  <text x="462" y="73" font-size="16.7" text-anchor="end" fill="#000">Medium</text>
+  <!-- Battery: percent label (small font) + 16x12 glyph with nub, top-right strip -->
+  <text x="436" y="26" font-size="16.7" text-anchor="end" fill="#000">80%</text>
+  <rect x="440.5" y="14.5" width="15" height="11" fill="none" stroke="#000" stroke-width="1"/>
+  <rect x="456" y="17" width="2" height="6" fill="#000"/>
+  <rect x="442" y="16" width="9" height="8" fill="#000"/>
+  <!-- Header underline (headerUnderlineSize = 3) -->
+  <rect x="0" y="91" width="480" height="3" fill="#000"/>
+
+  <!-- ===== Board: 9x9 cells of 51px at (10,127); drawCell then grid lines ===== -->
+  <!-- Selected cell (row 5, column 4): LightGray dither fill under the grid lines -->
+  <rect x="163" y="331" width="51" height="51" fill="#d6d6d6"/>
+  <!-- Digits: GAME_LARGE_FONT_ID centred in the cell (line top = cell top, baseline +41);
+       givens bold, the player's digits regular -->
+  <g font-size="37.5" text-anchor="middle" fill="#000">
+    <text x="35.5" y="168" font-weight="bold">6</text>
+    <text x="86.5" y="168" font-weight="bold">2</text>
+    <text x="137.5" y="168">5</text>
+    <text x="290.5" y="168">9</text>
+    <text x="392.5" y="168" font-weight="bold">4</text>
+    <text x="35.5" y="219">4</text>
+    <text x="86.5" y="219" font-weight="bold">8</text>
+    <text x="188.5" y="219" font-weight="bold">3</text>
+    <text x="239.5" y="219" font-weight="bold">5</text>
+    <text x="290.5" y="219">7</text>
+    <text x="341.5" y="219" font-weight="bold">9</text>
+    <text x="392.5" y="219" font-weight="bold">2</text>
+    <text x="86.5" y="270" font-weight="bold">3</text>
+    <text x="137.5" y="270" font-weight="bold">7</text>
+    <text x="239.5" y="270">6</text>
+    <text x="290.5" y="270" font-weight="bold">2</text>
+    <text x="392.5" y="270">1</text>
+    <text x="35.5" y="321">1</text>
+    <text x="188.5" y="321" font-weight="bold">5</text>
+    <text x="239.5" y="321" font-weight="bold">3</text>
+    <text x="341.5" y="321" font-weight="bold">4</text>
+    <text x="392.5" y="321">7</text>
+    <text x="443.5" y="321" font-weight="bold">9</text>
+    <text x="86.5" y="372">5</text>
+    <text x="137.5" y="372" font-weight="bold">8</text>
+    <text x="188.5" y="372">9</text>
+    <text x="290.5" y="372">1</text>
+    <text x="341.5" y="372" font-weight="bold">6</text>
+    <text x="443.5" y="372">2</text>
+    <text x="35.5" y="423" font-weight="bold">3</text>
+    <text x="137.5" y="423" font-weight="bold">9</text>
+    <text x="239.5" y="423" font-weight="bold">7</text>
+    <text x="290.5" y="423" font-weight="bold">6</text>
+    <text x="341.5" y="423">8</text>
+    <text x="188.5" y="474" font-weight="bold">7</text>
+    <text x="290.5" y="474">5</text>
+    <text x="341.5" y="474" font-weight="bold">1</text>
+    <text x="392.5" y="474" font-weight="bold">6</text>
+    <text x="86.5" y="525" font-weight="bold">7</text>
+    <text x="137.5" y="525" font-weight="bold">6</text>
+    <text x="188.5" y="525">1</text>
+    <text x="239.5" y="525" font-weight="bold">9</text>
+    <text x="290.5" y="525" font-weight="bold">3</text>
+    <text x="392.5" y="525" font-weight="bold">8</text>
+    <text x="443.5" y="525">4</text>
+    <text x="86.5" y="576" font-weight="bold">1</text>
+    <text x="188.5" y="576">6</text>
+    <text x="239.5" y="576">2</text>
+    <text x="341.5" y="576">7</text>
+    <text x="392.5" y="576" font-weight="bold">9</text>
+    <text x="443.5" y="576" font-weight="bold">5</text>
+  </g>
+  <!-- Notes: small font, 3x3 spots of 17px, digit d at spot ((d-1)%3, (d-1)/3); baseline spot.y + 15 -->
+  <g font-size="16.7" text-anchor="middle" fill="#000">
+    <text x="460.5" y="142">3</text>
+    <text x="426.5" y="176">7</text>
+    <text x="443.5" y="176">8</text>
+    <text x="35.5" y="448">2</text>
+    <text x="35.5" y="482">8</text>
+    <text x="52.5" y="482">9</text>
+    <text x="137.5" y="448">2</text>
+    <text x="154.5" y="448">3</text>
+    <text x="120.5" y="465">4</text>
+  </g>
+  <!-- Grid: 3px lines around boxes at offset 51n-1 (last clamped to 456), 1px lines at 51n -->
+  <g fill="#000">
+    <rect x="9" y="127" width="3" height="459"/>
+    <rect x="10" y="126" width="459" height="3"/>
+    <rect x="61" y="127" width="1" height="459"/>
+    <rect x="10" y="178" width="459" height="1"/>
+    <rect x="112" y="127" width="1" height="459"/>
+    <rect x="10" y="229" width="459" height="1"/>
+    <rect x="162" y="127" width="3" height="459"/>
+    <rect x="10" y="279" width="459" height="3"/>
+    <rect x="214" y="127" width="1" height="459"/>
+    <rect x="10" y="331" width="459" height="1"/>
+    <rect x="265" y="127" width="1" height="459"/>
+    <rect x="10" y="382" width="459" height="1"/>
+    <rect x="315" y="127" width="3" height="459"/>
+    <rect x="10" y="432" width="459" height="3"/>
+    <rect x="367" y="127" width="1" height="459"/>
+    <rect x="10" y="484" width="459" height="1"/>
+    <rect x="418" y="127" width="1" height="459"/>
+    <rect x="10" y="535" width="459" height="1"/>
+    <rect x="466" y="127" width="3" height="459"/>
+    <rect x="10" y="583" width="459" height="3"/>
+  </g>
+
+  <!-- ===== Keypad: two rows of five 87x51 keys, 6px gap, at y=620 and y=677 (drawButton, unselected) ===== -->
+  <rect x="11" y="621" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="104" y="621" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="197" y="621" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="290" y="621" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="383" y="621" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="11" y="678" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="104" y="678" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="197" y="678" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="290" y="678" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="383" y="678" width="85" height="49" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <!-- Key labels: UI 12 regular, centred (line top = key top + 10, baseline +24); key 10 is tr(STR_GAMES_ERASE) -->
+  <g font-size="25" text-anchor="middle" fill="#000">
+    <text x="53.5" y="654">1</text>
+    <text x="146.5" y="654">2</text>
+    <text x="239.5" y="654">3</text>
+    <text x="332.5" y="654">4</text>
+    <text x="425.5" y="654">5</text>
+    <text x="53.5" y="711">6</text>
+    <text x="146.5" y="711">7</text>
+    <text x="239.5" y="711">8</text>
+    <text x="332.5" y="711">9</text>
+    <text x="425.5" y="711">Erase</text>
+  </g>
+
+  <!-- ===== Action bar: two 226x54 buttons, 8px gap: tr(STR_GAMES_NEW), tr(STR_GAMES_NOTES) (notes mode off) ===== -->
+  <rect x="11" y="737" width="224" height="52" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="245" y="737" width="224" height="52" rx="5" fill="#fff" stroke="#000" stroke-width="2"/>
+  <text x="123" y="772" font-size="25" text-anchor="middle" fill="#000">New</text>
+  <text x="357" y="772" font-size="25" text-anchor="middle" fill="#000">Notes</text>
+  <!-- No button hints: LyraTheme::drawButtonHints returns on touch boards -->
+</svg>

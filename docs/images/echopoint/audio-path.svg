@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 360" width="1000" height="360" role="img" aria-labelledby="t d">
-  <title id="t">How EchoPoint plays an audiobook</title>
-  <desc id="d">Audio files on the SD card are read, decoded and converted to 16 kHz mono on the ESP32-S3, then sent over I2S to the board's Bluetooth audio module, which plays them on the speaker or sends them to Bluetooth headphones.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" width="1000" height="380" role="img" aria-labelledby="t d">
+  <title id="t">How EchoPoint plays audio on the Metalio E-Ink 4 Plus and E-Ink 4</title>
+  <desc id="d">Audiobooks, EPUB 3 narration clips, and EPUB text with voice files come from the SD card. The audiobook player, book narration and read aloud turn them into PCM, and a pipeline sets the speed and makes it 16 kHz mono. On both devices this goes over I2S to the board's Bluetooth audio module, which EchoPoint controls with UART commands (UART2 on the E-Ink 4, UART1 on the Plus); the module plays it on the speaker in mode 1 or sends it to Bluetooth headphones in mode 2. On the Plus only, a USB host stage can instead convert it to 48 kHz stereo and send it over USB-C to a USB Audio Class 2 DAC.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" fill="#57606a"/>
@@ -8,6 +8,7 @@
     <style>
       text { font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
       .h { font-size: 15px; font-weight: 600; }
+      .t { font-size: 13px; font-weight: 600; }
       .s { font-size: 12.5px; fill: #57606a; }
       .lbl { font-size: 12px; fill: #57606a; paint-order: stroke; stroke: #ffffff; stroke-width: 5px; stroke-linejoin: round; }
       .grp { font-size: 13px; font-weight: 600; fill: #4a6fdc; }
@@ -16,72 +17,106 @@
     </style>
   </defs>
 
-  <rect x="1" y="1" width="998" height="358" rx="16" fill="#ffffff" stroke="#d0d7de"/>
+  <rect x="1" y="1" width="998" height="378" rx="16" fill="#ffffff" stroke="#d0d7de"/>
 
   <!-- SD card -->
-  <rect x="20" y="140" width="112" height="84" rx="10" fill="#f3f0ff" stroke="#7b5fd6" stroke-width="1.5"/>
-  <text x="76" y="174" text-anchor="middle" class="h">SD card</text>
-  <text x="76" y="196" text-anchor="middle" class="s">.mp3 .m4b .m4a</text>
+  <rect x="20" y="56" width="114" height="280" rx="10" fill="#f3f0ff" stroke="#7b5fd6" stroke-width="1.5"/>
+  <text x="77" y="80" text-anchor="middle" class="h">SD card</text>
+  <text x="77" y="120" text-anchor="middle" class="t">Audiobooks</text>
+  <text x="77" y="138" text-anchor="middle" class="s">.mp3 .m4b .m4a</text>
+  <text x="77" y="208" text-anchor="middle" class="t">EPUB 3 books</text>
+  <text x="77" y="226" text-anchor="middle" class="s">with narration</text>
+  <text x="77" y="296" text-anchor="middle" class="t">EPUB books</text>
+  <text x="77" y="314" text-anchor="middle" class="s">voices (.vtts)</text>
 
-  <!-- ESP32-S3 group -->
-  <rect x="156" y="44" width="578" height="290" rx="14" fill="#f8faff" stroke="#4a6fdc" stroke-width="1.3" stroke-dasharray="6 5"/>
-  <text x="176" y="70" class="grp">ESP32-S3: EchoPoint firmware</text>
+  <!-- Firmware group -->
+  <rect x="154" y="44" width="516" height="312" rx="14" fill="#f8faff" stroke="#4a6fdc" stroke-width="1.3" stroke-dasharray="6 5"/>
+  <text x="174" y="70" class="grp">EchoPoint firmware: ESP32-S31 (Plus) or ESP32-S3 (E-Ink 4)</text>
 
-  <rect x="186" y="140" width="118" height="84" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
-  <text x="245" y="170" text-anchor="middle" class="h">Reader task</text>
-  <text x="245" y="191" text-anchor="middle" class="s">MP3 frames,</text>
-  <text x="245" y="208" text-anchor="middle" class="s">MP4 samples</text>
+  <!-- Sources -->
+  <rect x="208" y="88" width="160" height="72" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
+  <text x="288" y="119" text-anchor="middle" class="h">Audiobook player</text>
+  <text x="288" y="139" text-anchor="middle" class="s">decodes MP3, AAC</text>
 
-  <rect x="328" y="140" width="118" height="84" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
-  <text x="387" y="170" text-anchor="middle" class="h">Ring buffer</text>
-  <text x="387" y="191" text-anchor="middle" class="s">256 KB</text>
-  <text x="387" y="208" text-anchor="middle" class="s">in PSRAM</text>
+  <rect x="208" y="176" width="160" height="72" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
+  <text x="288" y="200" text-anchor="middle" class="h">Book narration</text>
+  <text x="288" y="219" text-anchor="middle" class="s">EPUB 3 Media Overlays</text>
+  <text x="288" y="236" text-anchor="middle" class="s">decodes MP3, AAC</text>
 
-  <rect x="470" y="140" width="118" height="84" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
-  <text x="529" y="170" text-anchor="middle" class="h">Decoder task</text>
-  <text x="529" y="191" text-anchor="middle" class="s">minimp3 (MP3)</text>
-  <text x="529" y="208" text-anchor="middle" class="s">FAAD2 (AAC)</text>
+  <rect x="208" y="264" width="160" height="72" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
+  <text x="288" y="288" text-anchor="middle" class="h">Read aloud</text>
+  <text x="288" y="307" text-anchor="middle" class="s">text-to-speech (vtts)</text>
+  <text x="288" y="324" text-anchor="middle" class="s">voices run on device</text>
 
-  <rect x="612" y="140" width="106" height="84" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
-  <text x="665" y="170" text-anchor="middle" class="h">PCM pipeline</text>
-  <text x="665" y="191" text-anchor="middle" class="s">mono, 16 kHz</text>
-  <text x="665" y="208" text-anchor="middle" class="s">speed 0.75×–2×</text>
+  <path d="M134,124 H204" class="line"/>
+  <text x="171" y="114" text-anchor="middle" class="lbl">file data</text>
+  <path d="M134,212 H204" class="line"/>
+  <text x="171" y="202" text-anchor="middle" class="lbl">audio clips</text>
+  <path d="M134,300 H204" class="line"/>
+  <text x="171" y="290" text-anchor="middle" class="lbl">text, voice</text>
 
-  <rect x="470" y="262" width="248" height="52" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
-  <text x="594" y="284" text-anchor="middle" class="h">Audio control</text>
-  <text x="594" y="303" text-anchor="middle" class="s">speaker or headphones, pairing</text>
+  <!-- PCM pipeline -->
+  <rect x="404" y="88" width="92" height="248" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
+  <text x="450" y="194" text-anchor="middle" class="h">PCM</text>
+  <text x="450" y="212" text-anchor="middle" class="h">pipeline</text>
+  <text x="450" y="234" text-anchor="middle" class="s">mono, 16 kHz</text>
+  <text x="450" y="251" text-anchor="middle" class="s">speed</text>
+  <text x="450" y="268" text-anchor="middle" class="s">0.75×–2×</text>
 
-  <!-- data arrows -->
-  <path d="M132,182 H182" class="line"/>
-  <text x="157" y="166" text-anchor="middle" class="lbl">file data</text>
-  <path d="M304,182 H324" class="line"/>
-  <text x="316" y="128" text-anchor="middle" class="lbl">packets</text>
-  <path d="M446,182 H466" class="line"/>
-  <text x="458" y="128" text-anchor="middle" class="lbl">packets</text>
-  <path d="M588,182 H608" class="line"/>
-  <text x="600" y="128" text-anchor="middle" class="lbl">PCM</text>
+  <path d="M368,124 H400" class="line"/>
+  <text x="386" y="114" text-anchor="middle" class="lbl">PCM</text>
+  <path d="M368,212 H400" class="line"/>
+  <text x="386" y="202" text-anchor="middle" class="lbl">PCM</text>
+  <path d="M368,300 H400" class="line"/>
+  <text x="386" y="290" text-anchor="middle" class="lbl">PCM</text>
+
+  <!-- Audio control -->
+  <rect x="532" y="176" width="124" height="72" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5"/>
+  <text x="594" y="202" text-anchor="middle" class="h">Audio control</text>
+  <text x="594" y="221" text-anchor="middle" class="s">output choice,</text>
+  <text x="594" y="237" text-anchor="middle" class="s">pairing</text>
+
+  <!-- USB host (Plus only) -->
+  <rect x="532" y="264" width="124" height="72" rx="10" fill="#eef4ff" stroke="#4a6fdc" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="594" y="288" text-anchor="middle" class="h">USB host</text>
+  <text x="594" y="307" text-anchor="middle" class="s">Plus only</text>
+  <text x="594" y="324" text-anchor="middle" class="s">to 48 kHz stereo</text>
+
+  <path d="M496,300 H528" class="line"/>
+  <text x="514" y="290" text-anchor="middle" class="lbl">PCM</text>
 
   <!-- Audio module -->
-  <rect x="766" y="128" width="100" height="108" rx="10" fill="#fff4e5" stroke="#d08a1e" stroke-width="1.5"/>
-  <text x="816" y="160" text-anchor="middle" class="h">Bluetooth</text>
-  <text x="816" y="178" text-anchor="middle" class="h">audio</text>
-  <text x="816" y="196" text-anchor="middle" class="h">module</text>
-  <text x="816" y="218" text-anchor="middle" class="s">clocks I2S</text>
+  <rect x="702" y="70" width="96" height="108" rx="10" fill="#fff4e5" stroke="#d08a1e" stroke-width="1.5"/>
+  <text x="750" y="102" text-anchor="middle" class="h">Bluetooth</text>
+  <text x="750" y="120" text-anchor="middle" class="h">audio</text>
+  <text x="750" y="138" text-anchor="middle" class="h">module</text>
+  <text x="750" y="160" text-anchor="middle" class="s">clocks I2S</text>
 
-  <path d="M718,182 H762" class="line"/>
-  <text x="741" y="166" text-anchor="middle" class="lbl">I2S</text>
-  <path d="M718,288 H816 V240" class="ctl"/>
-  <text x="760" y="306" text-anchor="middle" class="lbl">UART2 commands</text>
+  <path d="M496,124 H698" class="line"/>
+  <text x="597" y="114" text-anchor="middle" class="lbl">I2S, 16 kHz mono</text>
+  <path d="M656,212 H750 V182" class="ctl"/>
+  <text x="666" y="232" class="lbl">UART commands</text>
+  <text x="666" y="247" class="lbl">UART2 on E-Ink 4</text>
+  <text x="666" y="262" class="lbl">UART1 on Plus</text>
 
   <!-- Outputs -->
-  <rect x="886" y="88" width="100" height="60" rx="10" fill="#eaf7ee" stroke="#2f9e57" stroke-width="1.5"/>
-  <text x="936" y="123" text-anchor="middle" class="h">Speaker</text>
-  <rect x="886" y="216" width="100" height="60" rx="10" fill="#eaf7ee" stroke="#2f9e57" stroke-width="1.5"/>
-  <text x="936" y="242" text-anchor="middle" class="h">Bluetooth</text>
-  <text x="936" y="260" text-anchor="middle" class="h">headphones</text>
+  <rect x="880" y="56" width="106" height="52" rx="10" fill="#eaf7ee" stroke="#2f9e57" stroke-width="1.5"/>
+  <text x="933" y="87" text-anchor="middle" class="h">Speaker</text>
+  <rect x="880" y="150" width="106" height="60" rx="10" fill="#eaf7ee" stroke="#2f9e57" stroke-width="1.5"/>
+  <text x="933" y="176" text-anchor="middle" class="h">Bluetooth</text>
+  <text x="933" y="194" text-anchor="middle" class="h">headphones</text>
 
-  <path d="M866,158 L882,126" class="line"/>
-  <text x="862" y="114" text-anchor="middle" class="lbl">mode 1</text>
-  <path d="M866,206 L882,238" class="line"/>
-  <text x="862" y="262" text-anchor="middle" class="lbl">mode 2</text>
+  <path d="M798,96 L876,84" class="line"/>
+  <text x="836" y="64" text-anchor="middle" class="lbl">audio, mode 1</text>
+  <path d="M798,152 L876,176" class="line"/>
+  <text x="836" y="200" text-anchor="middle" class="lbl">audio, mode 2</text>
+
+  <!-- USB-C DAC (Plus only) -->
+  <rect x="792" y="264" width="194" height="72" rx="10" fill="#eaf7ee" stroke="#2f9e57" stroke-width="1.5" stroke-dasharray="5 3"/>
+  <text x="889" y="290" text-anchor="middle" class="h">USB-C DAC</text>
+  <text x="889" y="309" text-anchor="middle" class="s">USB Audio Class 2</text>
+  <text x="889" y="326" text-anchor="middle" class="s">Plus only</text>
+
+  <path d="M656,300 H788" class="line"/>
+  <text x="722" y="290" text-anchor="middle" class="lbl">USB-C, 48 kHz stereo</text>
 </svg>

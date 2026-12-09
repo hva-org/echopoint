@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 220" width="1000" height="220" role="img" aria-labelledby="t">
-  <title id="t">EchoPoint: read and listen on the Metalio E-Ink 4, with on-device read aloud (TTS) and an audiobook player</title>
+  <title id="t">EchoPoint: read and listen on the Metalio E-Ink 4 Plus and E-Ink 4. Read aloud with on-device voices, book narration (EPUB 3 Media Overlays), audiobook player, Bluetooth headphones, USB-C DAC on the Plus, games</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#1f2a44"/>
@@ -33,6 +33,6 @@
 
   <text x="330" y="112" font-size="64" font-weight="700" fill="#ffffff" letter-spacing="1">EchoPoint</text>
   <text x="333" y="152" font-size="22" fill="#c9d3e8">Read and listen on the Metalio E-Ink 4 Plus and E-Ink 4</text>
-  <text x="333" y="178" font-size="15" fill="#8f9bb8">A CrossPoint Reader fork with on-device read aloud (TTS) and an audiobook player</text>
-  <text x="333" y="199" font-size="15" fill="#8f9bb8">for the built-in speaker and Bluetooth headphones</text>
+  <text x="333" y="178" font-size="15" fill="#8f9bb8">Read aloud with on-device voices · Book narration (EPUB 3 Media Overlays)</text>
+  <text x="333" y="199" font-size="15" fill="#8f9bb8">Audiobook player · Bluetooth headphones · USB-C DAC on the Plus · Games</text>
 </svg>
