@@ -5,6 +5,7 @@
 #include <Preferences.h>
 #include <SPI.h>
 #include <XteinkDetect.h>
+#include <esp_heap_caps.h>
 #include <esp_sleep.h>
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS && ECHOPOINT_USB_DAC
 #include "UsbDacHost.h"
@@ -57,7 +58,11 @@ void usbPollTaskEntry(void*) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
   usbPollRunning = false;
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  vTaskDeleteWithCaps(nullptr);
+#else
   vTaskDelete(nullptr);
+#endif
 }
 
 NvsDeviceValue readNvsDeviceValue(const char* key, NvsDeviceValue defaultValue) {
@@ -163,7 +168,14 @@ void HalGPIO::begin() {
     // traced worst case (charger-read failure falling back to the gauge,
     // extra I2C transactions but no added depth) runs ~1.5KB. 2KB holds
     // ~1.4x that worst case. The X3 shares this driver path unmeasured.
-    if (xTaskCreate(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr) != pdPASS) {
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+    // EchoPoint: a PSRAM stack leaves internal RAM for narration. It must not write flash or NVS.
+    const BaseType_t created = xTaskCreatePinnedToCoreWithCaps(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr,
+                                                               tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+#else
+    const BaseType_t created = xTaskCreate(usbPollTaskEntry, "usb_poll", 2048, nullptr, 2, nullptr);
+#endif
+    if (created != pdPASS) {
       usbPollRunning = false;
       LOG_ERR("GPIO", "USB poller unavailable; using main-loop reads");
     }
