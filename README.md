@@ -415,17 +415,22 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    It is on #262's branch, `feat/metalio-eink4-plus-s31`. Keep #262, the
    commit that keeps the E-Ink 4 at uiScale 1.0 and the commit that powers the
    Plus panel off after every frame (`run_epdiy_sleep.py` fails if a merge
-   brings the 1 s hold back); otherwise take upstream's code. Run the host tests in
-   `test/host` of each SDK library the merge changed. Push the branch to
-   `hva-org/freeink-sdk` before the app points at it.
+   brings the 1 s hold back); otherwise take upstream's code. If the two
+   upstream commits conflict with each other outside these commits, resolve
+   them the way #262's own merges of `main` do, and report the overlap on
+   #262. Run the host tests in `test/host` of each SDK library the merge
+   changed. Push the branch to `hva-org/freeink-sdk` before the app points at
+   it.
 2. **App.** Branch from `origin/main`, merge `upstream/develop`, and set
    `freeink-sdk` to the SDK merge commit. If #4277 has new commits, merge them
-   too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`). In
-   conflicts, take upstream's behavior, and keep every commit that
-   `git log --no-merges upstream/develop..origin/main` lists: mainly the Plus
-   code from #4277, EchoPoint's audiobooks, read aloud, games, README,
-   licence notes, version and release files, and the Plus update-progress fix
-   for [#5](https://github.com/hva-org/echopoint/issues/5).
+   too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`).
+   When #4277 already contains `develop`
+   (`git merge-base --is-ancestor upstream/develop FETCH_HEAD`), merging #4277
+   alone gives the same result. In conflicts, take upstream's behavior, and
+   keep every commit that `git log --no-merges upstream/develop..origin/main`
+   lists: mainly the Plus code from #4277, EchoPoint's audiobooks, read aloud,
+   games, README, licence notes, version and release files, and the Plus
+   update-progress fix for [#5](https://github.com/hva-org/echopoint/issues/5).
 3. **Overlaps.** Git reports only lines that conflict. Also look for changes
    in `develop` that break #4277 code without a conflict, such as deleted
    source files or new build flags, and report them on #4277. EchoPoint keeps
