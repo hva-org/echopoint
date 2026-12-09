@@ -78,16 +78,18 @@ constexpr Shortfall shortfall(const HeapFigures& have, const MemoryFloors& need)
 // What one Read Along session took on the E-Ink 4 Plus once it played (AAC, 1.5x, radio down; device log
 // 2026-12-06). Before its buffers: internal free 64,248 B, largest 29,684 B, DMA free 37,900 B. Playing:
 // 35,792 B, 22,516 B and 12,264 B. Its buffers took 7.7 KB; the rest went while it started up. The speed
-// pipeline's buffers are each under the 4 KB malloc limit, so they take internal RAM. These costs include the
-// 4 KB MP4 table window, which is now in PSRAM, so a session takes about 4 KB less.
+// pipeline's buffers are each under the 4 KB malloc limit, so they take internal RAM. The internal costs still
+// include the 4 KB MP4 table window, which is now in PSRAM, so they are about 4 KB high.
 inline constexpr size_t PLUS_NARRATION_INTERNAL_COST = 28456;
 inline constexpr size_t PLUS_NARRATION_LARGEST_DROP = 7168;
-inline constexpr size_t PLUS_NARRATION_DMA_COST = 25636;
+// DMA: the logged 25,636 B minus the MP4 window. A start on 2026-12-09 (AAC, 1.25x) had 35,888 B of DMA free at
+// the narration check and 17,612 B once the stream started: 18,276 B less.
+inline constexpr size_t PLUS_NARRATION_DMA_COST = 25636 - 4096;
 
 // A session that starts at these figures plays above the reader's gates at the measured cost. Brief dips
 // during a page refresh go lower. The largest-block drop comes from one start: a more fragmented heap can
 // lose more of its largest block.
-inline constexpr MemoryFloors NARRATION_FLOORS_PLUS{56 * 1024, 24 * 1024, 32 * 1024, 8 * 1024};
+inline constexpr MemoryFloors NARRATION_FLOORS_PLUS{56 * 1024, 24 * 1024, 28 * 1024, 8 * 1024};
 static_assert(NARRATION_FLOORS_PLUS.internalFree >= READER_FREE_GATE + PLUS_NARRATION_INTERNAL_COST + 4 * 1024,
               "the Plus floor keeps 4 KB above the reader's gate once the session plays");
 static_assert(NARRATION_FLOORS_PLUS.internalLargest > READER_LARGEST_GATE + PLUS_NARRATION_LARGEST_DROP,

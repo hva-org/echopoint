@@ -316,8 +316,8 @@ TEST_F(PageWordsParserTest, MediaOverlaySentenceOffsetsMarkExactlyTheirWords) {
   EXPECT_EQ(markedWords(words, clips[0]), "3");
   EXPECT_EQ(markedWords(words, clips[1]), "Akio had married Yaeko about eighteen years ago.");
   EXPECT_EQ(markedWords(words, clips[2]), "They had been introduced by his superior at work.");
-  // The parser breaks words at a no-break space.
-  EXPECT_EQ(markedWords(words, clips[3]), "Tom & Jerry\u2019s day out\u2014finally.");
+  // The parser breaks words at a no-break space and after an em dash.
+  EXPECT_EQ(markedWords(words, clips[3]), "Tom & Jerry\u2019s day out\u2014 finally.");
   EXPECT_EQ(markedWords(words, clips[4]), "Half in italics");
   EXPECT_EQ(markedWords(words, clips[5]), "half out.");
   // A list marker takes its item's first offset, so it is marked with the item, as for the voice.

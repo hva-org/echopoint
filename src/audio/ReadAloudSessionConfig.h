@@ -32,8 +32,8 @@ constexpr size_t PSRAM_MARGIN = 256 * 1024;
 constexpr size_t MIN_DMA_FREE = 24 * 1024;
 constexpr size_t MIN_DMA_LARGEST = 8 * 1024;
 
-// Memory gates of the narration, checked at the same point. A narration session took 27.8 KB of
-// internal RAM and 25.0 KB of DMA-capable RAM once it played on the E-Ink 4 Plus (NarrationMemory.h).
+// Memory gates of the narration, checked at the same point. NarrationMemory.h has what a session takes on the
+// E-Ink 4 Plus.
 #if FREEINK_DEVICE_METALIO_EINK4_PLUS
 constexpr audiocore::MemoryFloors NARRATION_FLOORS = audiocore::NARRATION_FLOORS_PLUS;
 #else

@@ -13,6 +13,8 @@ namespace {
 constexpr HeapFigures LOGGED_START{64248, 29684, 37900, 29684};
 // The same session once it played. The log has no DMA largest block here.
 constexpr HeapFigures LOGGED_PLAYING{35792, 22516, 12264, 0};
+// That session's 4 KB MP4 table window was in DMA RAM; it is now in PSRAM.
+constexpr size_t MP4_WINDOW_NOW_IN_PSRAM = 4096;
 
 size_t minus(const size_t value, const size_t cost) { return value > cost ? value - cost : 0; }
 
@@ -34,7 +36,7 @@ TEST(NarrationMemoryTest, MeasuredCostsMatchTheLog) {
   const HeapFigures playing = afterSession(LOGGED_START);
   EXPECT_EQ(playing.internalFree, LOGGED_PLAYING.internalFree);
   EXPECT_EQ(playing.internalLargest, LOGGED_PLAYING.internalLargest);
-  EXPECT_EQ(playing.dmaFree, LOGGED_PLAYING.dmaFree);
+  EXPECT_EQ(playing.dmaFree, LOGGED_PLAYING.dmaFree + MP4_WINDOW_NOW_IN_PSRAM);
 }
 
 TEST(NarrationMemoryTest, TheLoggedStartStillStartsOnThePlus) {

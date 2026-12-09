@@ -1,128 +1,194 @@
-<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4 Plus and E-Ink 4, with on-device read aloud (TTS) and an audiobook player" width="100%"></h1>
+<h1 align="center"><img src="docs/images/echopoint/banner.svg" alt="EchoPoint: read and listen on the Metalio E-Ink 4 Plus and E-Ink 4, with read aloud using on-device voices, book narration (EPUB 3 Media Overlays), an audiobook player, Bluetooth headphones, a USB-C DAC on the Plus, and games" width="100%"></h1>
+
+<p align="center">
+  <b>Read and listen on the Metalio E-Ink 4 Plus and the Metalio E-Ink 4.</b><br>
+  The CrossPoint e-book reader, with books read aloud by voices that run on the
+  device, books' own narration, an audiobook player and five games.
+</p>
+
+<p align="center">
+  <a href="https://github.com/hva-org/echopoint/releases/latest"><img src="https://img.shields.io/github/v/release/hva-org/echopoint?label=release" alt="Latest release"></a>
+  <a href="https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=main&label=CI%20%28build%29" alt="CI (build)"></a>
+  <a href="licenses/README.md"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/hva-org/echopoint/releases/latest"><b>Download</b></a> ·
+  <a href="#install">Install</a> ·
+  <a href="#whats-new-in-240">What's new</a> ·
+  <a href="USER_GUIDE.md">User Guide</a>
+</p>
 
 <table>
   <tr>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/read-aloud.png" alt="Illustration of read aloud: the control center over a book page, with a Read Aloud card showing Playing - 1x and a close button, previous paragraph, pause and next paragraph buttons, then the audiobook card, the volume slider and the quick settings. Below the panel, the sentence being read is underlined." width="170"><br><sub><b>Read aloud</b></sub></td>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/player.png" alt="Illustration of the audiobook player: book title, chapter, chapter slider with elapsed and remaining minutes, previous chapter, back 30 seconds, play/pause, forward 30 seconds and next chapter buttons, then speed, chapter list, output and volume controls." width="170"><br><sub><b>Player</b></sub></td>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/control-center.png" alt="Illustration of the control center swiped down over a book page: a Read Aloud card that is not playing, with its paragraph buttons, then an audiobook card with the title and chapter, a chapter slider, transport buttons, a volume slider and an output button." width="170"><br><sub><b>Control center</b></sub></td>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Audio Output screen: Sound Plays On set to My Headset, the Bluetooth Headphones switch on, My Headset connected, Pair New Headphones, Test Sound, Module Log and the Bluetooth Page Turner note." width="170"><br><sub><b>Audio output</b></sub></td>
-    <td align="center" width="20%"><img src="docs/images/echopoint/screens/chapters.png" alt="Illustration of the chapter list with Chapter 3 selected." width="170"><br><sub><b>Chapter list</b></sub></td>
+    <td align="center" width="33%"><a href="#read-aloud"><img src="docs/images/echopoint/screens/read-aloud.png" alt="Illustration of read aloud: the control center over a book page shows the Read Aloud card playing at 1x, with previous paragraph, pause and next paragraph buttons, the volume row and the quick settings; on the page below, the sentence being spoken is underlined." width="220"></a><br><sub><b>Read aloud</b></sub></td>
+    <td align="center" width="33%"><a href="#book-narration"><img src="docs/images/echopoint/screens/narration.png" alt="Illustration of the Book narration panel while a book's own recording plays: status Playing, Pause and Stop, Audio Output, the narration format (EPUB 3 Media Overlay), its length, audio files and narrated chapters, and the narration's own Speed (1x) and Highlight (Underline)." width="220"></a><br><sub><b>Book narration</b></sub></td>
+    <td align="center" width="33%"><a href="#audiobook-player"><img src="docs/images/echopoint/screens/player.png" alt="Illustration of the audiobook player playing chapter 3 of Pride and Prejudice: a chapter slider with 12 minutes played and 20 left, previous chapter, back 30 seconds, pause, forward 30 seconds and next chapter buttons, the speed (1x), chapter list and output buttons, and a volume slider at 60%." width="220"></a><br><sub><b>Audiobook player</b></sub></td>
+  </tr>
+  <tr>
+    <td align="center" width="33%"><a href="#control-center"><img src="docs/images/echopoint/screens/control-center.png" alt="Illustration of the control center pulled down over a book page: the Pride and Prejudice audiobook card playing chapter 3, a chapter slider, play, pause and skip buttons, a volume row with an output button, and the quick settings." width="220"></a><br><sub><b>Control center</b></sub></td>
+    <td align="center" width="33%"><a href="#speaker-headphones-and-usb-c-dac"><img src="docs/images/echopoint/screens/bt-headphones.png" alt="Illustration of the Audio Output screen: Sound Plays On set to My Headset, the Bluetooth Headphones switch on, My Headset connected, Pair New Headphones, Test Sound, Module Log, and a note that the Bluetooth page turner is a separate switch in Settings, Connectivity." width="220"></a><br><sub><b>Audio output</b></sub></td>
+    <td align="center" width="33%"><a href="#games"><img src="docs/images/echopoint/screens/games.png" alt="Illustration of Sudoku: a Medium puzzle in progress with bold given digits, the player's digits and pencil notes, one selected cell shaded, a keypad with 1 to 9 and Erase, and New and Notes buttons." width="220"></a><br><sub><b>Games</b></sub></td>
   </tr>
 </table>
-<p align="center"><sub>Illustrations drawn from the firmware's layout code and English strings, not device screenshots: the elements and labels match the device; fonts and gray shading differ slightly.</sub></p>
-
-Read and listen on the Metalio E-Ink 4 Plus and the Metalio E-Ink 4: the
-CrossPoint e-book reader, an audiobook player, and read aloud that speaks your
-EPUB books with voices that run on the device. Both play through the built-in
-speaker or Bluetooth headphones; the Plus also plays through a USB-C DAC.
-
-[![Latest release](https://img.shields.io/github/v/release/hva-org/echopoint?label=release)](https://github.com/hva-org/echopoint/releases/latest)
-[![CI (build)](https://img.shields.io/github/actions/workflow/status/hva-org/echopoint/ci.yml?branch=main&label=CI%20%28build%29)](https://github.com/hva-org/echopoint/actions/workflows/ci.yml?query=branch%3Amain)
-[![License: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](licenses/README.md)
+<p align="center"><sub>Illustrations drawn from the firmware's layout code and English strings (Metalio E-Ink 4 layout), not device screenshots: the elements and labels match the device; fonts and gray shading differ slightly.</sub></p>
 
 EchoPoint is an unofficial fork of
 [CrossPoint Reader](https://github.com/crosspoint-reader/crosspoint-reader),
-the open-source e-reader firmware. It is built on the
-[FreeInk SDK](https://github.com/Free-Ink/freeink-sdk) and runs on two devices:
+the open-source e-reader firmware. It runs on two devices:
 
 - the **Metalio E-Ink 4 Plus** (ESP32-S31, 4.7" panel);
 - the **Metalio E-Ink 4** (ESP32-S3, 16 MB flash, 8 MB PSRAM).
 
-Both are built on CrossPoint's own Plus support and its UI scaling, which are
-not released upstream yet, and on an SDK fork; see
-[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
-
 CrossPoint focuses on reading and leaves other features to forks
-(see [SCOPE.md](SCOPE.md)). Audio playback and text-to-speech are outside that
-focus, as are games, so EchoPoint adds them for these two devices and keeps
-the rest of CrossPoint. The one exception is a fix for ink bleed on the Plus
-([#5](https://github.com/hva-org/echopoint/issues/5)); see
-[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus).
+(see [SCOPE.md](SCOPE.md)). EchoPoint adds audio, text-to-speech and games for
+these two devices. Its only other changes are the display and update fixes
+listed in [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus). It is not
+affiliated with CrossPoint, Xteink or Metalio. The menus on the device still
+say "CrossPoint".
 
-EchoPoint is not affiliated with CrossPoint, Xteink or Metalio.
-The menus on the device still say "CrossPoint".
+## What's new in 2.4.0
 
-> [!TIP]
-> **[Download the latest firmware](https://github.com/hva-org/echopoint/releases/latest)**:
-> the file for your device on the release page:
-> `echopoint-<version>-metalio_eink4_plus.bin` (E-Ink 4 Plus) or
-> `echopoint-<version>-metalio_eink4.bin` (E-Ink 4). For a first install, see
-> [Install](#install). Release 2.0.0-echo.1 was tested on a Metalio E-Ink 4 on
-> 2026-11-27. Read aloud needs
-> [2.0.0-echo.2](https://github.com/hva-org/echopoint/releases/tag/2.0.0-echo.2) or later and the voices file from the same
-> release page.
+- **USB-C DAC on the Plus**: plug a USB-C audio adapter with its own DAC into
+  the Plus and choose it as the place where sound plays, beside the speaker
+  and Bluetooth headphones. Audiobooks, read aloud and book narration all play
+  through it, as 48 kHz stereo.
+- **One panel for each way to read aloud**: the reader menu has **Read Aloud**
+  (a voice on the device) and **Book narration** (the book's own recording).
+  Each panel has Start, Pause and Stop, the output, and its own speed and
+  highlight. Start asks first when an audiobook or the other kind of reading
+  holds the speaker.
+- **One audio card** in the control center: it shows what is playing, with
+  its controls.
+- **Audio Output screen**: one place chooses where sound plays, with a switch
+  for Bluetooth headphones. Nothing switches the output by itself: if
+  headphones drop out, playback pauses until you press Play.
+- **Read aloud keeps speaking** when the page cannot keep up. The page catches
+  up with the sentence being read instead of pausing the voice.
+- **Book narration plays 3 dB louder.**
+- **Audiobooks keep their place** when it cannot be reached (for example,
+  after a file was shortened), and say so instead of saving over it.
+- **On the Plus**:
+  - small screen changes (menus, the keyboard, the read-aloud highlight) draw
+    with a short black-and-white update;
+  - the ink bleed of earlier releases
+    ([#5](https://github.com/hva-org/echopoint/issues/5)) did not show in
+    tests on 2026-12-09.
+- **From CrossPoint**: in EPUB books, page turns pressed while the screen
+  draws are kept (up to four), a keypad for **Go to %**, books' `text-transform` styles
+  (uppercase, lowercase, capitalize) and small caps on a first line, the
+  dictionary finds capitalized Greek, Cyrillic and accented words, and the
+  plugin picker shows installed versions.
 
-## What EchoPoint adds
+## Read aloud
 
-- **Read aloud** for EPUB books, with text-to-speech that runs on the device
-  ([vtts](https://github.com/tuanpmt/vtts)); nothing is sent to the internet.
-  - Voices for English, Vietnamese, and Vietnamese with English words, each in
-    a small (S) and a larger (M) size. **Auto** picks the voice from the book's
-    language.
-  - Reading starts at the page you are on and goes a sentence at a time. The
-    sentence being spoken is underlined (or shaded), and the page turns when the
-    speech reaches the next one.
-  - Turning pages yourself only moves the view: reading goes on, and **Go to
-    Reading Position** brings you back.
-  - Reading continues while the reader menu or the control center is open;
-    leaving the book stops it.
-  - Speed from 0.75× to 2×. Play, pause, previous and next paragraph, and stop
-    in the control center.
-  - The voices are AI-generated (vtts models), not recordings of real people.
-  - A book with its own narration (EPUB 3 Media Overlays with MP3, M4A or M4B
-    audio) can play that recording from its **Book narration** panel, with the
-    same highlight and page turns. A voice can still read it.
-- **Audiobook player** for `.mp3`, `.m4b` and `.m4a` files (MP3, AAC-LC and
-  HE-AAC; mono or stereo).
-  - A folder of MP3 files is one book. Its files play in name order, with
-    numbers sorted by value ("Part 2" before "Part 10"), and each file is a
-    chapter. An M4B or M4A file uses the chapters stored in it.
-  - Play and pause, 30-second skips, previous and next chapter, a chapter
-    list, and a slider to move within the current chapter.
-  - Speed from 0.75× to 2× in steps of 0.25×, without changing the pitch.
-  - Volume slider and the device's volume keys.
-  - Each book remembers its position.
-  - The book keeps playing while you read or browse. The device stays awake
-    while a book plays. After three hours without input, the book pauses so
-    the device can sleep.
-- **Speaker output** through the board's audio module.
-- **Bluetooth headphones**: turn on Bluetooth Headphones on the Audio Output
-  screen, pair a set, then choose where sound plays. Only that screen changes
-  the output; the output buttons in the player and the control center show its
-  state and open it. If the headphones drop out, playback pauses until you
-  press Play.
-- **USB-C DAC** (Metalio E-Ink 4 Plus only): a USB-C to 3.5 mm adapter with its
-  own DAC chip is a third place for sound, beside the speaker and Bluetooth
-  headphones. Audiobooks, read aloud and book narration all play through it.
-  Plug it in first (and unplug any charger), then choose it with **Sound Plays
-  On** on the Audio Output screen: choosing it starts USB-C at once. Nothing
-  switches by itself: unplugging it pauses playback, and you press Play after
-  plugging it back in.
-- **Control center**: swipe down from the top edge for one audio card. Read
-  aloud shows while it reads; otherwise an open audiobook's card shows, also
-  when it is paused. With neither, an open EPUB book shows the read-aloud
-  card, and other screens show the audiobook card. The card shows what is playing and has its
-  play, pause and skip buttons below it. You can also move in the chapter,
-  change the volume and open the output settings. While an audiobook is open,
-  start read aloud from the reader menu, which asks first.
-- **Power button**: set a short click or a double click to play or pause the
-  open book, or reading aloud, from any screen.
-- **Games**: Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch
-  and saved when you leave them.
+<img src="docs/images/echopoint/screens/read-aloud.png" align="right" width="200" alt="Illustration of read aloud: the control center over a book page shows the Read Aloud card playing at 1x, with previous paragraph, pause and next paragraph buttons, the volume row and the quick settings; on the page below, the sentence being spoken is underlined.">
 
-Audio is 16 kHz mono, which suits speech more than music. Which headphones work
-depends on the board's Bluetooth audio module. A USB-C DAC gets the same audio
-as 48 kHz stereo.
+EPUB books are read aloud with text-to-speech that runs on the device
+([vtts](https://github.com/tuanpmt/vtts)). Nothing is sent to the internet.
+
+- Voices for English, Vietnamese, and Vietnamese with English words, each in a
+  small (S) and a larger (M) size. **Auto** picks the voice from the book's
+  language.
+- Reading starts at the page you are on and goes a sentence at a time. The
+  sentence being spoken is underlined (or shaded), and the page turns when the
+  speech reaches the next one.
+- Turning pages yourself only moves the view: reading goes on, and **Go to
+  Reading Position** brings you back.
+- Reading continues while the reader menu or the control center is open;
+  leaving the book stops it.
+- Speed from 0.75× to 2×. Play, pause, previous and next paragraph, and stop
+  are in the control center.
+- The voices are AI-generated (vtts models), not recordings of real people.
+
+<br clear="right">
+
+## Book narration
+
+<img src="docs/images/echopoint/screens/narration.png" align="right" width="200" alt="Illustration of the Book narration panel while a book's own recording plays: status Playing, Pause and Stop, Audio Output, the narration format (EPUB 3 Media Overlay), its length, audio files and narrated chapters, and the narration's own Speed (1x) and Highlight (Underline).">
+
+A book with its own narration (EPUB 3 Media Overlays with MP3, M4A or M4B
+audio) plays that recording from its **Book narration** panel. The text being
+read is highlighted and the pages turn with the narration, as with read
+aloud. The panel has its own speed and highlight style, and a voice can still
+read the same book from the **Read Aloud** panel.
+
+<br clear="right">
+
+## Audiobook player
+
+<img src="docs/images/echopoint/screens/player.png" align="right" width="200" alt="Illustration of the audiobook player playing chapter 3 of Pride and Prejudice: a chapter slider with 12 minutes played and 20 left, previous chapter, back 30 seconds, pause, forward 30 seconds and next chapter buttons, the speed (1x), chapter list and output buttons, and a volume slider at 60%.">
+
+The player opens `.mp3`, `.m4b` and `.m4a` files (MP3, AAC-LC and HE-AAC; mono
+or stereo).
+
+- A folder of MP3 files is one book. Its files play in name order, with
+  numbers sorted by value ("Part 2" before "Part 10"), and each file is a
+  chapter. An M4B or M4A file uses the chapters stored in it.
+- Play and pause, 30-second skips, previous and next chapter, a chapter list,
+  and a slider to move within the current chapter.
+- Speed from 0.75× to 2× in steps of 0.25×, without changing the pitch.
+- Volume slider and the device's volume keys.
+- Each book remembers its position.
+- The book keeps playing while you read or browse. The device stays awake
+  while a book plays. After three hours without input, the book pauses so the
+  device can sleep.
+
+<br clear="right">
+
+## Control center
+
+<img src="docs/images/echopoint/screens/control-center.png" align="right" width="200" alt="Illustration of the control center pulled down over a book page: the Pride and Prejudice audiobook card playing chapter 3, a chapter slider, play, pause and skip buttons, a volume row with an output button, and the quick settings.">
+
+Swipe down from the top edge for one audio card:
+
+- read aloud shows while it reads;
+- otherwise an open audiobook's card shows, also when it is paused;
+- with neither, an open EPUB book shows the read-aloud card, and other screens
+  show the audiobook card.
+
+The card shows what is playing and has its play, pause and skip buttons below
+it. You can also move in the chapter, change the volume and open the output
+settings. While an audiobook is open, start read aloud from the reader menu,
+which asks first.
+
+**Power button**: set a short click or a double click to play or pause the
+open book, or reading aloud, from any screen.
+
+<br clear="right">
+
+## Speaker, headphones and USB-C DAC
+
+<img src="docs/images/echopoint/screens/bt-headphones.png" align="right" width="200" alt="Illustration of the Audio Output screen: Sound Plays On set to My Headset, the Bluetooth Headphones switch on, My Headset connected, Pair New Headphones, Test Sound, Module Log, and a note that the Bluetooth page turner is a separate switch in Settings, Connectivity.">
+
+Sound plays on one of these, chosen with **Sound Plays On** on the Audio
+Output screen (**Settings → Connectivity → Audio Output**):
+
+- **Speaker**, through the board's audio module.
+- **Bluetooth headphones**: turn on **Bluetooth Headphones**, pair a set, then
+  choose it. If the headphones drop out, playback pauses until you press Play.
+- **USB-C DAC** (Metalio E-Ink 4 Plus only): a USB-C to 3.5 mm adapter with
+  its own DAC chip. Plug it in first (and unplug any charger), then choose it:
+  choosing it starts USB-C at once. Unplugging it pauses playback, and you
+  press Play after plugging it back in.
+
+Only that screen changes the output. The output buttons in the player and the
+control center show its state and open it.
+
+Audio is 16 kHz mono, which suits speech more than music. Which headphones
+work depends on the board's Bluetooth audio module. A USB-C DAC gets the same
+audio as 48 kHz stereo.
+
+<br clear="right">
 
 ### How the audio gets out
 
-![EchoPoint reads the book from the SD card, decodes it on the ESP32-S3 (Metalio E-Ink 4 shown) and sends 16 kHz mono audio over I2S to the board's Bluetooth audio module, which plays it on the speaker or sends it to Bluetooth headphones.](docs/images/echopoint/audio-path.svg)
+![On both devices EchoPoint sends audiobook, book narration and read-aloud audio as 16 kHz mono over I2S to the board's Bluetooth audio module, which plays it on the speaker or sends it to Bluetooth headphones, and controls the module over a UART; the Plus can instead send the audio as 48 kHz stereo over USB-C to a USB Audio Class 2 DAC.](docs/images/echopoint/audio-path.svg)
 
 The speaker and the headphones both go through the board's Bluetooth audio
 module. EchoPoint sends it commands over a UART (UART2 on the E-Ink 4, UART1
-on the Plus) to choose the output and to
-pair headphones, and streams the audio to it over I2S. The picture shows this
-path only; it does not show the USB-C DAC.
+on the Plus) to choose the output and to pair headphones, and streams the
+audio to it over I2S.
 
 The Plus has a third path that does not use the module. With a USB-C DAC
 chosen, the Plus acts as the USB host and sends the audio, converted to 48 kHz
@@ -149,6 +215,15 @@ DAC's own volume is not used. Things to know:
 The USB host code, [`lib/EspUsbHost`](lib/EspUsbHost/README.md), is built only
 for the Plus.
 
+## Games
+
+<img src="docs/images/echopoint/screens/games.png" align="right" width="200" alt="Illustration of Sudoku: a Medium puzzle in progress with bold given digits, the player's digits and pencil notes, one selected cell shaded, a keypad with 1 to 9 and Erase, and New and Notes buttons.">
+
+Sudoku, Minesweeper, 2048, Solitaire and Nonogram, played by touch and saved
+when you leave them.
+
+<br clear="right">
+
 ## Everything from CrossPoint
 
 EchoPoint keeps the CrossPoint reader. On both devices this includes:
@@ -174,16 +249,14 @@ them.
 ## Install
 
 Download the firmware from the
-[latest release](https://github.com/hva-org/echopoint/releases/latest). From
-2.3.0-echo.1 each release has both devices, each with a firmware file
+[latest release](https://github.com/hva-org/echopoint/releases/latest). Each
+release has both devices, each with a firmware file
 `echopoint-<version>-<device>.bin` and a license file `LICENSE-<device>`, where
 `<device>` is `metalio_eink4_plus` or `metalio_eink4` (for example
-`echopoint-2.3.0-echo.1-metalio_eink4_plus.bin`). The Plus also has a full
+`echopoint-2.4.0-echo.1-metalio_eink4_plus.bin`). The Plus also has a full
 flash image for the first install over USB; see
-[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus). Earlier releases were for the
-E-Ink 4 only, and the Plus had separate betas with `plus-` tags. From
-2.0.0-echo.2, releases also have the read-aloud voices,
-`echopoint-voices-<version>.zip`.
+[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus). Each release also has the
+read-aloud voices, `echopoint-voices-<version>.zip`.
 
 **If the device already runs EchoPoint or CrossPoint** (a version with
 **SD Card Firmware Update**):
@@ -249,6 +322,11 @@ the details.
    sounds better), the speed and the highlight style. The **Book narration**
    panel plays a book's own recording, with its own speed and highlight.
 
+If book narration says there is not enough memory right after you open a
+chapter, wait a few seconds and start it again. The reader lays out a chapter
+the first time you open it (and again after a firmware update or a change of
+font or margins), and that work needs memory until it is done.
+
 See [Read Aloud in the User Guide](USER_GUIDE.md#310-read-aloud-echopoint) for
 the details.
 
@@ -256,23 +334,30 @@ the details.
 
 EchoPoint runs on the Metalio E-Ink 4 Plus (ESP32-S31, 4.7" panel), with the
 reader, audiobooks, the speaker, Bluetooth headphones, a USB-C DAC (see
-[How the audio gets out](#how-the-audio-gets-out)), read aloud and the games. It builds on CrossPoint's own Plus support
+[How the audio gets out](#how-the-audio-gets-out)), read aloud and the games.
+It builds on CrossPoint's own Plus support
 ([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277)),
 which is not released upstream yet, and on an SDK fork,
 [hva-org/freeink-sdk](https://github.com/hva-org/freeink-sdk) (branch
 `echopoint/metalio-eink4-plus`), until the SDK takes the Plus
-([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)). The
-E-Ink 4 build uses both as well: the fork also keeps the E-Ink 4's UI at scale
-1.0, which upstream has not taken yet. For the Plus, the fork also powers the
-panel off after every frame instead of holding it on for 1 s
-([#5](https://github.com/hva-org/echopoint/issues/5)). Leave the fork only when
-upstream has all three. For the same issue, the app's SD-card and online
-firmware updates let each progress frame on the Plus finish before the next
-flash write.
+([freeink-sdk#262](https://github.com/Free-Ink/freeink-sdk/pull/262)). The
+E-Ink 4 build uses both as well.
 
-From 2.3.0-echo.1 every release has the Plus firmware next to the E-Ink 4
-firmware. Before that, the Plus had separate beta pre-releases whose tags
-start with `plus-` (the last is `plus-2.2.0-echo.3`).
+The SDK fork carries three EchoPoint changes:
+
+- it keeps the E-Ink 4's UI at scale 1.0, which upstream has not taken yet;
+- on the Plus, it powers the panel off after every frame instead of holding
+  it on for 1 s ([#5](https://github.com/hva-org/echopoint/issues/5));
+- on the Plus, it runs the display worker task (`epdiy_pass`) on core 1 with
+  its stack in PSRAM. Upstream runs it on core 0, beside the audio tasks,
+  with its stack in internal RAM. In tests on 2026-12-09, typing while read
+  aloud spoke then made the task watchdog restart the device, and the stack
+  took internal RAM that book narration needs.
+
+Leave the fork only when upstream has #262 and all three changes. In the app, for the same
+reasons, the SD-card and online firmware updates let each progress frame on
+the Plus finish before the next flash write (#5), and the Plus's USB poll task
+keeps its stack in PSRAM.
 
 Each release has, for the Plus:
 - `echopoint-<version>-metalio_eink4_plus-full.bin`: the full flash image for
@@ -280,6 +365,9 @@ Each release has, for the Plus:
 - `echopoint-<version>-metalio_eink4_plus.bin`: the firmware alone, for
   updates;
 - `LICENSE-metalio_eink4_plus` and the read-aloud voices.
+
+Before 2.3.0-echo.1, the Plus had separate beta pre-releases whose tags start
+with `plus-` (the last is `plus-2.2.0-echo.3`).
 
 **First install** (over USB, from the stock or any other non-EchoPoint
 firmware; it replaces the firmware and the partition table):
@@ -311,20 +399,20 @@ the partition table, its notes will say so and ask for another USB install.
   the page's ink so it leaves no ghost.
 - The frontlight uses its full range: the same brightness setting is much
   brighter than in the betas before `plus-2.2.0-echo.2`. Lower it after
-  updating.
+  updating from one of them.
 
 ## Build from source
 
 Set up the toolchain first; see
 [Getting Started](docs/contributing/getting-started.md). EchoPoint builds with
-PlatformIO Core 6.2.0. Then build a release and flash it over USB (replace
-`2.3.0-echo.1` with the release you want), running only the `pio run` line for
+pioarduino Core 6.2.0 (the PlatformIO fork that Getting Started installs). Then build a release and flash it over USB (replace
+`2.4.0-echo.1` with the release you want), running only the `pio run` line for
 your device:
 
 ```sh
 git clone --recursive https://github.com/hva-org/echopoint.git
 cd echopoint
-git checkout 2.3.0-echo.1
+git checkout 2.4.0-echo.1
 git submodule sync --recursive
 git submodule update --init --recursive
 pio run -e metalio_eink4_plus-audiobook-gh_release -t upload   # Metalio E-Ink 4 Plus
@@ -352,7 +440,7 @@ kept as they were but no longer used.
 How a release is made:
 
 1. Set the version in `platformio.ini`, section `[crosspoint]`. The format is
-   `<version>-echo.<n>`, for example `2.1.0-echo.1`. Up to 2.0.0-echo.2 the
+   `<version>-echo.<n>`, for example `2.4.0-echo.1`. Up to 2.0.0-echo.2 the
    version was the CrossPoint release EchoPoint builds on; from 2.1.0-echo.1
    EchoPoint raises it for its own feature releases. `<n>` counts the builds
    of one version.
@@ -395,8 +483,9 @@ EchoPoint follows CrossPoint's `develop` branch and the SDK commit it pins.
 CrossPoint's Plus support
 ([crosspoint-reader#4277](https://github.com/crosspoint-reader/crosspoint-reader/pull/4277))
 and the SDK's Plus support
-([freeink-sdk#166](https://github.com/Free-Ink/freeink-sdk/pull/166)) are not
-merged yet, so EchoPoint carries both. A sync has these steps.
+([freeink-sdk#262](https://github.com/Free-Ink/freeink-sdk/pull/262)) are not
+merged yet, so EchoPoint carries both. EchoPoint takes upstream's code as it
+is and files no reports upstream. A sync has these steps.
 
 Once, add the upstream remotes:
 
@@ -409,25 +498,32 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    find the SDK commit that upstream `develop` pins:
    `git ls-tree upstream/develop freeink-sdk`. In `freeink-sdk/`, run
    `git fetch --multiple origin upstream`, branch from
-   `origin/echopoint/metalio-eink4-plus`, and merge that commit. If #166 has
-   new commits, merge them too (`git fetch upstream pull/166/head`, then
-   `git merge FETCH_HEAD`). Keep #166, the commit that keeps the E-Ink 4 at
-   uiScale 1.0 and the commit that powers the Plus panel off after every frame
-   (`run_epdiy_sleep.py` fails if a merge brings the 1 s hold back); otherwise
-   take upstream's code. Run the host tests in
-   `test/host` of each SDK library the merge changed. Push the branch to
-   `hva-org/freeink-sdk` before the app points at it.
+   `origin/echopoint/metalio-eink4-plus`, and merge that commit. Then merge
+   the SDK commit that #4277 pins (in the app folder,
+   `git fetch upstream pull/4277/head`, then `git ls-tree FETCH_HEAD freeink-sdk`).
+   It is on #262's branch, `feat/metalio-eink4-plus-s31`. Keep #262 and the
+   fork's three changes (see [Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus));
+   otherwise take upstream's code. `run_epdiy_sleep.py` fails if a merge
+   brings the 1 s hold back or moves the display worker off core 1 or out of
+   PSRAM. If the two upstream commits
+   conflict with each other outside these changes, resolve them the way
+   #262's own merges of `main` do. Run the host tests in `test/host` of each
+   SDK library the merge changed. Push the branch to `hva-org/freeink-sdk`
+   before the app points at it.
 2. **App.** Branch from `origin/main`, merge `upstream/develop`, and set
    `freeink-sdk` to the SDK merge commit. If #4277 has new commits, merge them
-   too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`). In
-   conflicts, take upstream's behavior, and keep every commit that
-   `git log --no-merges upstream/develop..origin/main` lists: mainly the Plus
-   code from #4277, EchoPoint's audiobooks, read aloud, games, README,
-   licence notes, version and release files, and the Plus update-progress fix
-   for [#5](https://github.com/hva-org/echopoint/issues/5).
+   too (`git fetch upstream pull/4277/head`, then `git merge FETCH_HEAD`).
+   When #4277 already contains `develop`
+   (`git merge-base --is-ancestor upstream/develop FETCH_HEAD`), merging #4277
+   alone gives the same result. In conflicts, take upstream's behavior, and
+   keep every commit that `git log --no-merges upstream/develop..origin/main`
+   lists: mainly the Plus code from #4277, EchoPoint's audiobooks, read aloud,
+   games, README, licence notes, version and release files, the Plus
+   update-progress fix for [#5](https://github.com/hva-org/echopoint/issues/5)
+   and the Plus USB poll task's PSRAM stack.
 3. **Overlaps.** Git reports only lines that conflict. Also look for changes
    in `develop` that break #4277 code without a conflict, such as deleted
-   source files or new build flags, and report them on #4277. EchoPoint keeps
+   source files or new build flags, and fix them in the sync. EchoPoint keeps
    `Ubuntu-Regular.ttf` and `Ubuntu-Bold.ttf`, which `develop` deleted,
    because #4277's font script still reads them: delete them when it no
    longer does.
@@ -436,7 +532,9 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    the `lib_ignore` of `[base]`: compare them after the merge.
 5. **Checks.** Build `metalio_eink4_plus-audiobook-gh_release` and
    `metalio_eink4-audiobook-gh_release`, run the host tests
-   (`pio run -t unit-tests`), and test on both devices. Then open a pull
+   (`pio run -t unit-tests`), and test on both devices. On the Plus, start
+   book narration: an upstream task that takes internal RAM can push it under
+   its memory floor, and no host test catches that. Then open a pull
    request into `main` and, when CI passes, merge it with a merge commit. Never
    squash or rebase it: that drops upstream's commits from `main`, and the next
    sync repeats the same conflicts.
@@ -445,14 +543,12 @@ git -C freeink-sdk remote add upstream https://github.com/Free-Ink/freeink-sdk.g
    or force-push this branch, and keep the fork: each release's license file
    links its SDK commit there.
 
-When upstream merges #4277 or #166, its version of the Plus code may differ
+When upstream merges #4277 or #262, its version of the Plus code may differ
 from the copy EchoPoint carries. Expect conflicts in the Plus files, and take
-upstream's version, except EchoPoint's two fixes for
-[#5](https://github.com/hva-org/echopoint/issues/5) until upstream has them:
-the power-off after every frame in `EpdiyDriver.cpp` (checked by
-`run_epdiy_sleep.py`) and the update progress frames. Point `.gitmodules` back to `Free-Ink/freeink-sdk`, with
-`branch = main`, only when the upstream SDK has the Plus support, the E-Ink 4
-uiScale 1.0 change and powers the Plus panel off after every frame.
+upstream's version, except EchoPoint's changes listed in
+[Metalio E-Ink 4 Plus](#metalio-e-ink-4-plus) until upstream has them. Point
+`.gitmodules` back to `Free-Ink/freeink-sdk`, with `branch = main`, only when
+the upstream SDK has the Plus support and the fork's three changes.
 
 ## License
 
@@ -465,7 +561,6 @@ uiScale 1.0 change and powers the Plus panel off after every frame.
   voice files in the voices download are Apache-2.0. Their English word list
   comes from the [CMU Pronouncing Dictionary](https://github.com/cmusphinx/cmudict)
   (BSD-2-Clause, see [licenses/cmudict.txt](licenses/cmudict.txt)).
-
 - The Metalio E-Ink 4 Plus firmware also links [EPDiy](https://github.com/Free-Ink/epdiy)
   (LGPL-3.0), whose S31 port includes code from the vendor firmware
   [CloudZao/Metalio-E-INK4-Plus](https://github.com/CloudZao/Metalio-E-INK4-Plus) (MIT).
