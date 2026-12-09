@@ -117,6 +117,11 @@ class HalDisplay {
   // True when displayBufferAsync() genuinely overlaps (panel driver defers);
   // false where it falls back to a blocking refresh.
   bool supportsAsyncRefresh() const;
+  // True with the EPDiy driver (Metalio E-Ink 4 Plus), where the CPU streams
+  // every frame to the glass: an internal flash erase or write stalls that
+  // stream and spoils the frame. A flash writer that shows progress lets each
+  // frame finish first. Other drivers have not been checked.
+  static constexpr bool flashWritesSpoilFrames() { return FREEINK_DRIVER_EPDIY; }
 
   // Output polarity. The framebuffer remains in normal polarity; inversion is
   // applied by the display driver while sending it to the panel.
